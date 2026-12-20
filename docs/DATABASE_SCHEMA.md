@@ -41,6 +41,7 @@ Conventions:
 | --- | --- | --- | --- |
 | `live_strategies` | Which strategies run live, with their exit plan and switches for paper trading, AI second opinion and alerts | PK `strategy_key` | rows created on first use, all switched off |
 | `alert_settings` | Telegram bot token (AES-256-GCM encrypted, last four characters as hint), chat id, switches | PK `id = 1` (single row, seeded) | `CHECK id = 1` |
+| `futures_symbols` | USDT-M perpetual contracts with their order rules (step size, minimum quantity and order value, tick size), refreshed by the worker every 12 hours | PK `symbol` | — |
 | `signal_engine_state` | Last processed 15m candle, last run, last error and that run's counts | PK `id = 1` (single row, seeded) | `CHECK id = 1` |
 
 ### AI analyst (phase 3)
@@ -105,5 +106,7 @@ alembic downgrade -1          # roll back one revision
 alembic check                 # fail if models and migrations differ
 alembic revision --autogenerate -m "describe change"   # then review the generated file by hand
 ```
-Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0005`
-(`0002` journal checks, `0003` backtest jobs, `0004` AI analyst, `0005` live signals and alerts).
+Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0006`
+(`0002` journal checks, `0003` backtest jobs, `0004` AI analyst, `0005` live signals and alerts, `0006` futures:
+market and side on signals, live strategies and journal trades; leverage and funding on journal trades; futures
+risk settings; `futures_symbols`; short backtest trades).

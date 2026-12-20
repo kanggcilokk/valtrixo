@@ -257,7 +257,9 @@ class Signal(Base):
     strategy_id: Mapped[int] = mapped_column(ForeignKey("strategies.id", ondelete="RESTRICT"), nullable=False)
     scanner_run_id: Mapped[int | None] = mapped_column(ForeignKey("scanner_runs.id", ondelete="SET NULL"))
     setup_key: Mapped[str] = mapped_column(String(120), nullable=False)  # dedupe key for one setup
-    direction: Mapped[str] = mapped_column(String(4), nullable=False)
+    direction: Mapped[str] = mapped_column(String(4), nullable=False)  # BUY opens a long, SELL a short
+    market: Mapped[str] = mapped_column(String(8), nullable=False, server_default=text("'spot'"))
+    side: Mapped[str] = mapped_column(String(5), nullable=False, server_default=text("'long'"))
     state: Mapped[str] = mapped_column(String(10), nullable=False)
     score: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
     score_breakdown: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
@@ -295,6 +297,8 @@ class Signal(Base):
 
     __table_args__ = (
         CheckConstraint("direction IN ('BUY','SELL','WAIT')", name="direction"),
+        CheckConstraint("market IN ('spot','futures')", name="market"),
+        CheckConstraint("side IN ('long','short')", name="side"),
         CheckConstraint(f"state IN {SIGNAL_STATES_SQL}", name="state"),
         CheckConstraint("score >= 0 AND score <= 100", name="score"),
         CheckConstraint("expires_at > created_at", name="expiry"),
@@ -375,7 +379,7 @@ class BacktestTrade(Base):
     # stored directly and the asset link is optional.
     symbol: Mapped[str] = mapped_column(String(20), nullable=False)
     asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id", ondelete="SET NULL"))
-    side: Mapped[str] = mapped_column(String(4), nullable=False)
+    side: Mapped[str] = mapped_column(String(5), nullable=False)
     entry_time: Mapped[datetime] = _ts(nullable=False)
     entry_price: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
     exit_time: Mapped[datetime | None] = _ts()
@@ -389,7 +393,7 @@ class BacktestTrade(Base):
     details: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
 
     __table_args__ = (
-        CheckConstraint("side IN ('LONG')", name="side"),  # Spot only: no short positions
+        CheckConstraint("side IN ('LONG','SHORT')", name="side"),  # SHORT only in futures backtests
         CheckConstraint("quantity > 0", name="quantity"),
         Index("ix_backtest_trades_run_entry", "backtest_run_id", "entry_time"),
     )
@@ -403,6 +407,10 @@ class TradingJournal(Base):
     signal_id: Mapped[int | None] = mapped_column(ForeignKey("signals.id", ondelete="SET NULL"))
     strategy_id: Mapped[int | None] = mapped_column(ForeignKey("strategies.id", ondelete="SET NULL"))
     is_paper: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    market: Mapped[str] = mapped_column(String(8), nullable=False, server_default=text("'spot'"))
+    side: Mapped[str] = mapped_column(String(5), nullable=False, server_default=text("'long'"))
+    leverage: Mapped[int | None] = mapped_column(SmallInteger)  # futures only
+    funding: Mapped[Decimal] = mapped_column(Numeric, nullable=False, server_default=text("0"))  # paid (+)
     entry_time: Mapped[datetime] = _ts(nullable=False)
     entry_price: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
     quantity: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
@@ -424,7 +432,17 @@ class TradingJournal(Base):
         CheckConstraint("quantity > 0 AND entry_price > 0", name="positive"),
         CheckConstraint("exit_time IS NULL OR exit_time >= entry_time", name="exit_after_entry"),
         CheckConstraint("(exit_time IS NULL) = (exit_price IS NULL)", name="exit_complete"),
-        CheckConstraint("stop_loss IS NULL OR stop_loss < entry_price", name="stop_below_entry"),
+        CheckConstraint(
+            "stop_loss IS NULL OR (side = 'long' AND stop_loss < entry_price) "
+            "OR (side = 'short' AND stop_loss > entry_price)",
+            name="stop_side",
+        ),
+        CheckConstraint("market IN ('spot','futures')", name="market"),
+        CheckConstraint("side IN ('long','short')", name="side"),
+        CheckConstraint("side = 'long' OR market = 'futures'", name="short_futures_only"),
+        CheckConstraint(
+            "leverage IS NULL OR (market = 'futures' AND leverage BETWEEN 1 AND 125)", name="leverage"
+        ),
         CheckConstraint("fees >= 0", name="fees"),
         Index("ix_trading_journal_entry_time", text("entry_time DESC")),
         Index("ix_trading_journal_asset", "asset_id"),
@@ -446,6 +464,18 @@ class RiskSettings(Base):
     consecutive_loss_warning: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     fee_rate_pct: Mapped[Decimal] = mapped_column(Numeric(6, 4), nullable=False)
     slippage_bps: Mapped[Decimal] = mapped_column(Numeric(8, 3), nullable=False)
+    # USDT-M futures: taker fee (market orders and stops), maker fee (take-profit limits), leverage cap and
+    # the maintenance margin rate used for the approximate liquidation price
+    futures_fee_rate_pct: Mapped[Decimal] = mapped_column(
+        Numeric(6, 4), nullable=False, server_default=text("0.05")
+    )
+    futures_maker_fee_pct: Mapped[Decimal] = mapped_column(
+        Numeric(6, 4), nullable=False, server_default=text("0.02")
+    )
+    max_leverage: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default=text("3"))
+    maintenance_margin_pct: Mapped[Decimal] = mapped_column(
+        Numeric(6, 3), nullable=False, server_default=text("1.0")
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
@@ -462,6 +492,12 @@ class RiskSettings(Base):
         ),
         CheckConstraint("consecutive_loss_warning >= 1", name="loss_warning"),
         CheckConstraint("fee_rate_pct >= 0 AND slippage_bps >= 0", name="costs"),
+        CheckConstraint(
+            "futures_fee_rate_pct >= 0 AND futures_maker_fee_pct >= 0 AND maintenance_margin_pct >= 0 "
+            "AND maintenance_margin_pct < 50",
+            name="futures_costs",
+        ),
+        CheckConstraint("max_leverage BETWEEN 1 AND 125", name="max_leverage"),
         Index("uq_risk_settings_single_active", "is_active", unique=True, postgresql_where=text("is_active")),
     )
 
@@ -565,11 +601,29 @@ class LiveStrategy(Base):
     strategy_key: Mapped[str] = mapped_column(String(40), primary_key=True)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     exit_plan: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    market: Mapped[str] = mapped_column(String(8), nullable=False, server_default=text("'spot'"))
     paper_trading: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     ai_second_opinion: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     alerts: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (CheckConstraint("market IN ('spot','futures')", name="market"),)
+
+
+class FuturesSymbol(Base):
+    """USDT-M perpetual contracts whose symbol matches a Spot pair, with the contract's order rules."""
+
+    __tablename__ = "futures_symbols"
+
+    symbol: Mapped[str] = mapped_column(String(30), primary_key=True)
+    step_size: Mapped[Decimal | None] = mapped_column(Numeric)
+    min_qty: Mapped[Decimal | None] = mapped_column(Numeric)
+    min_notional: Mapped[Decimal | None] = mapped_column(Numeric)
+    tick_size: Mapped[Decimal | None] = mapped_column(Numeric)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
     )
 
 

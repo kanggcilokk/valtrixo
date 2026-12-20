@@ -104,7 +104,7 @@ async def closed_trades(session: AsyncSession, *, is_paper: bool) -> list[Closed
     out: list[ClosedTrade] = []
     for e in (await session.execute(q)).scalars():
         assert e.exit_time is not None and e.realized_pnl is not None
-        risk = initial_risk(e.entry_price, e.stop_loss, e.quantity)
+        risk = initial_risk(e.entry_price, e.stop_loss, e.quantity, e.side)
         out.append(ClosedTrade(e.entry_time, e.exit_time, e.realized_pnl, r_multiple(e.realized_pnl, risk)))
     return out
 
@@ -113,7 +113,15 @@ async def portfolio_state(session: AsyncSession, now: datetime) -> tuple[Portfol
     """Live (non-paper) state for risk checks, plus the number of open trades without a stop."""
     open_q = select(
         func.count(),
-        func.coalesce(func.sum(TradingJournal.entry_price * TradingJournal.quantity), 0),
+        # capital tied up: the notional of Spot trades, the margin (notional / leverage) of futures trades
+        func.coalesce(
+            func.sum(
+                TradingJournal.entry_price
+                * TradingJournal.quantity
+                / func.coalesce(TradingJournal.leverage, 1)
+            ),
+            0,
+        ),
         func.count().filter(TradingJournal.stop_loss.is_(None)),
     ).where(TradingJournal.is_paper.is_(False), TradingJournal.exit_time.is_(None))
     count, exposure, no_stop = (await session.execute(open_q)).one()
@@ -137,7 +145,7 @@ async def portfolio_state(session: AsyncSession, now: datetime) -> tuple[Portfol
         streak += 1
     state = PortfolioState(
         open_positions=int(count),
-        open_exposure=Decimal(exposure),
+        open_exposure=Decimal(exposure).quantize(Decimal("0.01")),
         realized_pnl_today=Decimal(pnl_today),
         consecutive_losses=streak,
     )

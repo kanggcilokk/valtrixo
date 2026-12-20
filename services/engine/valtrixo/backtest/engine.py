@@ -1,4 +1,4 @@
-"""Event-driven portfolio backtester on 15m bars (long-only Spot).
+"""Event-driven portfolio backtester on 15m bars: Spot longs, or USDT-M futures longs and shorts.
 
 Execution model, chosen to be conservative rather than flattering:
 
@@ -15,6 +15,10 @@ Execution model, chosen to be conservative rather than flattering:
 * Anything still open after ``max_hold_hours`` exits at that bar's close; anything open at the end of the
   test exits at the last close.
 * New entries stop for the rest of the UTC day once the daily loss limit is reached.
+* Futures (``market="futures"``): taker fee on market fills, maker fee on take-profits, funding paid or
+  received at every funding time while a position is open (mark price = that bar's open), and the size and
+  recommended leverage from ``risk.futures.plan_futures_position`` (margin per trade, leverage cap that keeps
+  the liquidation price at least twice as far as the stop).
 
 Arithmetic is float64 for speed; journal and calculator figures stay Decimal elsewhere.
 """
@@ -22,7 +26,7 @@ Arithmetic is float64 for speed; journal and calculator figures stay Decimal els
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field, replace
 from decimal import Decimal
 from typing import Any
 
@@ -33,13 +37,16 @@ from valtrixo.backtest.positions import (
     Fill,
     Position,
     Trade,
+    apply_funding,
+    close,
+    entry_price,
     open_position,
     realized,
-    sell,
     step,
     to_trade,
 )
 from valtrixo.core.timeframes import DAY_MS, Timeframe
+from valtrixo.risk.futures import plan_futures_position
 from valtrixo.risk.sizing import CostModel, PortfolioState, RiskLimits, SymbolRules, plan_long_position
 from valtrixo.signals.bars import Bars
 from valtrixo.signals.exits import ExitPlan
@@ -56,6 +63,7 @@ _REASON_GROUPS = (
     ("Daily loss limit", "daily loss limit reached"),
     ("positions are open", "position limit reached"),
     ("exposure", "maximum exposure reached"),
+    ("No margin left", "no margin left"),
     ("Risk/reward", "risk/reward below the minimum"),
 )
 
@@ -83,6 +91,14 @@ class BacktestConfig:
     trade_through_bps: float = 1.0
     cooldown_bars: int = 4  # bars to wait after an exit before re-entering the same symbol
     min_notional: float = 5.0
+    market: str = "spot"  # "spot" or "futures" (USDT-M perpetuals)
+    maker_fee_pct: float | None = None  # futures take-profit (limit) fills; None = fee_rate_pct
+    max_leverage: int = 3  # futures
+    maintenance_margin_pct: float = 1.0  # futures, for the approximate liquidation price
+    # futures funding settlements per symbol: (times in ms, rates); not part of the stored settings
+    funding_events: Mapping[str, tuple[np.ndarray, np.ndarray]] | None = field(
+        default=None, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         if self.end_ms <= self.start_ms:
@@ -96,6 +112,10 @@ class BacktestConfig:
             raise ValueError("risk per trade must be between 0 and 10%")
         if self.max_open_positions < 1:
             raise ValueError("at least one open position must be allowed")
+        if self.market not in ("spot", "futures"):
+            raise ValueError("market must be spot or futures")
+        if not 1 <= self.max_leverage <= 125:
+            raise ValueError("maximum leverage must be between 1 and 125")
 
     @property
     def fee(self) -> float:
@@ -108,10 +128,14 @@ class BacktestConfig:
 
     @property
     def rules(self) -> ExecutionRules:
-        return ExecutionRules(self.fee, self.market_cost, self.trade_through_bps / BPS, ENTRY_TF.milliseconds)
+        maker = None if self.maker_fee_pct is None else self.maker_fee_pct / 100
+        return ExecutionRules(
+            self.fee, self.market_cost, self.trade_through_bps / BPS, ENTRY_TF.milliseconds, maker
+        )
 
     def to_dict(self) -> dict[str, Any]:
-        d = asdict(self)
+        d = asdict(replace(self, funding_events=None))
+        d.pop("funding_events")
         d["exit_plan"] = self.exit_plan.to_dict()
         return d
 
@@ -157,12 +181,19 @@ def run_backtest(
     btc: Mapping[Timeframe, Bars] | None = None,
     signals: Mapping[str, SignalSet] | None = None,
     rules: Mapping[str, SymbolRules] | None = None,
+    funding: Mapping[str, tuple[np.ndarray, np.ndarray]] | None = None,
 ) -> BacktestResult:
-    """Run one backtest. Pass precomputed ``signals`` to reuse them across exit-plan variations."""
+    """Run one backtest. Pass precomputed ``signals`` to reuse them across exit-plan variations.
+    ``funding`` maps a symbol to (funding times in ms, rates) for futures."""
     if signals is None:
         if strategy is None:
             raise ValueError("pass a strategy or precomputed signals")
         signals = {sym: strategy.evaluate(frames, btc) for sym, frames in data.items()}
+    side = next(iter(signals.values())).side if signals else 1
+    futures = config.market == "futures"
+    funding = funding if funding is not None else (config.funding_events if futures else None)
+    if side < 0 and not futures:
+        raise ValueError("short strategies can only be tested on the futures market")
     m15 = {sym: frames[ENTRY_TF] for sym, frames in data.items()}
     plan = config.exit_plan
     bar_ms = ENTRY_TF.milliseconds
@@ -181,6 +212,12 @@ def run_backtest(
         consecutive_loss_warning=10**6,
     )
     default_rules = SymbolRules(min_notional=Decimal(str(config.min_notional)))
+    maker_rate = Decimal(
+        str((config.maker_fee_pct if config.maker_fee_pct is not None else config.fee_rate_pct) / 100)
+    )
+    mmr = Decimal(str(config.maintenance_margin_pct / 100))
+    margins: dict[str, float] = {}  # futures: margin locked per open position
+    fund_ptr = dict.fromkeys(funding or {}, 0)
 
     # Entry candidates: signal bars inside the window, keyed by timeline position of the signal bar.
     events: dict[int, list[tuple[float, str, int]]] = {}
@@ -212,17 +249,33 @@ def run_backtest(
     def skip(reason: str) -> None:
         skipped[reason] = skipped.get(reason, 0) + 1
 
+    # Cash accounting works for both sides: a long pays the price on entry and receives it on exit, a short
+    # receives it on entry and pays it back on exit; equity marks each position at side x quantity x close.
     def mark(k: int) -> float:
         total = cash
         for sym, p in positions.items():
-            total += p.quantity * float(m15[sym].close[tl.index[sym][k]])
+            total += p.side * p.quantity * float(m15[sym].close[tl.index[sym][k]])
         return total
 
     def book(p: Position, fills: list[Fill]) -> None:
         nonlocal cash, realized_today
         for f in fills:
-            cash += f.price * f.quantity - f.fee
+            cash += p.side * f.price * f.quantity - f.fee
             realized_today += realized(p, f)
+
+    def settle_funding(t: int) -> None:
+        nonlocal cash, realized_today
+        for sym, (times, rates) in (funding or {}).items():
+            j = fund_ptr[sym]
+            while j < len(times) and times[j] <= t:
+                p = positions.get(sym)
+                if p is not None and times[j] > p.entry_time:
+                    k_now = int(tl.index[sym][k])
+                    paid = apply_funding(p, float(rates[j]), float(m15[sym].open[k_now]))
+                    cash -= paid
+                    realized_today -= paid
+                j += 1
+            fund_ptr[sym] = j
 
     def feature(sym: str, name: str, i: int) -> float | None:
         arr = signals[sym].features.get(name)
@@ -244,39 +297,75 @@ def run_backtest(
                 skip("next bar missing (data gap)")
                 continue
             ref = float(b.open[nxt])
-            entry = ref * (1 + config.market_cost)
+            entry = entry_price(ref, xr, side)
             levels = plan.levels(
-                entry, atr=feature(sym, "atr", sig_i), structure_stop=feature(sym, "structure_stop", sig_i)
+                entry,
+                atr=feature(sym, "atr", sig_i),
+                structure_stop=feature(sym, "structure_stop", sig_i),
+                side=side,
             )
             if levels is None:
                 skip("stop could not be placed (too close, too far or no reference)")
                 continue
             stop, targets = levels
-            open_exposure = sum(p.entry_price * p.quantity for p in positions.values())
             capital = mark(k)
+            sym_rules = (rules or {}).get(sym, default_rules)
             try:
-                sized = plan_long_position(
-                    capital=Decimal(str(capital)),
-                    entry=Decimal(str(entry)),
-                    stop=Decimal(str(stop)),
-                    targets=[Decimal(str(x)) for x in targets],
-                    limits=limits,
-                    costs=costs,
-                    rules=(rules or {}).get(sym, default_rules),
-                    portfolio=PortfolioState(
-                        open_positions=len(positions),
-                        open_exposure=Decimal(str(open_exposure)),
-                        realized_pnl_today=Decimal(str(min(0.0, realized_today))),
-                    ),
-                )
+                if futures:
+                    sized_f = plan_futures_position(
+                        capital=Decimal(str(capital)),
+                        entry=Decimal(str(entry)),
+                        stop=Decimal(str(stop)),
+                        targets=[Decimal(str(x)) for x in targets],
+                        side="long" if side > 0 else "short",
+                        limits=limits,
+                        costs=costs,
+                        maker_fee_rate=maker_rate,
+                        rules=sym_rules,
+                        portfolio=PortfolioState(
+                            open_positions=len(positions),
+                            open_exposure=Decimal(str(sum(margins.values()))),
+                            realized_pnl_today=Decimal(str(min(0.0, realized_today))),
+                        ),
+                        max_leverage=config.max_leverage,
+                        maintenance_margin=mmr,
+                    )
+                    status, reasons_, qty_d, risk_d = (
+                        sized_f.status,
+                        sized_f.reasons,
+                        sized_f.quantity,
+                        sized_f.risk_amount,
+                    )
+                else:
+                    open_exposure = sum(p.entry_price * p.quantity for p in positions.values())
+                    sized = plan_long_position(
+                        capital=Decimal(str(capital)),
+                        entry=Decimal(str(entry)),
+                        stop=Decimal(str(stop)),
+                        targets=[Decimal(str(x)) for x in targets],
+                        limits=limits,
+                        costs=costs,
+                        rules=sym_rules,
+                        portfolio=PortfolioState(
+                            open_positions=len(positions),
+                            open_exposure=Decimal(str(open_exposure)),
+                            realized_pnl_today=Decimal(str(min(0.0, realized_today))),
+                        ),
+                    )
+                    status, reasons_, qty_d, risk_d = (
+                        sized.status,
+                        sized.reasons,
+                        sized.quantity,
+                        sized.risk_amount,
+                    )
             except ValueError:
                 skip("invalid plan")
                 continue
-            if sized.status != "ok":
-                skip(reason_group(sized.reasons[0]) if sized.reasons else "blocked by risk limits")
+            if status != "ok":
+                skip(reason_group(reasons_[0]) if reasons_ else "blocked by risk limits")
                 continue
-            qty = float(sized.quantity)
-            if entry * qty * (1 + config.fee) > cash:
+            qty = float(qty_d)
+            if not futures and entry * qty * (1 + config.fee) > cash:
                 skip("not enough cash")
                 continue
             p = open_position(
@@ -288,14 +377,19 @@ def run_backtest(
                 stop=stop,
                 targets=targets,
                 quantity=qty,
-                risk_amount=float(sized.risk_amount),
+                risk_amount=float(risk_d),
                 plan=plan,
                 rules=xr,
                 reasons=signals[sym].reasons(sig_i),
+                side=side,
             )
-            cash -= entry * qty + p.entry_fee
+            cash -= side * entry * qty + p.entry_fee
             positions[sym] = p
+            if futures:
+                margins[sym] = float(sized_f.margin)
         pending = []
+        if funding:
+            settle_funding(t)
 
         # 2) manage open positions on this bar
         for sym in list(positions):
@@ -306,7 +400,7 @@ def run_backtest(
                     book(
                         p,
                         [
-                            sell(
+                            close(
                                 p,
                                 int(b.open_time[-1]),
                                 float(b.close[-1]),
@@ -319,6 +413,7 @@ def run_backtest(
                     )
                     trades.append(to_trade(p, "data_end"))
                     del positions[sym]
+                    margins.pop(sym, None)
                 continue
             i = int(tl.index[sym][k])
             fills, reason = step(
@@ -328,6 +423,7 @@ def run_backtest(
             if reason is not None:
                 trades.append(to_trade(p, reason))
                 del positions[sym]
+                margins.pop(sym, None)
                 cooldown_until[sym] = k + config.cooldown_bars
 
         # 3) end of the window: close what is left at this bar's close
@@ -336,8 +432,9 @@ def run_backtest(
             for sym in list(positions):
                 p = positions.pop(sym)
                 c = float(m15[sym].close[tl.index[sym][k]])
-                book(p, [sell(p, t, c, p.quantity, "end", market=True, rules=xr)])
+                book(p, [close(p, t, c, p.quantity, "end", market=True, rules=xr)])
                 trades.append(to_trade(p, "end"))
+                margins.pop(sym, None)
 
         # 4) new signals on this bar's close become entries on the next bar
         if not last_bar:

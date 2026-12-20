@@ -284,6 +284,12 @@ case "$code" in
 esac
 code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 https://data.binance.vision/ || true)
 [ "$code" = 200 ] && ok "history archive reachable (for backtests)" || warn "data.binance.vision returned HTTP $code"
+code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 https://fapi.binance.com/fapi/v1/ping || true)
+case "$code" in
+200) ok "Binance Futures market data reachable (for futures signals)" ;;
+451) warn "Binance Futures refuses this server's location (HTTP 451): futures signals will not work here; Spot still does." ;;
+*) warn "Binance Futures check returned HTTP $code; futures signals show the cause on the Trading signals page." ;;
+esac
 IP=$(public_ip)
 RESOLVED=$(getent ahostsv4 "$DOMAIN" 2>/dev/null | awk 'NR==1 {print $1}' || true)
 if [ -z "$IP" ]; then

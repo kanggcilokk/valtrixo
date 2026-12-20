@@ -1,7 +1,7 @@
 # Signal engine
 
-**Status:** implemented. Six versioned strategies can be backtested (phase 3) and run live on closed candles
-(phase 4, `valtrixo/paper/live.py`). Live signals are followed as paper trades with the backtester's own fill
+**Status:** implemented. Eight versioned strategies (six long, two short) can be backtested and run live on
+closed candles (`valtrixo/paper/live.py`), on Spot or, for longs and shorts, on USDT-M futures. Live signals are followed as paper trades with the backtester's own fill
 and exit rules, recorded in the journal, and sent to Telegram if you set it up. A strategy's signals deserve
 money only after it passes walk-forward backtesting with a holdout and the paper-trading criteria in
 IMPLEMENTATION_PLAN.md.
@@ -48,7 +48,8 @@ decision time (`signals/bars.align`), never from a forming candle.
 
 ## Strategies (versioned)
 
-All are long-only Spot strategies. The shared **trend filter** is: 1D close above EMA50; 4H EMA20 above EMA50
+Six are long strategies (Spot or futures); two are short strategies for USDT-M futures only. The shared
+long **trend filter** is: 1D close above EMA50; 4H EMA20 above EMA50
 and 4H close above EMA50; 1H close above EMA50; BTC 4H close above its EMA50 (no new longs while BTC is falling).
 
 | Key | Name | Decides on | Rules besides the trend filter | Default exit plan |
@@ -59,6 +60,8 @@ and 4H close above EMA50; 1H close above EMA50; BTC 4H close above its EMA50 (no
 | `mean_reversion` | Mean reversion (1H) 1.0.0 | 1H | **its own filter:** 1D close above EMA50; 1H close above EMA200; 1H RSI(2) below 10; 1H close below the lower Bollinger band (20, 2) | reversion |
 | `candle` | Candle pattern (alone) 1.0.0 | 1H | a bullish pattern closes; no trend filter (a control, to measure what patterns are worth alone) | structure |
 | `candle_trend` | Candle pattern in an uptrend 1.0.0 | 1H | trend filter without the 1H EMA50 rule; a bullish pattern; a 1H low within 0.5% of EMA20 or EMA50 in the last 3 bars; volume ≥ average | structure |
+| `pullback_1h_short` | Trend pullback short (1H) 1.0.0 | 1H | the mirror of `pullback_1h`: 1D close below EMA50, 4H EMA20 below EMA50 and 4H close below EMA50, 1H close below EMA50, BTC 4H below its EMA50; a 1H high within 0.3% of EMA20 in the last 3 bars; close back below EMA20; RSI rose above 55 in the last 6 bars and crosses back below 50; volume ≥ average | atr |
+| `mean_reversion_short` | Mean reversion short (1H) 1.0.0 | 1H | its own filter: 1D close below EMA50; 1H close below EMA200; 1H RSI(2) above 90; close above the upper Bollinger band (20, 2) | reversion |
 
 A 1H decision is placed on the 15m candle that closes with the hour, so every strategy enters at the open of the
 next 15m candle. Candle patterns (`signals/candles.py`, each detector causal):
@@ -83,7 +86,9 @@ of three ways:
 - **ATR multiple:** entry minus *k* × ATR(14) on the strategy's decision timeframe at the signal, so it widens
   in wild markets;
 - **Structure:** 0.1% below the setup's own low (the candle pattern's low, or the lowest low of the last 6 bars
-  of the decision timeframe).
+  of the decision timeframe); for a short, 0.1% above the highest high of the last 6 bars.
+
+For a short everything is mirrored: the stop sits above the entry and the targets below it.
 
 ATR and structure stops must end up between 0.3% and 25% below the entry, or the signal is skipped. Targets are
 percentages above the entry, or multiples of the risk (R, where 1R is the entry-to-stop distance).
@@ -131,6 +136,23 @@ Telegram, and scored like any other prediction. It never changes the signal.
 **Telegram alerts:** a bot token from @BotFather, stored encrypted with `AI_KEY_ENCRYPTION_SECRET`; the chat is
 found from the bot's latest message. Alerts: new signals (pair, strategy, stop and targets with %, size, the
 reasons), and optionally entries, targets and exits. Errors never echo the token. Valtrixo never places orders.
+
+## Futures signals
+
+Each live strategy runs on **Spot** or **Futures** (chosen per strategy on the Trading signals page; short
+strategies are futures only). The decision is always made on the stored Spot candles. For a futures signal:
+
+- the worker loads the USDT-M perpetual contracts and their order rules from Binance's public futures API
+  every 12 hours (`futures_symbols`); only pairs whose perpetual has the same symbol get futures signals;
+- the signal is priced at the contract's **mark price** and sized with the leverage recommendation in
+  RISK_MANAGEMENT.md (leverage, margin, approximate liquidation price), plus the current funding rate;
+- the paper trade is filled and followed on **futures 15m candles** fetched from Binance, with the taker fee on
+  market fills and stops, the maker fee on take-profits, and **funding** paid or received at each settlement;
+- the journal paper trade records market, direction, leverage and funding.
+
+If Binance Futures cannot be reached (for example HTTP 451 from a restricted server location), the reason is
+shown at the top of the page, no futures signal is created, and open futures paper trades catch up once data is
+available again. Spot signals are unaffected.
 
 ## State machine
 

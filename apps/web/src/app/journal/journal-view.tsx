@@ -8,7 +8,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { ErrorNote, Loading } from "@/components/States";
 import { price, usdt } from "@/lib/format";
 import { apiSend } from "@/lib/send";
-import type { Asset, JournalEntry, JournalList, JournalStats } from "@/lib/types";
+import type { Asset, JournalEntry, JournalList, JournalStats, Market, Side } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 
 /** datetime-local value (browser local time) for "now". */
@@ -39,6 +39,18 @@ function signed(v: string | null, suffix = ""): { text: string; tone: string } {
   return { text: `${n > 0 ? "+" : ""}${usdt(v)}${suffix}`, tone: n > 0 ? "text-up" : n < 0 ? "text-down" : "" };
 }
 
+/** "· short 3x" for futures trades, nothing for Spot. */
+function Kind({ e }: { e: JournalEntry }) {
+  if (e.market !== "futures") return null;
+  return (
+    <span className={e.side === "short" ? "text-down" : "text-up"}>
+      {" "}
+      · {e.side}
+      {e.leverage ? ` ${e.leverage}x` : ""}
+    </span>
+  );
+}
+
 function Stats({ s }: { s: JournalStats }) {
   const net = signed(s.net_pnl, " USDT");
   const items: [string, string, string?][] = [
@@ -65,6 +77,9 @@ function Stats({ s }: { s: JournalStats }) {
 
 interface Draft {
   symbol: string;
+  market: Market;
+  side: Side;
+  leverage: string;
   entry_time: string;
   entry_price: string;
   quantity: string;
@@ -82,6 +97,9 @@ function AddTrade({ assets, isPaper, onDone }: { assets: Asset[]; isPaper: boole
   const params = useSearchParams();
   const [draft, setDraft] = useState<Draft>(() => ({
     symbol: params.get("symbol") ?? assets[0]?.symbol ?? "",
+    market: params.get("market") === "futures" ? "futures" : "spot",
+    side: params.get("side") === "short" ? "short" : "long",
+    leverage: params.get("leverage") ?? "",
     entry_time: localNow(),
     entry_price: params.get("entry") ?? "",
     quantity: params.get("qty") ?? "",
@@ -104,6 +122,10 @@ function AddTrade({ assets, isPaper, onDone }: { assets: Asset[]; isPaper: boole
     setError(null);
     const required: [string, string][] = [["Entry price", draft.entry_price], ["Quantity", draft.quantity], ["Fees", draft.fees]];
     const optional: [string, string][] = [["Stop loss", draft.stop_loss], ["Take profit", draft.take_profit]];
+    if (draft.market === "futures" && draft.leverage.trim() && !/^\d{1,3}$/.test(draft.leverage.trim())) {
+      setError("Leverage: enter a whole number, for example 3.");
+      return;
+    }
     if (draft.closed) required.push(["Exit price", draft.exit_price]);
     const bad = required.find(([, v]) => !isDecimal(v)) ?? optional.find(([, v]) => v.trim() && !isDecimal(v));
     if (bad) {
@@ -116,6 +138,9 @@ function AddTrade({ assets, isPaper, onDone }: { assets: Asset[]; isPaper: boole
         symbol: draft.symbol,
         is_paper: isPaper,
         signal_id: signalId,
+        market: draft.market,
+        side: draft.market === "futures" ? draft.side : "long",
+        leverage: draft.market === "futures" && draft.leverage.trim() ? Number(draft.leverage) : null,
         entry_time: toIso(draft.entry_time),
         entry_price: draft.entry_price.trim(),
         quantity: draft.quantity.trim(),
@@ -155,11 +180,32 @@ function AddTrade({ assets, isPaper, onDone }: { assets: Asset[]; isPaper: boole
             ))}
           </select>
         </label>
+        <label className="block">
+          <span className="block text-muted">Market</span>
+          <select value={draft.market} onChange={set("market")}
+            className="mt-1 w-full rounded-sm border border-rule-strong bg-panel px-2 py-1.5 text-paper">
+            <option value="spot">Spot</option>
+            <option value="futures">Futures (USDT-M)</option>
+          </select>
+        </label>
+        {draft.market === "futures" ? (
+          <>
+            <label className="block">
+              <span className="block text-muted">Direction</span>
+              <select value={draft.side} onChange={set("side")}
+                className="mt-1 w-full rounded-sm border border-rule-strong bg-panel px-2 py-1.5 text-paper">
+                <option value="long">Long</option>
+                <option value="short">Short</option>
+              </select>
+            </label>
+            <Field label="Leverage" suffix="x" inputMode="numeric" value={draft.leverage} onChange={set("leverage")} />
+          </>
+        ) : null}
         <Field label="Entry time (your local time)" type="datetime-local" value={draft.entry_time} onChange={set("entry_time")} />
         <Field label="Entry price" inputMode="decimal" value={draft.entry_price} onChange={set("entry_price")} />
         <Field label="Quantity" inputMode="decimal" value={draft.quantity} onChange={set("quantity")} />
         <Field label="Stop loss" inputMode="decimal" value={draft.stop_loss} onChange={set("stop_loss")}
-          hint="Needed to measure the trade in R" />
+          hint={draft.market === "futures" && draft.side === "short" ? "Above the entry for a short" : "Needed to measure the trade in R"} />
         <Field label="Take profit" inputMode="decimal" value={draft.take_profit} onChange={set("take_profit")} />
         <Field label="Fees paid" suffix="USDT" inputMode="decimal" value={draft.fees} onChange={set("fees")} />
         <Field label="Setup" placeholder="e.g. 4H breakout retest" maxLength={80} value={draft.setup} onChange={set("setup")} />
@@ -192,14 +238,21 @@ function CloseRow({ entry, onDone }: { entry: JournalEntry; onDone: () => void }
   const [exitTime, setExitTime] = useState(localNow);
   const [exitPrice, setExitPrice] = useState("");
   const [fees, setFees] = useState(entry.fees.replace(/\.?0+$/, "") || "0");
+  const [funding, setFunding] = useState("0");
   const [error, setError] = useState<string | null>(null);
+  const futures = entry.market === "futures";
   const close = async () => {
-    if (!isDecimal(exitPrice) || !isDecimal(fees)) {
-      setError("Enter the exit price and total fees as numbers.");
+    if (!isDecimal(exitPrice) || !isDecimal(fees) || (futures && !/^-?\d+([.,]\d+)?$/.test(funding.trim()))) {
+      setError("Enter the exit price, total fees and funding as numbers.");
       return;
     }
     try {
-      await apiSend("PATCH", `journal/${entry.id}`, { exit_time: toIso(exitTime), exit_price: exitPrice.trim(), fees: fees.trim() });
+      await apiSend("PATCH", `journal/${entry.id}`, {
+        exit_time: toIso(exitTime),
+        exit_price: exitPrice.trim(),
+        fees: fees.trim(),
+        ...(futures ? { funding: funding.trim().replace(",", ".") } : {}),
+      });
       onDone();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not close the trade.");
@@ -212,6 +265,10 @@ function CloseRow({ entry, onDone }: { entry: JournalEntry; onDone: () => void }
           <Field label="Exit time" type="datetime-local" value={exitTime} onChange={(e) => setExitTime(e.target.value)} />
           <Field label="Exit price" inputMode="decimal" value={exitPrice} onChange={(e) => setExitPrice(e.target.value)} />
           <Field label="Total fees" suffix="USDT" inputMode="decimal" value={fees} onChange={(e) => setFees(e.target.value)} />
+          {futures ? (
+            <Field label="Funding paid" suffix="USDT" inputMode="decimal" value={funding}
+              onChange={(e) => setFunding(e.target.value)} hint="Negative if you received it" />
+          ) : null}
           <Button onClick={close}>Close trade</Button>
           <Button variant="quiet" onClick={onDone}>Cancel</Button>
           {error ? <Message tone="error">{error}</Message> : null}
@@ -316,7 +373,7 @@ export function JournalView() {
                   const pnl = signed(e.realized_pnl);
                   return (
                     <tr key={e.id}>
-                      <td>{e.symbol}</td>
+                      <td>{e.symbol}<Kind e={e} /></td>
                       <td className="num">{when(e.exit_time)}</td>
                       <td className="r num">{price(e.entry_price)}</td>
                       <td className="r num">{price(e.exit_price)}</td>
@@ -346,11 +403,14 @@ function FragmentRows({ entry: e, closing, onClose, onDone, onDelete }: {
   return (
     <>
       <tr>
-        <td>{e.symbol}</td>
+        <td>{e.symbol}<Kind e={e} /></td>
         <td className="num">{when(e.entry_time)}</td>
         <td className="r num">{price(e.entry_price)}</td>
         <td className="r num">{price(e.quantity)}</td>
-        <td className="r num">{usdt(e.notional)}</td>
+        <td className="r num">
+          {usdt(e.notional)}
+          {e.margin ? <span className="block text-xs text-faint">margin {usdt(e.margin)}</span> : null}
+        </td>
         <td className={`r num ${e.stop_loss ? "" : "text-brass"}`}>{e.stop_loss ? price(e.stop_loss) : "none"}</td>
         <td className="r num text-muted">{e.initial_risk ? usdt(e.initial_risk) : "—"}</td>
         <td className="max-w-48 truncate text-muted" title={e.notes ?? undefined}>{e.setup ?? ""}</td>

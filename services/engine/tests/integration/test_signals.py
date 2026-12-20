@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections.abc import AsyncIterator
 from typing import Any
@@ -13,6 +14,7 @@ from sqlalchemy import select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from tests.fake_futures import FakeFutures
 from tests.fake_telegram import TOKEN, FakeTelegram
 from tests.integration.test_ai_api import ETH, READ, SECRET, WRITE, FakeProvider, save_key, to_candles
 from tests.synthetic import trending_15m
@@ -25,6 +27,7 @@ from valtrixo.db import repositories as repo
 from valtrixo.db.models import (
     AlertSettings,
     Asset,
+    FuturesSymbol,
     LiveStrategy,
     Signal,
     SignalEngineState,
@@ -76,16 +79,19 @@ class World:
         self.price = price
         self.now = last + BAR + 40_000
         self.telegram = FakeTelegram()
+        self.futures = FakeFutures()
         self.strategy = FiresAt()
         self.engine = SignalEngine(
             Settings(AI_KEY_ENCRYPTION_SECRET=SECRET),
             sessions,
             telegram=self.telegram.client(),
+            futures=self.futures.client(),
             clock=lambda: self.now,
         )
 
     async def add_bar(self, o: float, h: float, lo: float, c: float, *, gap: int = 0) -> int:
         t = self.last + BAR * (1 + gap)
+        self.futures.bars.setdefault("ETHUSDT", {})[t] = (o, h, lo, c)
         b = Bars(
             Timeframe.M15,
             np.array([t], dtype=np.int64),
@@ -304,6 +310,14 @@ async def test_live_strategy_settings_and_signal_listing(world: World, api: dict
     keys = {s["key"]: s for s in listing["strategies"]}
     assert {"pullback", "breakout", "mean_reversion", "candle_trend", "test_live"} <= set(keys)
     assert keys["test_live"]["enabled"] and not keys["pullback"]["enabled"]
+    assert (
+        keys["pullback_1h_short"]["markets"] == ["futures"]
+        and keys["pullback_1h_short"]["market"] == "futures"
+    )
+    bad = await w.put("/api/live/strategies/pullback_1h_short", json={"enabled": True, "market": "spot"})
+    assert bad.status_code == 422 and "futures" in bad.text
+    fut = await w.put("/api/live/strategies/pullback_1h", json={"enabled": False, "market": "futures"})
+    assert next(x for x in fut.json()["strategies"] if x["key"] == "pullback_1h")["market"] == "futures"
     assert keys["pullback"]["exit_plan_label"].startswith("stop -5%") and "atr" in listing["presets"]
 
     assert (await r.put("/api/live/strategies/pullback", json={"enabled": True})).status_code == 403
@@ -328,6 +342,7 @@ async def test_live_strategy_settings_and_signal_listing(world: World, api: dict
     out = (await r.get("/api/signals", params={"status": "open"})).json()
     (sig,) = out["signals"]
     assert sig["symbol"] == "ETHUSDT" and sig["state"] == "ACTIVE" and len(sig["take_profits"]) == 2
+    assert (sig["market"], sig["side"]) == ("spot", "long")
     assert out["stats"]["test_live"]["open"] == 1
     assert (await r.get("/api/signals", params={"status": "closed"})).json()["signals"] == []
     one = (await r.get(f"/api/signals/{sig['id']}")).json()
@@ -415,3 +430,171 @@ async def test_ai_second_opinion_is_linked_and_sent(world: World, api: dict[str,
     assert "AI on ETHUSDT" in ai_text and "BUY 61/100" in ai_text and "&lt;b&gt;pullback" in ai_text
     listed = (await api["r"].get("/api/signals")).json()["signals"][0]
     assert listed["ai"]["action"] == "BUY" and listed["ai"]["confidence"] == 61
+
+
+class FiresShortAt(FiresAt):
+    spec = dataclasses.replace(FiresAt.spec, key="test_short", name="Test short", side="short")
+
+
+SHORT_PLAN = {
+    "stop_pct": 0.01,
+    "take_profits": [{"pct": 0.015, "fraction": 0.5}, {"pct": 0.03, "fraction": 0.5}],
+    "trail_pct": None,
+    "breakeven_after_tp1": True,
+    "max_hold_hours": 48,
+    "stop_mode": "pct",
+}
+
+
+async def _futures_short(world: World, monkeypatch: pytest.MonkeyPatch) -> FiresShortAt:
+    short = FiresShortAt()
+    short.target = world.last
+    monkeypatch.setitem(STRATEGIES, "test_short", short)
+    world.futures.marks["ETHUSDT"] = world.price
+    async with world.sessions() as s, s.begin():
+        rows = await ensure_live_rows(s)
+        await s.execute(update(LiveStrategy).values(enabled=False))
+        rows["test_short"].enabled = True
+        rows["test_short"].market = "futures"
+        rows["test_short"].exit_plan = SHORT_PLAN
+    return short
+
+
+async def test_futures_short_with_leverage_and_funding(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    await _futures_short(world, monkeypatch)
+    p = world.price
+    summary = await world.engine.process(world.last)
+    assert summary["new_signals"] == 1 and summary["futures_error"] is None
+    (sig,) = await world.signals()
+    assert (sig.market, sig.side, sig.direction) == ("futures", "short", "SELL")
+    assert float(sig.stop_loss) > p > float(sig.tp1) > float(sig.tp2)
+    assert sig.sizing is not None and sig.sizing["leverage"] == 3  # ~820 USDT on 333 USDT of margin
+    assert float(sig.sizing["liquidation_price"]) == pytest.approx(p * 0.9994 * (1 + 1 / 3 - 0.01), rel=1e-4)
+    text = world.telegram.texts()[0]
+    assert "SHORT signal (futures): ETHUSDT" in text and "Leverage: 3x isolated" in text
+    assert "Funding now: 0.0100% per settlement (longs pay)" in text and "close 50%" in text
+    async with world.sessions() as s:
+        assert await s.get(FuturesSymbol, "ETHUSDT") is not None  # contracts were loaded on demand
+
+    await world.add_bar(p, p * 1.002, p * 0.998, p)
+    await world.engine.process(world.last)
+    (sig,) = await world.signals()
+    entry = sig.position["entry_price"]
+    assert sig.state == "TRIGGERED" and entry == pytest.approx(p * (1 - 0.0006))
+    async with world.sessions() as s:
+        journal = await s.get(TradingJournal, sig.paper_journal_id)
+        assert journal is not None and (journal.market, journal.side, journal.leverage) == (
+            "futures",
+            "short",
+            3,
+        )
+        assert float(journal.stop_loss) > float(journal.entry_price)
+
+    for _ in range(3):  # the third bar opens on the hour: one funding settlement, received by the short
+        await world.add_bar(p, p * 1.002, p * 0.998, p)
+        await world.engine.process(world.last)
+    (sig,) = await world.signals()
+    qty = sig.position["initial_quantity"]
+    assert sig.position["funding"] == pytest.approx(-qty * p * 0.0001)
+
+    await world.add_bar(p, p * 1.001, entry * 0.984, entry * 0.986)  # through TP1 (below the entry)
+    await world.engine.process(world.last)
+    await world.add_bar(entry * 0.986, entry * 0.987, entry * 0.969, entry * 0.97)  # through TP2
+    await world.engine.process(world.last)
+    (sig,) = await world.signals()
+    assert sig.state == "COMPLETED" and float(sig.result_r) > 1.5
+    async with world.sessions() as s:
+        journal = await s.get(TradingJournal, sig.paper_journal_id)
+        assert journal is not None and float(journal.exit_price) == pytest.approx(entry * 0.9775, rel=1e-3)
+        assert float(journal.funding) < 0 and float(journal.realized_pnl) > 0
+    texts = world.telegram.texts()
+    assert any("short entered at" in t for t in texts) and any("short closed (TP2)" in t for t in texts)
+
+
+async def test_futures_unreachable_is_reported_not_fatal(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _futures_short(world, monkeypatch)
+    world.futures.refuse = 451
+    summary = await world.engine.process(world.last)
+    assert summary["new_signals"] == 0 and "451" in (summary["futures_error"] or "")
+    async with world.sessions() as s:
+        state = await s.get(SignalEngineState, 1)
+        assert state is not None and state.last_error is None  # the bar itself was processed
+    world.futures.refuse = None
+    world.futures.contracts = {}  # a pair without a perpetual gets no futures signal
+    world.engine._contracts_at = -(10**12)
+    assert (await world.engine.process(world.last))["new_signals"] == 0
+
+
+async def test_futures_calculator_and_short_journal(api: dict[str, Any]) -> None:
+    r, w = api["r"], api["w"]
+    settings = {
+        "trading_capital": "1000",
+        "risk_per_trade_pct": "1",
+        "max_open_positions": 3,
+        "daily_loss_limit_pct": "3",
+        "min_risk_reward": "1",
+        "max_portfolio_exposure_pct": "100",
+        "consecutive_loss_warning": 3,
+        "fee_rate_pct": "0.1",
+        "slippage_bps": "5",
+        "max_leverage": 5,
+    }
+    saved = (await w.put("/api/settings/risk", json=settings)).json()
+    assert saved["max_leverage"] == 5 and saved["futures_fee_rate_pct"] == "0.0500"
+    kept = (await w.put("/api/settings/risk", json=settings | {"max_leverage": None})).json()
+    assert kept["max_leverage"] == 5  # omitted futures fields keep their stored value
+
+    calc = await r.post(
+        "/api/risk/calculate",
+        json={
+            "symbol": "ETHUSDT",
+            "entry_price": "100",
+            "stop_loss": "101",
+            "take_profits": ["98"],
+            "market": "futures",
+            "side": "short",
+            "spread_bps": "2",
+        },
+    )
+    body = calc.json()
+    assert calc.status_code == 200, calc.text
+    assert body["market"] == "futures" and body["side"] == "short" and body["futures"]["leverage"] == 3
+    assert float(body["futures"]["liquidation_price"]) > 101
+    assert any("contract rules" in x for x in body["warnings"])  # none stored in this test
+    spot_short = await r.post(
+        "/api/risk/calculate",
+        json={"symbol": "ETHUSDT", "entry_price": "100", "stop_loss": "101", "side": "short"},
+    )
+    assert spot_short.status_code == 400
+
+    trade = {
+        "symbol": "ETHUSDT",
+        "market": "futures",
+        "side": "short",
+        "leverage": 4,
+        "entry_time": "2026-01-02T00:00:00Z",
+        "entry_price": "100",
+        "quantity": "2",
+        "stop_loss": "102",
+    }
+    opened = await w.post("/api/journal", json=trade)
+    assert opened.status_code == 201, opened.text
+    assert opened.json()["margin"] == "50.00"
+    status_body = (await r.get("/api/risk/status")).json()
+    assert status_body["open_exposure"] == "50.00"  # the margin, not the 200 USDT position
+    closed = await w.patch(
+        f"/api/journal/{opened.json()['id']}",
+        json={"exit_time": "2026-01-02T05:00:00Z", "exit_price": "95", "fees": "0.2", "funding": "-0.05"},
+    )
+    out = closed.json()
+    assert out["realized_pnl"] == "9.85" and out["r_multiple"] == "2.46"
+    bad = [
+        trade | {"market": "spot", "leverage": None},  # a short needs futures
+        trade | {"stop_loss": "98"},  # a short's stop goes above the entry
+        trade
+        | {"side": "long", "market": "spot", "stop_loss": "98", "leverage": 2},  # leverage is futures only
+    ]
+    for b in bad:
+        assert (await w.post("/api/journal", json=b)).status_code == 422, b

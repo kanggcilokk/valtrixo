@@ -5,8 +5,8 @@ a trading journal, strategies with an honest backtester, live signals followed a
 alerts, and an AI analyst that uses your own OpenAI or Claude key. Every idea, rule-based or AI, has to prove
 itself before it is trusted.
 
-**Manual execution only.** Valtrixo reads public market data. It holds no exchange keys, never places orders
-and never requests withdrawal permissions. A signal score or an AI confidence is never a probability of winning.
+**Manual execution only.** Valtrixo reads public market data (Spot and USDT-M futures). It holds no exchange
+keys, never places orders and never requests withdrawal permissions. Leverage is only ever a recommendation. A signal score or an AI confidence is never a probability of winning.
 
 ## Status
 
@@ -17,6 +17,7 @@ and never requests withdrawal permissions. A signal score or an AI confidence is
 | 3 | Indicators, two short-term strategies with percent-based exits, backtester with grid / out-of-sample / walk-forward, AI analyst (OpenAI or Claude, your key) with rule checks and a track record | **Complete** ([SIGNAL_ENGINE.md](docs/SIGNAL_ENGINE.md), [BACKTESTING_METHODOLOGY.md](docs/BACKTESTING_METHODOLOGY.md), [AI_ANALYST.md](docs/AI_ANALYST.md)) |
 | 3b | Strategy v2: ATR and structure stops, targets in R, results before costs, holdout, four new strategies (1H pullback, mean reversion, candle patterns), candle pattern report | **Complete** |
 | 4 | Live signals on closed candles, paper trades with the backtester's rules, Telegram alerts, AI second opinion, Trading signals page | **Complete** ([SIGNAL_ENGINE.md](docs/SIGNAL_ENGINE.md)) |
+| 4b | USDT-M futures: long and short signals with a leverage recommendation, margin and liquidation estimate, funding, futures backtests and paper trades | **Complete** ([RISK_MANAGEMENT.md](docs/RISK_MANAGEMENT.md)) |
 | 5 | One app with the Porto portfolio dashboard | Planned |
 
 Why this order, and the verification for each phase: [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md).

@@ -1,11 +1,12 @@
-"""One long position managed bar by bar. Shared by the backtester and live paper trading, so a paper trade
-is filled and exited by exactly the same rules as a backtested one.
+"""One position (long or short) managed bar by bar. Shared by the backtester and live paper trading, so a
+paper trade is filled and exited by exactly the same rules as a backtested one.
 
-Rules (see BACKTESTING_METHODOLOGY.md): market entry at the bar's open plus slippage and half the
-spread; stop-market exits at the stop or at a gapped-down open, minus slippage and half the spread;
-take-profits are limit orders filled at the target once a bar trades ``trade_through`` above it; if one bar
+Rules (see BACKTESTING_METHODOLOGY.md): market entry at the bar's open with slippage and half the spread
+against you; stop-market exits at the stop or at an open that gapped through it, again with market costs;
+take-profits are limit orders filled at the target once a bar trades ``trade_through`` beyond it; if one bar
 touches the stop and a target the stop is assumed first; stop moves apply from the next bar; anything left
-exits at the close of the bar where the holding time ends.
+exits at the close of the bar where the holding time ends. ``side`` is +1 for a long and -1 for a short.
+Futures positions also pay or receive funding (``apply_funding``).
 """
 
 from __future__ import annotations
@@ -21,10 +22,15 @@ BPS = 10_000.0
 
 @dataclass(frozen=True)
 class ExecutionRules:
-    fee: float = 0.001  # per fill, fraction of value
+    fee: float = 0.001  # per market fill (taker), fraction of value
     market_cost: float = 0.0006  # slippage + half spread for market orders, fraction of price
-    trade_through: float = 0.0001  # a limit target fills once the high is this far above it
+    trade_through: float = 0.0001  # a limit target fills once price trades this far beyond it
     bar_ms: int = 15 * 60_000
+    maker_fee: float | None = None  # per limit fill (take-profits); None = same as ``fee`` (spot)
+
+    @property
+    def limit_fee(self) -> float:
+        return self.fee if self.maker_fee is None else self.maker_fee
 
     @classmethod
     def from_settings(
@@ -34,9 +40,14 @@ class ExecutionRules:
         spread_bps: float,
         trade_through_bps: float = 1.0,
         bar_ms: int = 15 * 60_000,
+        maker_fee_pct: float | None = None,
     ) -> ExecutionRules:
         return cls(
-            fee_rate_pct / 100, slippage_bps / BPS + spread_bps / 2 / BPS, trade_through_bps / BPS, bar_ms
+            fee_rate_pct / 100,
+            slippage_bps / BPS + spread_bps / 2 / BPS,
+            trade_through_bps / BPS,
+            bar_ms,
+            None if maker_fee_pct is None else maker_fee_pct / 100,
         )
 
 
@@ -75,6 +86,8 @@ class Position:
     highest: float = 0.0
     fills: list[Fill] = field(default_factory=list)
     targets_hit: list[str] = field(default_factory=list)
+    side: int = 1  # +1 long, -1 short
+    funding: float = 0.0  # funding paid (positive) or received (negative), futures only
 
     @property
     def open(self) -> bool:
@@ -108,9 +121,10 @@ def open_position(
     plan: ExitPlan,
     rules: ExecutionRules,
     reasons: list[str] | None = None,
+    side: int = 1,
 ) -> Position:
-    """A position bought at ``entry`` (the bar's open plus market costs). Target quantities follow the plan's
-    fractions; if the fractions add up to 100% the last target sells everything left."""
+    """A position opened at ``entry`` (the bar's open with market costs against you). Target quantities follow
+    the plan's fractions; if the fractions add up to 100% the last target closes everything left."""
     remaining = quantity
     tps: list[tuple[float, float, str]] = []
     sells_everything = plan.remainder < 1e-9
@@ -133,22 +147,39 @@ def open_position(
         targets=tps,
         hold_until=time + int(plan.max_hold_hours * HOUR_MS),
         entry_fee=entry * quantity * rules.fee,
-        slippage_cost=(entry - ref_open) * quantity,
+        slippage_cost=side * (entry - ref_open) * quantity,
         reasons=list(reasons or []),
         trail_active=not tps and plan.trail_pct is not None,
         peak=entry,
+        side=side,
     )
 
 
-def sell(
+def entry_price(ref_open: float, rules: ExecutionRules, side: int = 1) -> float:
+    """Market entry: the open with slippage and half the spread against you."""
+    return ref_open * (1 + side * rules.market_cost)
+
+
+def close(
     p: Position, t: int, ref: float, qty: float, reason: str, *, market: bool, rules: ExecutionRules
 ) -> Fill:
-    price = ref * (1 - rules.market_cost) if market else ref
-    fill = Fill(t, price, ref, qty, reason, price * qty * rules.fee)
-    p.slippage_cost += (ref - price) * qty
+    """Close ``qty`` at ``ref`` (sell for a long, buy back for a short)."""
+    price = ref * (1 - p.side * rules.market_cost) if market else ref
+    fill = Fill(t, price, ref, qty, reason, price * qty * (rules.fee if market else rules.limit_fee))
+    p.slippage_cost += p.side * (ref - price) * qty
     p.fills.append(fill)
     p.quantity -= qty
     return fill
+
+
+sell = close  # the name used before shorts existed
+
+
+def apply_funding(p: Position, rate: float, mark_price: float) -> float:
+    """One funding settlement: longs pay a positive rate, shorts receive it. Returns the amount paid."""
+    paid = p.side * p.quantity * mark_price * rate
+    p.funding += paid
+    return paid
 
 
 def step(
@@ -156,18 +187,22 @@ def step(
 ) -> tuple[list[Fill], str | None]:
     """Apply one bar to an open position. Returns the fills it caused and, if the position closed, why."""
     fills: list[Fill] = []
+    long = p.side > 0
     if p.next_stop is not None:
-        p.stop, p.next_stop = max(p.stop, p.next_stop), None
+        p.stop = max(p.stop, p.next_stop) if long else min(p.stop, p.next_stop)
+        p.next_stop = None
     p.highest, p.lowest = max(p.highest, h), min(p.lowest, lo)
-    if lo <= p.stop:
-        ref = o if (o < p.stop and t != p.entry_time) else p.stop
-        fills.append(sell(p, t, ref, p.quantity, p.stop_kind, market=True, rules=rules))
+    if (lo <= p.stop) if long else (h >= p.stop):
+        gapped = (o < p.stop) if long else (o > p.stop)
+        ref = o if (gapped and t != p.entry_time) else p.stop
+        fills.append(close(p, t, ref, p.quantity, p.stop_kind, market=True, rules=rules))
         return fills, p.stop_kind
     for price, q, label in p.targets:
         if label in p.targets_hit or q <= 0:
             continue
-        if h >= price * (1 + rules.trade_through):
-            fills.append(sell(p, t, price, min(q, p.quantity), label, market=False, rules=rules))
+        reached = h >= price * (1 + rules.trade_through) if long else lo <= price * (1 - rules.trade_through)
+        if reached:
+            fills.append(close(p, t, price, min(q, p.quantity), label, market=False, rules=rules))
             p.targets_hit.append(label)
             if label == "tp1" and plan.breakeven_after_tp1:
                 p.next_stop, p.stop_kind = p.entry_price, "breakeven"
@@ -176,20 +211,26 @@ def step(
     if p.targets and len(p.targets_hit) == len(p.targets) and plan.trail_pct is not None:
         p.trail_active = True  # the remainder trails from the next bar on
     if p.trail_active and plan.trail_pct is not None:
-        p.peak = max(p.peak, h)
-        trail_stop = p.peak * (1 - plan.trail_pct)
-        if trail_stop > max(p.stop, p.next_stop or 0):
+        if long:
+            p.peak = max(p.peak, h)
+            trail_stop = p.peak * (1 - plan.trail_pct)
+            better = trail_stop > max(p.stop, p.next_stop or 0)
+        else:
+            p.peak = min(p.peak, lo)  # for a short the best price is the lowest
+            trail_stop = p.peak * (1 + plan.trail_pct)
+            better = trail_stop < min(p.stop, p.next_stop if p.next_stop is not None else float("inf"))
+        if better:
             p.next_stop, p.stop_kind = trail_stop, "trail"
     if t + rules.bar_ms >= p.hold_until:  # this bar closes at or after the limit
-        fills.append(sell(p, t, c, p.quantity, "time", market=True, rules=rules))
+        fills.append(close(p, t, c, p.quantity, "time", market=True, rules=rules))
         return fills, "time"
     return fills, None
 
 
 def realized(p: Position, fill: Fill) -> float:
-    """Profit of one exit fill against its share of the entry cost, after fees."""
-    entry_share = p.entry_price * fill.quantity + p.entry_fee * fill.quantity / p.initial_quantity
-    return fill.price * fill.quantity - fill.fee - entry_share
+    """Profit of one exit fill against its share of the entry, after its fee and a share of the entry fee."""
+    entry_fee_share = p.entry_fee * fill.quantity / p.initial_quantity
+    return p.side * (fill.price - p.entry_price) * fill.quantity - fill.fee - entry_fee_share
 
 
 @dataclass
@@ -215,18 +256,24 @@ class Trade:
     mae_pct: float  # worst price seen vs entry
     fills: list[dict[str, Any]]
     reasons: list[str]
+    side: int = 1
+    funding: float = 0.0  # included in pnl
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
 def to_trade(p: Position, reason: str) -> Trade:
-    proceeds = sum(f.price * f.quantity - f.fee for f in p.fills)
-    pnl = proceeds - (p.entry_price * p.initial_quantity + p.entry_fee)
-    gross = sum(f.ref * f.quantity for f in p.fills) - p.entry_ref * p.initial_quantity
+    s = p.side
+    moved = sum(s * (f.price - p.entry_price) * f.quantity for f in p.fills)
+    pnl = moved - sum(f.fee for f in p.fills) - p.entry_fee - p.funding
+    gross = sum(s * (f.ref - p.entry_ref) * f.quantity for f in p.fills)
     exit_qty = sum(f.quantity for f in p.fills)
     exit_time = p.fills[-1].time
     risk = p.risk_amount
+    lowest = p.lowest if p.lowest != float("inf") else p.entry_price
+    highest = p.highest or p.entry_price
+    best, worst = (highest, lowest) if s > 0 else (lowest, highest)
     return Trade(
         symbol=p.symbol,
         signal_time=p.signal_time,
@@ -245,8 +292,10 @@ def to_trade(p: Position, reason: str) -> Trade:
         exit_reason=reason,
         targets_hit=list(p.targets_hit),
         hold_hours=(exit_time - p.entry_time) / HOUR_MS,
-        mfe_pct=(p.highest / p.entry_price - 1) * 100,
-        mae_pct=((p.lowest if p.lowest != float("inf") else p.entry_price) / p.entry_price - 1) * 100,
+        mfe_pct=s * (best / p.entry_price - 1) * 100,
+        mae_pct=s * (worst / p.entry_price - 1) * 100,
         fills=[asdict(f) for f in p.fills],
         reasons=p.reasons,
+        side=s,
+        funding=p.funding,
     )

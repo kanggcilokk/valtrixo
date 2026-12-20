@@ -47,6 +47,7 @@ class BacktestRunIn(BaseModel):
     risk: dict[str, float] = Field(default_factory=dict)
     grid: dict[str, list[float | None] | str] = Field(default_factory=dict)
     options: dict[str, float] = Field(default_factory=dict)
+    market: Literal["spot", "futures"] = "spot"
 
 
 def _run_summary(run: BacktestRun, strategy: Strategy) -> dict[str, Any]:
@@ -62,6 +63,7 @@ def _run_summary(run: BacktestRun, strategy: Strategy) -> dict[str, Any]:
         "period_start": run.period_start,
         "period_end": run.period_end,
         "preset": params.get("preset") if not params.get("exit_plan") else "custom",
+        "market": params.get("market", "spot"),
         "progress": run.progress,
         "error": run.error,
         "created_at": run.created_at,
@@ -96,6 +98,8 @@ async def list_strategies(_: ReadRole) -> dict[str, Any]:
                 "params": dict(s.spec.params),
                 "entry_timeframe": s.spec.entry_timeframe.value,
                 "default_preset": s.spec.default_preset,
+                "side": s.spec.side,
+                "markets": ["futures"] if s.spec.side == "short" else ["spot", "futures"],
             }
             for s in STRATEGIES.values()
         ],
@@ -173,6 +177,7 @@ async def backtest_result(
                 "pnl": format(t.pnl, "f") if t.pnl is not None else None,
                 "r_multiple": format(t.r_multiple, "f") if t.r_multiple is not None else None,
                 "fees": format(t.fees, "f"),
+                "side": t.side,
                 "exit_reason": t.exit_reason,
                 "details": t.details,
             }

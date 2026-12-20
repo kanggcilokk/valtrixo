@@ -111,6 +111,9 @@ interface Draft {
   trail: string;
   hold: string;
   equity: string;
+  market: "spot" | "futures";
+  makerFee: string;
+  maxLev: string;
   risk: string;
   positions: string;
   fee: string;
@@ -192,6 +195,9 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
     risk: "1",
     positions: "3",
     fee: "0.1",
+    market: "spot",
+    makerFee: "0.02",
+    maxLev: "3",
     slippage: "5",
     spread: "2",
     gridStops: (meta.default_grid.stop_pcts ?? []).map((x) => (x === null ? "none" : +(x * 100).toFixed(2))).join(", "),
@@ -217,12 +223,23 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
       return { ...x, preset: key, ...(key !== "custom" && plan ? planToDraft(plan) : {}) };
     });
   };
+  const chooseMarket = (market: "spot" | "futures") =>
+    setD((x) => ({ ...x, market, fee: market === "futures" ? "0.05" : "0.1" }));
   const chooseStrategy = (key: string) => {
     setD((x) => {
       const plan = x.preset === "default" ? meta.presets[defaultPreset(key)] : undefined;
-      return { ...x, strategy: key, ...(plan ? planToDraft(plan) : {}) };
+      const shortOnly = meta.strategies.find((s) => s.key === key)?.side === "short";
+      const market = shortOnly ? "futures" : x.market;
+      return {
+        ...x,
+        strategy: key,
+        market,
+        fee: market !== x.market ? "0.05" : x.fee,
+        ...(plan ? planToDraft(plan) : {}),
+      };
     });
   };
+  const shortStrategy = meta.strategies.find((s) => s.key === d.strategy)?.side === "short";
   const presetLabel = d.preset === "custom" ? null : (meta.preset_labels?.[resolved(d.preset, d.strategy)] ?? null);
 
   const submit = async () => {
@@ -247,7 +264,9 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
         fee_rate_pct: num(d.fee),
         slippage_bps: num(d.slippage),
         spread_bps: num(d.spread),
+        ...(d.market === "futures" ? { maker_fee_pct: num(d.makerFee), max_leverage: Math.round(num(d.maxLev)) } : {}),
       },
+      market: d.market,
     };
     if (d.preset === "custom") {
       body.preset = null;
@@ -308,8 +327,21 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
             {meta.strategies.map((s) => (
               <option key={s.key} value={s.key}>
                 {s.name} v{s.version}
+                {s.side === "short" ? " (futures)" : ""}
               </option>
             ))}
+          </select>
+        </label>
+        <label className="block">
+          <span className="block text-muted">Market</span>
+          <select
+            value={d.market}
+            onChange={(e) => chooseMarket(e.target.value as "spot" | "futures")}
+            className={select}
+            disabled={shortStrategy}
+          >
+            <option value="spot">Spot</option>
+            <option value="futures">Futures (USDT-M)</option>
           </select>
         </label>
         <label className="block">
@@ -482,7 +514,19 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
           />
           <Field label="Risk per trade" suffix="%" value={d.risk} onChange={set("risk")} />
           <Field label="Open trades at most" value={d.positions} onChange={set("positions")} />
-          <Field label="Fee per side" suffix="%" value={d.fee} onChange={set("fee")} />
+          <Field
+            label={d.market === "futures" ? "Taker fee" : "Fee per side"}
+            suffix="%"
+            value={d.fee}
+            onChange={set("fee")}
+            hint={d.market === "futures" ? "Market orders and stops" : undefined}
+          />
+          {d.market === "futures" ? (
+            <>
+              <Field label="Maker fee" suffix="%" value={d.makerFee} onChange={set("makerFee")} hint="Take-profit limits" />
+              <Field label="Maximum leverage" suffix="x" value={d.maxLev} onChange={set("maxLev")} />
+            </>
+          ) : null}
           <Field label="Slippage per side" suffix="bps" value={d.slippage} onChange={set("slippage")} />
           <Field label="Spread" suffix="bps" value={d.spread} onChange={set("spread")} />
         </div>
@@ -515,6 +559,13 @@ function Headline({ m }: { m: BacktestMetrics }) {
     ["Losses in a row", String(m.max_consecutive_losses)],
     ["Avg R before costs", fmt(m.expectancy_r_gross), signed(m.expectancy_r_gross, "").cls],
     ["Costs per trade", m.cost_per_trade_r != null ? `${fmt(m.cost_per_trade_r)} R` : "—"],
+    ...(m.market === "futures"
+      ? ([["Funding paid", `${fmt(m.total_funding ?? 0)} USDT`, signed(-(m.total_funding ?? 0), "").cls]] as [
+          string,
+          string,
+          string,
+        ][])
+      : []),
   ];
   return (
     <dl className="grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-4">
@@ -645,9 +696,18 @@ function SettingsUsed({ c }: { c: NonNullable<BacktestDetail["report"]>["config"
       <dd className="num">
         {c.initial_equity.toLocaleString()} USDT, risk {c.risk_per_trade_pct}% per trade, at most {c.max_open_positions} open
       </dd>
+      <dt className="text-muted">Market</dt>
+      <dd>
+        {c.market === "futures"
+          ? `USDT-M futures, leverage at most ${c.max_leverage ?? 3}x, funding included`
+          : "Spot"}
+      </dd>
       <dt className="text-muted">Costs</dt>
       <dd className="num">
-        fee {c.fee_rate_pct}% per side, slippage {c.slippage_bps} bps, spread {c.spread_bps} bps; minimum order {c.min_notional} USDT
+        {c.market === "futures"
+          ? `taker ${c.fee_rate_pct}%, maker ${c.maker_fee_pct ?? c.fee_rate_pct}%`
+          : `fee ${c.fee_rate_pct}% per side`}
+        , slippage {c.slippage_bps} bps, spread {c.spread_bps} bps; minimum order {c.min_notional} USDT
       </dd>
     </dl>
   );
@@ -965,7 +1025,10 @@ function Runs({ runs, selected, onSelect, onDeleted }: {
             return (
               <tr key={r.id} aria-selected={selected === r.id} className={`cursor-pointer ${selected === r.id ? "bg-panel" : ""}`} onClick={() => onSelect(r.id)}>
                 <td>{r.id}</td>
-                <td>{r.strategy}</td>
+                <td>
+                  {r.strategy}
+                  {r.market === "futures" ? <span className="block text-xs text-faint">futures</span> : null}
+                </td>
                 <td className="text-muted">{MODES[r.mode]?.label ?? r.mode}</td>
                 <td>{r.symbols.length > 3 ? `${r.symbols.slice(0, 3).join(", ")} +${r.symbols.length - 3}` : r.symbols.join(", ")}</td>
                 <td className={r.status === "failed" ? "text-down" : r.status === "completed" ? "" : "text-brass"}>

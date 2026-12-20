@@ -52,14 +52,18 @@ def test_exit_plan_validation_and_presets() -> None:
             ExitPlan(**kwargs)  # type: ignore[arg-type]
 
 
-def series(n: int = 96 * 120) -> Bars:
-    """Uptrend with 3-day waves: deep enough pullbacks for the 1H strategies as well."""
-    return trending_15m(n, period=288, wave=0.05, noise=0.006, drift=0.0002)
+def series(n: int = 96 * 120, *, down: bool = False) -> Bars:
+    """Uptrend (or downtrend) with 3-day waves: deep enough pullbacks for the 1H strategies as well."""
+    return trending_15m(n, period=288, wave=0.05, noise=0.006, drift=-0.0002 if down else 0.0002)
+
+
+def series_for(key: str) -> Bars:
+    return series(down=STRATEGIES[key].spec.side == "short")
 
 
 @pytest.mark.parametrize("key", sorted(STRATEGIES))
 def test_strategies_produce_signals_on_a_trending_series(key: str) -> None:
-    frames = frames_from_15m(series())
+    frames = frames_from_15m(series_for(key))
     strategy = get_strategy(key)
     s = strategy.evaluate(frames, btc=frames)
     assert s.entry.dtype == bool and len(s.entry) == len(frames[Timeframe.M15])
@@ -78,7 +82,7 @@ def test_strategies_produce_signals_on_a_trending_series(key: str) -> None:
 
 @pytest.mark.parametrize("key", sorted(STRATEGIES))
 def test_no_look_ahead(key: str) -> None:
-    m15 = series()
+    m15 = series_for(key)
     full = get_strategy(key).evaluate(frames_from_15m(m15), btc=frames_from_15m(m15))
     candidates = [*np.flatnonzero(full.entry)[:5].tolist(), 6000, 9000]
     for k in candidates:
@@ -91,6 +95,17 @@ def test_falling_market_gives_no_longs() -> None:
     frames = frames_from_15m(trending_15m(96 * 120, drift=-0.0004, period=288, wave=0.05, noise=0.006))
     for key in ("pullback", "breakout", "pullback_1h", "mean_reversion", "candle_trend"):
         assert not get_strategy(key).evaluate(frames, btc=frames).entry.any(), key
+
+
+def test_rising_market_gives_no_shorts_and_short_signals_point_down() -> None:
+    frames = frames_from_15m(trending_15m(96 * 120, drift=0.0004, period=288, wave=0.05, noise=0.006))
+    for key in ("pullback_1h_short", "mean_reversion_short"):
+        assert not get_strategy(key).evaluate(frames, btc=frames).entry.any(), key
+    down = frames_from_15m(series(down=True))
+    s = get_strategy("pullback_1h_short").evaluate(down, btc=down)
+    i = int(np.flatnonzero(s.entry)[0])
+    assert s.side == -1 and s.features["structure_stop"][i] >= s.features["close"][i]
+    assert any("below EMA50" in r for r in s.reasons(i))
 
 
 def test_btc_regime_filter_blocks_entries() -> None:

@@ -73,7 +73,19 @@ async def test_strategies_listing(setup: tuple[httpx.AsyncClient, httpx.AsyncCli
     r, _, _ = setup
     data = (await r.get("/api/strategies")).json()
     keys = {s["key"] for s in data["strategies"]}
-    assert keys == {"pullback", "breakout", "pullback_1h", "mean_reversion", "candle", "candle_trend"}
+    assert keys == {
+        "pullback",
+        "breakout",
+        "pullback_1h",
+        "mean_reversion",
+        "candle",
+        "candle_trend",
+        "pullback_1h_short",
+        "mean_reversion_short",
+    }
+    shorts = {s["key"]: s for s in data["strategies"] if s["side"] == "short"}
+    assert set(shorts) == {"pullback_1h_short", "mean_reversion_short"}
+    assert all(s["markets"] == ["futures"] for s in shorts.values())
     assert {"quick", "standard", "patient", "atr", "structure", "reversion"} <= set(data["presets"])
     assert "walk_forward" in data["modes"] and "pattern_report" in data["modes"]
     by_key = {s["key"]: s for s in data["strategies"]}

@@ -115,6 +115,9 @@ class Settings(BaseSettings):
         default=10.0, gt=0, alias="BINANCE_REQUEST_TIMEOUT_SECONDS"
     )
     # Public historical archive (monthly/daily zip files) used by the backtester, and where files are cached.
+    binance_futures_base_url: str = Field(
+        default="https://fapi.binance.com", alias="BINANCE_FUTURES_BASE_URL"
+    )
     binance_archive_base_url: str = Field(
         default="https://data.binance.vision", alias="BINANCE_ARCHIVE_BASE_URL"
     )

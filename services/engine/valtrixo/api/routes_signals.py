@@ -47,6 +47,8 @@ def _signal_out(sig: Signal, symbol: str, strategy: Strategy, pred: AIPrediction
         "strategy_name": spec.spec.name if spec else strategy.name,
         "strategy_version": strategy.version,
         "state": sig.state,
+        "market": sig.market,
+        "side": sig.side,
         "created_at": sig.created_at,
         "data_as_of": sig.data_as_of,
         "expires_at": sig.expires_at,
@@ -166,6 +168,7 @@ async def get_signal(signal_id: int, session: SessionDep, _: ReadRole) -> dict[s
 # ------------------------------------------------------------------------------------- live strategies
 class LiveStrategyIn(BaseModel):
     enabled: bool
+    market: Literal["spot", "futures"] | None = None  # omitted = keep
     preset: str | None = None
     exit_plan: ExitPlanIn | None = None
     paper_trading: bool = True
@@ -185,6 +188,9 @@ async def live_strategies(session: SessionDep, _: ReadRole) -> dict[str, Any]:
                 "name": s.spec.name,
                 "version": s.spec.version,
                 "entry_timeframe": s.spec.entry_timeframe.value,
+                "side": s.spec.side,
+                "market": rows[key].market,
+                "markets": ["futures"] if s.spec.side == "short" else ["spot", "futures"],
                 "enabled": rows[key].enabled,
                 "exit_plan": rows[key].exit_plan,
                 "exit_plan_label": ExitPlan.from_dict(rows[key].exit_plan).label(),
@@ -212,6 +218,12 @@ async def put_live_strategy(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown strategy")
     rows = await ensure_live_rows(session)
     row = rows[key]
+    market = body.market or row.market
+    if STRATEGIES[key].spec.side == "short" and market != "futures":
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "short strategies run on the futures market only"
+        )
+    row.market = market
     if body.exit_plan is not None:
         try:
             row.exit_plan = ExitPlan.from_dict(body.exit_plan.model_dump()).to_dict()

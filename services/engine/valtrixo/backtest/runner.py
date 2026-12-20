@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -20,6 +20,8 @@ log = logging.getLogger("valtrixo.backtest")
 
 WARMUP_DAYS = 70  # the daily EMA50 needs 50 closed days before the first decision
 REGIME_SYMBOL = "BTCUSDT"
+FUTURES_TAKER_FEE_PCT = 0.05
+FUTURES_MAKER_FEE_PCT = 0.02
 MODES = ("historical", "grid", "out_of_sample", "walk_forward", "pattern_report")
 
 
@@ -35,9 +37,14 @@ class BacktestRequest:
     risk: dict[str, Any] = field(default_factory=dict)  # BacktestConfig overrides
     grid: dict[str, Any] = field(default_factory=dict)
     options: dict[str, Any] = field(default_factory=dict)
+    market: str = "spot"  # "spot" or "futures" (USDT-M perpetuals: futures data, fees and funding)
 
     def validate(self) -> None:
-        get_strategy(self.strategy)
+        strategy = get_strategy(self.strategy)
+        if self.market not in ("spot", "futures"):
+            raise ValueError("market must be spot or futures")
+        if strategy.spec.side == "short" and self.market != "futures":
+            raise ValueError(f"{strategy.spec.name} is a short strategy; test it on the futures market")
         if self.mode not in MODES:
             raise ValueError(f"mode must be one of {', '.join(MODES)}")
         if not self.symbols:
@@ -83,15 +90,24 @@ class BacktestRequest:
             "trade_through_bps",
             "cooldown_bars",
             "min_notional",
+            "maker_fee_pct",
+            "max_leverage",
+            "maintenance_margin_pct",
         }
         unknown = set(self.risk) - allowed
         if unknown:
             raise ValueError(f"unknown settings: {', '.join(sorted(unknown))}")
         kwargs: dict[str, Any] = {
-            k: (int(v) if k in ("max_open_positions", "cooldown_bars") else float(v))
+            k: (int(v) if k in ("max_open_positions", "cooldown_bars", "max_leverage") else float(v))
             for k, v in self.risk.items()
         }
-        return BacktestConfig(start_ms=start_ms, end_ms=end_ms, exit_plan=self.plan(), **kwargs)
+        if self.market == "futures":
+            # Binance USDT-M regular-user fees: taker 0.05% (market orders, stops), maker 0.02% (targets)
+            kwargs.setdefault("fee_rate_pct", FUTURES_TAKER_FEE_PCT)
+            kwargs.setdefault("maker_fee_pct", FUTURES_MAKER_FEE_PCT)
+        return BacktestConfig(
+            start_ms=start_ms, end_ms=end_ms, exit_plan=self.plan(), market=self.market, **kwargs
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -105,6 +121,7 @@ class BacktestRequest:
             "risk": self.risk,
             "grid": self.grid,
             "options": self.options,
+            "market": self.market,
         }
 
     @classmethod
@@ -120,6 +137,7 @@ class BacktestRequest:
             risk=dict(d.get("risk") or {}),
             grid=dict(d.get("grid") or {}),
             options=dict(d.get("options") or {}),
+            market=str(d.get("market", "spot")),
         )
 
 
@@ -153,13 +171,19 @@ def execute(
     load_from = req.start - timedelta(days=WARMUP_DAYS)
     reports: list[LoadReport] = []
     data: dict[str, dict[Timeframe, Bars]] = {}
+    futures = req.market == "futures"
+    funding: dict[str, tuple[Any, Any]] = {}
     for sym in dict.fromkeys([*req.symbols, REGIME_SYMBOL]):
-        say(f"Loading {sym} 15m from {load_from} to {req.end}")
-        bars, report = archive.load(sym, ENTRY_TF, load_from, req.end, today=today)
+        say(f"Loading {sym} {'futures ' if futures else ''}15m from {load_from} to {req.end}")
+        bars, report = archive.load(sym, ENTRY_TF, load_from, req.end, today=today, market=req.market)
         reports.append(report)
         if len(bars) == 0:
             continue
         data[sym] = build_frames(bars)
+        if futures and sym in req.symbols:
+            times, rates, freport = archive.load_funding(sym, req.start, req.end, today=today)
+            reports.append(freport)
+            funding[sym] = (times, rates)
     btc = data.get(REGIME_SYMBOL)
     traded = {s: f for s, f in data.items() if s in req.symbols}
     notes: list[str] = []
@@ -173,12 +197,26 @@ def execute(
     gaps = sum(r.missing_bars for r in reports if r.symbol in traded)
     if gaps:
         notes.append(f"{gaps} missing 15m bars across the data; entries next to a gap are skipped.")
+    if futures:
+        missing_funding = sorted({m for r in reports if r.interval == "fundingRate" for m in r.files_missing})
+        notes.append(
+            "Futures: USDT-M perpetual prices, taker fee on market orders and stops, maker fee on targets, "
+            "funding paid or received at each settlement."
+        )
+        if missing_funding:
+            notes.append(
+                f"{len(missing_funding)} monthly funding files are not published yet (usually the current "
+                "month); no funding was charged for those days."
+            )
     say(f"Running {req.mode} on {len(traded)} symbols")
+    config = req.config()
+    if futures:
+        config = replace(config, funding_events=funding)
     out = run_mode(
         req.mode,
         get_strategy(req.strategy),
         traded,
-        req.config(),
+        config,
         btc=btc,
         spec=GridSpec.from_dict(req.grid),
         options=req.options,

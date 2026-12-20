@@ -68,6 +68,7 @@ function when(iso: string | null): string {
 function EngineStatus({ engine }: { engine: LiveStrategiesResponse["engine"] }) {
   const now = useNow(10_000);
   if (engine.last_error) return <span className="text-down">Signal check failed: {engine.last_error}</span>;
+  const futuresError = engine.details.futures_error;
   if (!engine.last_run_at) return <span>The worker has not checked any candle yet.</span>;
   const secs = now ? (now - new Date(engine.last_run_at).getTime()) / 1000 : null;
   const stale = engine.details.stale ?? [];
@@ -78,6 +79,7 @@ function EngineStatus({ engine }: { engine: LiveStrategiesResponse["engine"] }) 
     <span>
       Checked the {bar} candle {ago(secs)}
       {stale.length ? <span className="text-brass"> · skipped {stale.length} pairs with out-of-date data</span> : null}
+      {futuresError ? <span className="block text-down">Futures: {futuresError}</span> : null}
     </span>
   );
 }
@@ -111,8 +113,21 @@ function journalHref(s: LiveSignal): string {
     tp: s.take_profits[0] ?? "",
     signal: String(s.id),
     setup: s.strategy_name,
+    ...(s.market === "futures"
+      ? { market: "futures", side: s.side, leverage: String(s.sizing?.leverage ?? "") }
+      : {}),
   });
   return `/journal?${q.toString()}`;
+}
+
+/** "LONG · futures" / "SHORT · futures"; Spot signals are always buys and get no tag. */
+function SideTag({ s }: { s: LiveSignal }) {
+  if (s.market !== "futures") return null;
+  return (
+    <span className={`ml-2 text-sm ${s.side === "short" ? "text-down" : "text-up"}`}>
+      {s.side === "short" ? "SHORT" : "LONG"} · futures
+    </span>
+  );
 }
 
 function OpenSignal({ s }: { s: LiveSignal }) {
@@ -126,6 +141,7 @@ function OpenSignal({ s }: { s: LiveSignal }) {
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <h3 className="heading">
           {s.symbol} <span className="text-muted">· {s.strategy_name}</span>
+          <SideTag s={s} />
         </h3>
         <span className={s.state === "ACTIVE" ? "text-brass" : s.state.startsWith("TP") ? "text-up" : ""}>
           {STATE_WORDS[s.state]} · {when(s.data_as_of)} candle
@@ -134,7 +150,9 @@ function OpenSignal({ s }: { s: LiveSignal }) {
       <p className="mt-2 max-w-prose">{s.explanation}</p>
       <dl className="num mt-4 grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-4">
         <div>
-          <dt className="text-muted">{s.entry_price !== null ? "Paper entry" : "Price at signal"}</dt>
+          <dt className="text-muted">
+            {s.entry_price !== null ? "Paper entry" : s.market === "futures" ? "Mark price at signal" : "Price at signal"}
+          </dt>
           <dd className="text-md">{px(base)}</dd>
         </div>
         <div>
@@ -146,7 +164,8 @@ function OpenSignal({ s }: { s: LiveSignal }) {
         {s.take_profits.map((tp, i) => (
           <div key={tp}>
             <dt className="text-muted">
-              TP{i + 1} · sell {plan.take_profits[i] ? `${+(plan.take_profits[i].fraction * 100).toFixed(0)}%` : "—"}
+              TP{i + 1} · {s.side === "short" ? "close" : "sell"}{" "}
+              {plan.take_profits[i] ? `${+(plan.take_profits[i].fraction * 100).toFixed(0)}%` : "—"}
               {s.targets_hit.includes(`tp${i + 1}`) ? " · hit" : ""}
             </dt>
             <dd className="text-md text-up">
@@ -164,6 +183,33 @@ function OpenSignal({ s }: { s: LiveSignal }) {
           <dt className="text-muted">Close by</dt>
           <dd className="text-md">{when(s.expires_at)}</dd>
         </div>
+        {s.market === "futures" && s.sizing?.leverage ? (
+          <>
+            <div>
+              <dt className="text-muted">Leverage</dt>
+              <dd className="text-md text-brass">{s.sizing.leverage}x isolated</dd>
+            </div>
+            <div>
+              <dt className="text-muted">Margin</dt>
+              <dd className="text-md">{Number(s.sizing.margin).toFixed(2)} USDT</dd>
+            </div>
+            <div>
+              <dt className="text-muted">Liquidation ≈</dt>
+              <dd className="text-md">{px(s.sizing.liquidation_price)}</dd>
+            </div>
+            {s.sizing.funding_rate != null ? (
+              <div>
+                <dt className="text-muted">Funding now</dt>
+                <dd className="text-md">
+                  {(s.sizing.funding_rate * 100).toFixed(4)}%{" "}
+                  <span className="text-sm text-muted">
+                    {s.sizing.funding_rate > 0 ? "longs pay" : s.sizing.funding_rate < 0 ? "shorts pay" : ""}
+                  </span>
+                </dd>
+              </div>
+            ) : null}
+          </>
+        ) : null}
       </dl>
       {s.sizing?.nominal_capital ? (
         <p className="mt-2 text-xs text-faint">
@@ -271,7 +317,12 @@ function History({ list }: { list: LiveSignal[] }) {
                 aria-expanded={open === s.id}
               >
                 <td>{when(s.data_as_of)}</td>
-                <td>{s.symbol}</td>
+                <td>
+                  {s.symbol}
+                  {s.market === "futures" ? (
+                    <span className={s.side === "short" ? "text-down" : "text-up"}> · {s.side}</span>
+                  ) : null}
+                </td>
                 <td className="text-muted">{s.strategy_name}</td>
                 <td>
                   {STATE_WORDS[s.state]}
@@ -310,6 +361,7 @@ function StrategyRow({ s, presets, onSaved }: { s: LiveStrategy; presets: Record
     try {
       await apiSend("PUT", `live/strategies/${s.key}`, {
         enabled: next.enabled,
+        market: next.market,
         paper_trading: next.paper_trading,
         ai_second_opinion: next.ai_second_opinion,
         alerts: next.alerts,
@@ -340,6 +392,22 @@ function StrategyRow({ s, presets, onSaved }: { s: LiveStrategy; presets: Record
           {s.name} <span className="text-faint">v{s.version}</span>
         </td>
         <td>{s.entry_timeframe}</td>
+        <td>
+          {s.markets.length > 1 ? (
+            <select
+              aria-label={`Market: ${s.name}`}
+              value={s.market}
+              disabled={busy}
+              onChange={(e) => void save({ market: e.target.value as LiveStrategy["market"] })}
+              className="rounded-sm border border-rule-strong bg-panel px-2 py-1"
+            >
+              <option value="spot">Spot</option>
+              <option value="futures">Futures</option>
+            </select>
+          ) : (
+            <span className="text-down">Futures, short</span>
+          )}
+        </td>
         {box("enabled", "Watch the market")}
         <td>
           <select
@@ -364,7 +432,7 @@ function StrategyRow({ s, presets, onSaved }: { s: LiveStrategy; presets: Record
       </tr>
       {error ? (
         <tr>
-          <td colSpan={7} className="text-down" style={{ whiteSpace: "normal" }}>
+          <td colSpan={8} className="text-down" style={{ whiteSpace: "normal" }}>
             {error}
           </td>
         </tr>
@@ -382,6 +450,7 @@ function LiveStrategies({ data, onSaved }: { data: LiveStrategiesResponse; onSav
             <tr>
               <th>Strategy</th>
               <th>Entries on</th>
+              <th>Market</th>
               <th className="r">Watch</th>
               <th>Exit plan</th>
               <th className="r">Paper trade</th>
@@ -397,7 +466,9 @@ function LiveStrategies({ data, onSaved }: { data: LiveStrategiesResponse; onSav
         </table>
       </div>
       <p className="max-w-prose text-xs text-faint">
-        Switch on only a strategy whose walk-forward backtest, with the last 6 months kept unseen, stayed above zero
+        On futures, every signal comes with a leverage recommendation, margin and an estimated liquidation price;
+        paper trades are filled on futures candles with futures fees and funding. Switch on only a strategy whose
+        walk-forward backtest (on the same market), with the last 6 months kept unseen, stayed above zero
         after costs. Paper trades enter at the next 15m open with your fee and slippage settings, follow the exit
         plan exactly, and appear under Paper trades in the journal. Asking the AI uses one of your daily AI requests
         per signal.

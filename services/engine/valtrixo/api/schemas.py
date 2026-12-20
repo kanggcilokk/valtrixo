@@ -168,6 +168,11 @@ class RiskSettingsIn(BaseModel):
     consecutive_loss_warning: Annotated[int, Field(ge=1, le=100)]
     fee_rate_pct: Annotated[Decimal, Field(ge=0, le=10, decimal_places=4)]
     slippage_bps: Annotated[Decimal, Field(ge=0, le=10_000, decimal_places=3)]
+    # futures; omitted = keep the stored value
+    futures_fee_rate_pct: Annotated[Decimal | None, Field(ge=0, le=10, decimal_places=4)] = None
+    futures_maker_fee_pct: Annotated[Decimal | None, Field(ge=0, le=10, decimal_places=4)] = None
+    max_leverage: Annotated[int | None, Field(ge=1, le=125)] = None
+    maintenance_margin_pct: Annotated[Decimal | None, Field(ge=0, lt=50, decimal_places=3)] = None
 
 
 class RiskSettingsOut(BaseModel):
@@ -183,6 +188,10 @@ class RiskSettingsOut(BaseModel):
     consecutive_loss_warning: int
     fee_rate_pct: DecimalStr
     slippage_bps: DecimalStr
+    futures_fee_rate_pct: DecimalStr
+    futures_maker_fee_pct: DecimalStr
+    max_leverage: int
+    maintenance_margin_pct: DecimalStr
     updated_at: datetime
 
 
@@ -213,6 +222,8 @@ class RiskCalculationIn(BaseModel):
     spread_bps: Annotated[Decimal | None, Field(ge=0, le=10_000)] = Field(
         default=None, description="Defaults to the spread in the latest scan for this symbol"
     )
+    market: Literal["spot", "futures"] = "spot"
+    side: Literal["long", "short"] = "long"
 
 
 class TargetOut(BaseModel):
@@ -256,6 +267,9 @@ class RiskCalculationOut(BaseModel):
     reasons: list[str]
     warnings: list[str]
     inputs: RiskInputsOut
+    market: Literal["spot", "futures"] = "spot"
+    side: Literal["long", "short"] = "long"
+    futures: dict[str, Any] | None = None  # leverage, margin, liquidation price and their limits
 
 
 class JournalEntryIn(BaseModel):
@@ -264,6 +278,10 @@ class JournalEntryIn(BaseModel):
     symbol: Annotated[str, Field(pattern=r"^[A-Z0-9]{2,30}$")]
     is_paper: bool = False
     signal_id: Annotated[int | None, Field(ge=1)] = None  # the Valtrixo signal this trade followed, if any
+    market: Literal["spot", "futures"] = "spot"
+    side: Literal["long", "short"] = "long"
+    leverage: Annotated[int | None, Field(ge=1, le=125)] = None
+    funding: Decimal = Decimal(0)  # paid (+) or received (-), futures
     entry_time: AwareDatetime
     entry_price: PositiveDecimal
     quantity: PositiveDecimal
@@ -284,6 +302,10 @@ class JournalEntryPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     is_paper: bool | None = None
+    market: Literal["spot", "futures"] | None = None
+    side: Literal["long", "short"] | None = None
+    leverage: Annotated[int | None, Field(ge=1, le=125)] = None
+    funding: Decimal | None = None
     entry_time: AwareDatetime | None = None
     entry_price: PositiveDecimal | None = None
     quantity: PositiveDecimal | None = None
@@ -305,6 +327,11 @@ class JournalEntryOut(BaseModel):
     status: Literal["open", "closed"]
     is_paper: bool
     signal_id: int | None = None
+    market: Literal["spot", "futures"] = "spot"
+    side: Literal["long", "short"] = "long"
+    leverage: int | None = None
+    margin: DecimalStr | None = None
+    funding: DecimalStr = Decimal(0)
     entry_time: datetime
     entry_price: DecimalStr
     quantity: DecimalStr
