@@ -1,48 +1,86 @@
 import "server-only";
 
-// Server-side access to the Valtrixo API. The read token never reaches the browser.
+// Server-side access to the Valtrixo API. Tokens never reach the browser.
 
-const ALLOWED_GET = new Set([
-  "health",
-  "market/assets",
-  "market/ticker",
-  "market/candles",
-  "scanner/status",
-  "scanner/runs",
-]);
+const READ_GET = [
+  /^health$/,
+  /^system\/config$/,
+  /^market\/(assets|ticker|candles)$/,
+  /^scanner\/(status|runs)$/,
+  /^settings\/risk$/,
+  /^risk\/status$/,
+  /^journal$/,
+  /^strategies$/,
+  /^backtest\/runs$/,
+  /^backtest\/results\/\d+$/,
+  /^ai\/settings$/,
+  /^ai\/predictions$/,
+  /^ai\/predictions\/\d+$/,
+];
 
-export function backendConfig(): { baseUrl: string | null; token: string } {
-  const baseUrl = process.env.VALTRIXO_API_URL?.replace(/\/+$/, "") || null;
-  return { baseUrl, token: process.env.VALTRIXO_API_READ_TOKEN ?? "" };
+// Non-GET routes the dashboard may call. `write: true` uses the write token and needs a protected dashboard.
+// `timeoutMs` covers routes that wait on an outside service (an AI provider can take a minute or two).
+const MUTATIONS: { method: string; path: RegExp; write: boolean; timeoutMs?: number }[] = [
+  { method: "POST", path: /^risk\/calculate$/, write: false },
+  { method: "PUT", path: /^settings\/risk$/, write: true },
+  { method: "POST", path: /^journal$/, write: true },
+  { method: "PATCH", path: /^journal\/\d+$/, write: true },
+  { method: "DELETE", path: /^journal\/\d+$/, write: true },
+  { method: "POST", path: /^backtest\/run$/, write: true },
+  { method: "DELETE", path: /^backtest\/runs\/\d+$/, write: true },
+  { method: "PUT", path: /^ai\/settings$/, write: true },
+  { method: "PUT", path: /^ai\/keys\/(openai|anthropic)$/, write: true },
+  { method: "DELETE", path: /^ai\/keys\/(openai|anthropic)$/, write: true },
+  { method: "POST", path: /^ai\/keys\/(openai|anthropic)\/models$/, write: true, timeoutMs: 30_000 },
+  { method: "POST", path: /^ai\/analyze$/, write: true, timeoutMs: 150_000 },
+];
+
+export type Access = { allowed: false } | { allowed: true; write: boolean; timeoutMs?: number };
+
+export function accessFor(method: string, path: string): Access {
+  if (method === "GET") return READ_GET.some((r) => r.test(path)) ? { allowed: true, write: false } : { allowed: false };
+  const rule = MUTATIONS.find((m) => m.method === method && m.path.test(path));
+  return rule ? { allowed: true, write: rule.write, timeoutMs: rule.timeoutMs } : { allowed: false };
 }
 
-export function isAllowedGet(path: string): boolean {
-  return ALLOWED_GET.has(path);
+/**
+ * Edits from the dashboard are allowed only when the dashboard itself is password-protected
+ * (DASHBOARD_BASIC_AUTH), or during local development.
+ */
+export function writesEnabled(): boolean {
+  return process.env.NODE_ENV !== "production" || Boolean(process.env.DASHBOARD_BASIC_AUTH);
 }
 
-export async function backendFetch(path: string, init: RequestInit & { search?: string } = {}): Promise<Response> {
-  const { baseUrl, token } = backendConfig();
+export async function backendFetch(
+  path: string,
+  init: RequestInit & { search?: string; write?: boolean; timeoutMs?: number } = {},
+): Promise<Response> {
+  const baseUrl = process.env.VALTRIXO_API_URL?.replace(/\/+$/, "");
   if (!baseUrl) {
     return Response.json(
       { error: { code: "not_configured", message: "VALTRIXO_API_URL is not set for the dashboard" } },
       { status: 503 },
     );
   }
+  const token = init.write ? process.env.VALTRIXO_API_WRITE_TOKEN : process.env.VALTRIXO_API_READ_TOKEN;
   const headers = new Headers(init.headers);
   if (token) headers.set("Authorization", `Bearer ${token}`);
   headers.set("Accept", "application/json");
-  const url = `${baseUrl}/api/${path}${init.search ?? ""}`;
+  const { search, write: _write, timeoutMs = 10_000, ...rest } = init;
+  void _write;
   try {
-    const res = await fetch(url, { ...init, headers, cache: "no-store", signal: AbortSignal.timeout(10_000) });
-    const body = await res.text();
-    return new Response(body, {
-      status: res.status,
-      headers: {
-        "Content-Type": res.headers.get("content-type") ?? "application/json",
-        "Cache-Control": "no-store",
-        ...(res.headers.get("retry-after") ? { "Retry-After": res.headers.get("retry-after")! } : {}),
-      },
+    const res = await fetch(`${baseUrl}/api/${path}${search ?? ""}`, {
+      ...rest,
+      headers,
+      cache: "no-store",
+      signal: AbortSignal.timeout(timeoutMs),
     });
+    const body = res.status === 204 ? null : await res.text();
+    const out = new Headers({ "Cache-Control": "no-store" });
+    if (body !== null) out.set("Content-Type", res.headers.get("content-type") ?? "application/json");
+    const retry = res.headers.get("retry-after");
+    if (retry) out.set("Retry-After", retry);
+    return new Response(body, { status: res.status, headers: out });
   } catch (err) {
     const message = err instanceof Error ? err.message : "request failed";
     return Response.json(

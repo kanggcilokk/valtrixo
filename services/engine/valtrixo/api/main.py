@@ -20,6 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from valtrixo import __version__
 from valtrixo.api.ratelimit import SlidingWindowLimiter
 from valtrixo.api.routes import router
+from valtrixo.api.routes_ai import router as ai_router
+from valtrixo.api.routes_backtest import router as backtest_router
+from valtrixo.api.routes_trading import router as trading_router
 from valtrixo.api.security import reads_are_open, ws_open_without_ticket
 from valtrixo.api.ws import ws_router
 from valtrixo.core.config import Settings, get_settings
@@ -87,7 +90,7 @@ def create_app(
         CORSMiddleware,
         allow_origins=settings.api_cors_origins,
         allow_credentials=False,
-        allow_methods=["GET", "POST", "PUT"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Authorization", "Content-Type"],
         max_age=600,
     )
@@ -128,6 +131,10 @@ def create_app(
             401: "unauthorized",
             403: "forbidden",
             404: "not_found",
+            409: "conflict",
+            429: "rate_limited",
+            502: "upstream_error",
+            422: "validation_error",
             503: "unavailable",
         }.get(exc.status_code, "error")
         return _error(exc.status_code, code, str(exc.detail), dict(exc.headers or {}))
@@ -144,6 +151,9 @@ def create_app(
         return _error(500, "internal_error", "internal server error")
 
     app.include_router(router)
+    app.include_router(trading_router)
+    app.include_router(backtest_router)
+    app.include_router(ai_router)
     app.include_router(ws_router)
     return app
 

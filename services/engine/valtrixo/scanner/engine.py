@@ -611,10 +611,11 @@ class MarketDataEngine:
         return run_id
 
     async def _scan_loop(self) -> None:
-        offset_ms = 5_000  # run shortly after each minute closes so the new 1m candle is stored
+        interval_ms = self.settings.scanner_interval_minutes * MINUTE_MS
+        offset_ms = 5_000  # run shortly after the boundary so the closing 1m candle is stored first
         while True:
             now = self.clock_ms()
-            next_run = Timeframe.M1.bucket_start(now) + MINUTE_MS + offset_ms
+            next_run = (now // interval_ms + 1) * interval_ms + offset_ms
             await self._sleep(max(0.5, (next_run - now) / 1000))
             try:
                 await self.flush(forming=False)

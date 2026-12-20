@@ -1,0 +1,281 @@
+"""Choosing stop and take-profit percentages without fooling ourselves.
+
+* ``grid``: every combination of the given percentages on one period. Useful to see which areas work, but
+  the best row is optimistic by construction.
+* ``out_of_sample``: pick the best combination on the first part of the period, then report how it did on
+  the untouched remainder.
+* ``walk_forward``: repeat that on rolling windows (choose on the past, trade the next slice), so every
+  reported trade was taken with settings chosen before it happened.
+"""
+
+from __future__ import annotations
+
+import itertools
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from typing import Any
+
+import numpy as np
+
+from valtrixo.backtest.engine import BacktestConfig, BacktestResult, Trade, run_backtest
+from valtrixo.backtest.metrics import compute_metrics
+from valtrixo.core.timeframes import Timeframe
+from valtrixo.signals.bars import Bars
+from valtrixo.signals.exits import ExitPlan, TakeProfit
+from valtrixo.signals.strategies import SignalSet, Strategy
+
+MAX_COMBINATIONS = 300
+MIN_TRADES_TO_RANK = 10
+
+
+@dataclass(frozen=True)
+class GridSpec:
+    stop_pcts: tuple[float, ...] = (0.03, 0.05, 0.08)
+    tp1_pcts: tuple[float, ...] = (0.03, 0.05, 0.08)
+    tp2_multiples: tuple[float, ...] = (2.0,)  # TP2 = TP1 x this
+    trail_pcts: tuple[float | None, ...] = (None, 0.04)
+    max_hold_hours: tuple[float, ...] = (48.0, 168.0)
+    fractions: tuple[float, float] = (0.5, 0.3)  # sold at TP1, TP2; the rest trails (or exits on time)
+
+    def plans(self) -> list[ExitPlan]:
+        out: list[ExitPlan] = []
+        for stop, tp1, mult, trail, hold in itertools.product(
+            self.stop_pcts, self.tp1_pcts, self.tp2_multiples, self.trail_pcts, self.max_hold_hours
+        ):
+            tps = (TakeProfit(tp1, self.fractions[0]), TakeProfit(round(tp1 * mult, 6), self.fractions[1]))
+            out.append(ExitPlan(stop, tps, trail_pct=trail, max_hold_hours=hold))
+        if len(out) > MAX_COMBINATIONS:
+            raise ValueError(f"{len(out)} combinations; the limit is {MAX_COMBINATIONS}. Narrow the grid.")
+        return out
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> GridSpec:
+        def floats(key: str, default: tuple[Any, ...]) -> tuple[Any, ...]:
+            v = d.get(key)
+            if v is None:
+                return default
+            return tuple(None if x in (None, "", "none") else float(x) for x in v)
+
+        base = cls()
+        fr = d.get("fractions")
+        return cls(
+            stop_pcts=floats("stop_pcts", base.stop_pcts),
+            tp1_pcts=floats("tp1_pcts", base.tp1_pcts),
+            tp2_multiples=floats("tp2_multiples", base.tp2_multiples),
+            trail_pcts=floats("trail_pcts", base.trail_pcts),
+            max_hold_hours=floats("max_hold_hours", base.max_hold_hours),
+            fractions=(float(fr[0]), float(fr[1])) if fr else base.fractions,
+        )
+
+
+def score(m: Mapping[str, Any]) -> float:
+    """Ranking objective: average R per trade, only for samples big enough to mean something."""
+    if m["trades"] < MIN_TRADES_TO_RANK or m["expectancy_r"] is None:
+        return float("-inf")
+    return float(m["expectancy_r"])
+
+
+def summarize_plan(plan: ExitPlan) -> str:
+    tps = ", ".join(f"+{tp.pct * 100:g}% sell {tp.fraction * 100:g}%" for tp in plan.take_profits)
+    trail = f", trail {plan.trail_pct * 100:g}%" if plan.trail_pct else ""
+    return f"stop -{plan.stop_pct * 100:g}%, {tps}{trail}, max {plan.max_hold_hours:g}h"
+
+
+def grid(
+    signals: Mapping[str, SignalSet],
+    data: Mapping[str, Mapping[Timeframe, Bars]],
+    config: BacktestConfig,
+    spec: GridSpec,
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for plan in spec.plans():
+        res = run_backtest(None, data, replace(config, exit_plan=plan), signals=signals)
+        m = compute_metrics(res)
+        rows.append({"plan": plan.to_dict(), "label": summarize_plan(plan), "score": score(m), "metrics": m})
+    rows.sort(key=lambda r: r["score"], reverse=True)
+    return rows
+
+
+def _pick(rows: Sequence[dict[str, Any]], fallback: ExitPlan) -> tuple[ExitPlan, bool]:
+    if rows and rows[0]["score"] != float("-inf"):
+        return ExitPlan.from_dict(rows[0]["plan"]), True
+    return fallback, False
+
+
+def out_of_sample(
+    signals: Mapping[str, SignalSet],
+    data: Mapping[str, Mapping[Timeframe, Bars]],
+    config: BacktestConfig,
+    spec: GridSpec,
+    in_sample_fraction: float = 0.7,
+) -> dict[str, Any]:
+    if not 0.3 <= in_sample_fraction <= 0.9:
+        raise ValueError("in-sample share must be between 30% and 90%")
+    split = config.start_ms + int((config.end_ms - config.start_ms) * in_sample_fraction)
+    split -= split % Timeframe.M15.milliseconds
+    is_rows = grid(signals, data, replace(config, end_ms=split), spec)
+    plan, ranked = _pick(is_rows, config.exit_plan)
+    oos = run_backtest(None, data, replace(config, start_ms=split, exit_plan=plan), signals=signals)
+    oos_m = compute_metrics(oos)
+    best_is = is_rows[0]["metrics"] if is_rows else None
+    notes = []
+    if not ranked:
+        notes.append("No combination had enough trades in-sample; the configured exit plan was used instead.")
+    if (
+        best_is
+        and best_is["expectancy_r"] is not None
+        and oos_m["expectancy_r"] is not None
+        and oos_m["expectancy_r"] < best_is["expectancy_r"] / 2
+    ):
+        notes.append("Out-of-sample results are less than half as good as in-sample: likely overfitted.")
+    return {
+        "split_ms": split,
+        "chosen_plan": plan.to_dict(),
+        "chosen_label": summarize_plan(plan),
+        "in_sample": {"best": best_is, "top": [{k: r[k] for k in ("label", "score")} for r in is_rows[:10]]},
+        "out_of_sample": oos_m,
+        "result": oos,
+        "notes": notes,
+    }
+
+
+def walk_forward(
+    signals: Mapping[str, SignalSet],
+    data: Mapping[str, Mapping[Timeframe, Bars]],
+    config: BacktestConfig,
+    spec: GridSpec,
+    folds: int = 4,
+    train_folds: int = 2,
+) -> dict[str, Any]:
+    """Split the period into ``folds + train_folds`` slices; for each test slice choose on the previous
+    ``train_folds`` slices. Test slices are chained so equity carries over."""
+    if folds < 2 or train_folds < 1:
+        raise ValueError("walk-forward needs at least 2 test folds and 1 training fold")
+    total = folds + train_folds
+    span = (config.end_ms - config.start_ms) // total
+    span -= span % Timeframe.M15.milliseconds
+    if span < 7 * 86_400_000:
+        raise ValueError("each walk-forward slice must cover at least a week; use a longer period")
+    equity = config.initial_equity
+    fold_rows: list[dict[str, Any]] = []
+    trades: list[Trade] = []
+    last: BacktestResult | None = None
+    times: list[Any] = []
+    values: list[Any] = []
+    exposure: list[Any] = []
+    for f in range(folds):
+        test_start = config.start_ms + (f + train_folds) * span
+        test_end = config.end_ms if f == folds - 1 else test_start + span
+        train = replace(
+            config, start_ms=test_start - train_folds * span, end_ms=test_start, initial_equity=equity
+        )
+        rows = grid(signals, data, train, spec)
+        plan, ranked = _pick(rows, config.exit_plan)
+        res = run_backtest(
+            None,
+            data,
+            replace(config, start_ms=test_start, end_ms=test_end, exit_plan=plan, initial_equity=equity),
+            signals=signals,
+        )
+        m = compute_metrics(res)
+        fold_rows.append(
+            {
+                "fold": f + 1,
+                "train_start_ms": train.start_ms,
+                "test_start_ms": test_start,
+                "test_end_ms": test_end,
+                "chosen_label": summarize_plan(plan),
+                "chosen_plan": plan.to_dict(),
+                "ranked": ranked,
+                "train_expectancy_r": rows[0]["metrics"]["expectancy_r"] if rows else None,
+                "test": {
+                    k: m[k]
+                    for k in (
+                        "trades",
+                        "win_rate_pct",
+                        "total_return_pct",
+                        "expectancy_r",
+                        "profit_factor",
+                        "max_drawdown_pct",
+                    )
+                },
+            }
+        )
+        trades += res.trades
+        times.append(res.equity_time)
+        values.append(res.equity)
+        exposure.append(res.exposure)
+        equity = float(res.equity[-1]) if len(res.equity) else equity
+        last = res
+    assert last is not None
+    combined = BacktestResult(
+        config=replace(config, start_ms=config.start_ms + train_folds * span),
+        trades=trades,
+        equity_time=np.concatenate(times),
+        equity=np.concatenate(values),
+        exposure=np.concatenate(exposure),
+        skipped={},
+        symbols=last.symbols,
+    )
+    return {"folds": fold_rows, "combined": compute_metrics(combined), "result": combined}
+
+
+def run_mode(
+    mode: str,
+    strategy: Strategy,
+    data: Mapping[str, Mapping[Timeframe, Bars]],
+    config: BacktestConfig,
+    *,
+    btc: Mapping[Timeframe, Bars] | None = None,
+    spec: GridSpec | None = None,
+    options: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Run one of: historical, grid, out_of_sample, walk_forward. Returns a JSON-ready summary plus the
+    BacktestResult whose trades and equity curve should be stored (under ``result``)."""
+    signals = {sym: strategy.evaluate(frames, btc) for sym, frames in data.items()}
+    spec = spec or GridSpec()
+    opts = options or {}
+    if mode == "historical":
+        res = run_backtest(None, data, config, signals=signals)
+        return {"metrics": compute_metrics(res), "result": res}
+    if mode == "grid":
+        rows = grid(signals, data, config, spec)
+        best_plan, _ = _pick(rows, config.exit_plan)
+        res = run_backtest(None, data, replace(config, exit_plan=best_plan), signals=signals)
+        return {
+            "metrics": compute_metrics(res),
+            "grid": [
+                {k: r[k] for k in ("label", "plan", "score")} | {"metrics": _brief(r["metrics"])}
+                for r in rows
+            ],
+            "chosen_plan": best_plan.to_dict(),
+            "chosen_label": summarize_plan(best_plan),
+            "notes": [
+                "The best grid row is chosen on the same data it is measured on, so it is optimistic. "
+                "Check it with out-of-sample or walk-forward before trusting it."
+            ],
+            "result": res,
+        }
+    if mode == "out_of_sample":
+        out = out_of_sample(signals, data, config, spec, float(opts.get("in_sample_fraction", 0.7)))
+        return {"metrics": out["out_of_sample"], **{k: v for k, v in out.items() if k != "out_of_sample"}}
+    if mode == "walk_forward":
+        out = walk_forward(
+            signals, data, config, spec, int(opts.get("folds", 4)), int(opts.get("train_folds", 2))
+        )
+        return {"metrics": out["combined"], "folds": out["folds"], "result": out["result"]}
+    raise ValueError(f"unknown mode {mode!r}; use historical, grid, out_of_sample or walk_forward")
+
+
+def _brief(m: Mapping[str, Any]) -> dict[str, Any]:
+    keys = (
+        "trades",
+        "win_rate_pct",
+        "total_return_pct",
+        "expectancy_r",
+        "profit_factor",
+        "max_drawdown_pct",
+        "avg_hold_hours",
+        "target_hit_rate_pct",
+    )
+    return {k: m[k] for k in keys}

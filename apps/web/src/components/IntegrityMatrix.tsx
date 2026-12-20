@@ -3,7 +3,7 @@
 import Link from "next/link";
 
 import { utcTime } from "@/lib/format";
-import { TIMEFRAMES, type Ticker, type TimeframeStatus } from "@/lib/types";
+import type { Ticker, Timeframe, TimeframeStatus } from "@/lib/types";
 
 const CELL: Record<TimeframeStatus | "none", string> = {
   ok: "bg-up/80",
@@ -23,10 +23,10 @@ const LABEL: Record<TimeframeStatus | "none", string> = {
  * Every universe asset against every timeframe: is the newest stored closed candle as recent as it
  * should be? This is the precondition for any signal, so it sits at the top of the overview.
  */
-export function IntegrityMatrix({ tickers }: { tickers: Ticker[] }) {
+export function IntegrityMatrix({ tickers, timeframes }: { tickers: Ticker[]; timeframes: Timeframe[] }) {
   const counts = { ok: 0, stale: 0, missing: 0, none: 0 };
   for (const t of tickers) {
-    for (const tf of TIMEFRAMES) counts[t.timeframe_health[tf]?.status ?? "none"] += 1;
+    for (const tf of timeframes) counts[t.timeframe_health[tf]?.status ?? "none"] += 1;
   }
 
   return (
@@ -37,12 +37,12 @@ export function IntegrityMatrix({ tickers }: { tickers: Ticker[] }) {
         </h2>
         <p className="num text-muted">
           {counts.ok} current, {counts.stale} stale, {counts.missing} missing across {tickers.length} assets and{" "}
-          {TIMEFRAMES.length} timeframes
+          {timeframes.length} timeframes
         </p>
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-muted" aria-hidden>
-        <span className="dense">Columns: {TIMEFRAMES.join("  ")}</span>
+        <span className="dense">Columns: {timeframes.join("  ")}</span>
         {(["ok", "stale", "missing"] as const).map((k) => (
           <span key={k} className="flex items-center gap-1.5">
             <span className={`inline-block h-2.5 w-2.5 ${CELL[k]}`} />
@@ -61,13 +61,13 @@ export function IntegrityMatrix({ tickers }: { tickers: Ticker[] }) {
             <Link
               href={`/analysis?symbol=${t.symbol}`}
               className="group flex items-center gap-2 py-0.5"
-              aria-label={`${t.symbol}: ${TIMEFRAMES.map((tf) => `${tf} ${LABEL[t.timeframe_health[tf]?.status ?? "none"]}`).join(", ")}`}
+              aria-label={`${t.symbol}: ${timeframes.map((tf) => `${tf} ${LABEL[t.timeframe_health[tf]?.status ?? "none"]}`).join(", ")}`}
             >
               <span className="dense w-14 shrink-0 truncate text-muted group-hover:text-paper">
                 {t.symbol.replace(/USDT$/, "")}
               </span>
               <span className="flex gap-[3px]">
-                {TIMEFRAMES.map((tf) => {
+                {timeframes.map((tf) => {
                   const h = t.timeframe_health[tf];
                   const st = h?.status ?? "none";
                   return (

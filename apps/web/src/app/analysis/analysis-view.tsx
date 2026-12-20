@@ -8,7 +8,7 @@ import { useLiveData } from "@/components/LiveData";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorNote, Loading } from "@/components/States";
 import { bps, compactNumber, decimalsOf, direction, percent, price, utcTime } from "@/lib/format";
-import { TIMEFRAMES, type Asset, type CandleRow, type Candles, type FormingCandle, type MarketStreamMessage, type Timeframe } from "@/lib/types";
+import { type Asset, type CandleRow, type Candles, type FormingCandle, type MarketStreamMessage, type Timeframe } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 import { useMarketStream } from "@/lib/useMarketStream";
 
@@ -24,12 +24,13 @@ export function AnalysisView() {
   const params = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const { tickers } = useLiveData();
+  const { tickers, timeframes } = useLiveData();
   const assets = useApi<Asset[]>("market/assets");
 
   const symbol = (params.get("symbol") ?? "BTCUSDT").toUpperCase();
   const tfParam = params.get("tf") as Timeframe | null;
-  const tf: Timeframe = tfParam && TIMEFRAMES.includes(tfParam) ? tfParam : "1h";
+  const fallbackTf: Timeframe = timeframes.includes("1h") ? "1h" : timeframes[timeframes.length - 1];
+  const tf: Timeframe = tfParam && timeframes.includes(tfParam) ? tfParam : fallbackTf;
   const key = `${symbol}|${tf}`;
 
   const select = (next: { symbol?: string; tf?: Timeframe }) => {
@@ -97,7 +98,7 @@ export function AnalysisView() {
           </select>
         </label>
         <div role="radiogroup" aria-label="Timeframe" className="flex border border-rule-strong">
-          {TIMEFRAMES.map((t) => (
+          {timeframes.map((t) => (
             <button
               key={t}
               type="button"
@@ -181,8 +182,8 @@ export function AnalysisView() {
           </div>
 
           <p className="border-t border-rule pt-4 text-muted">
-            EMA, RSI, MACD, support and resistance, market structure and signal history are added with the
-            signal engine in phase 2.
+            EMA, RSI, MACD, support and resistance and market structure are added with the strategy work in
+            phase 3; signal history follows in phase 4.
           </p>
         </aside>
       </div>

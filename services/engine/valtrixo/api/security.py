@@ -1,6 +1,7 @@
 """Bearer-token authorization and short-lived signed WebSocket tickets.
 
-Roles: ``read`` (dashboard data) and ``admin`` (scanner control). Tokens are compared in constant time.
+Roles: ``read`` (dashboard data), ``write`` (journal and risk settings) and ``admin`` (scanner control).
+Each role includes the ones before it. Tokens are compared in constant time.
 Browsers never hold the long-lived tokens: the Next.js server calls ``POST /api/auth/ws-ticket`` with
 the read token and hands the browser a ticket that expires in ``API_WS_TICKET_TTL_SECONDS``.
 """
@@ -19,6 +20,7 @@ from valtrixo.core.config import Settings
 
 class Role(StrEnum):
     READ = "read"
+    WRITE = "write"
     ADMIN = "admin"
 
 
@@ -27,9 +29,11 @@ def _eq(a: str, b: str) -> bool:
 
 
 def role_for_token(token: str | None, settings: Settings) -> Role | None:
-    """Role granted by a bearer token, or None. Admin tokens also grant read access."""
+    """Role granted by a bearer token, or None. Higher roles include lower ones."""
     if token and _eq(token, settings.api_admin_token):
         return Role.ADMIN
+    if token and _eq(token, settings.api_write_token):
+        return Role.WRITE
     if token and _eq(token, settings.api_read_token):
         return Role.READ
     return None
@@ -38,6 +42,13 @@ def role_for_token(token: str | None, settings: Settings) -> Role | None:
 def reads_are_open(settings: Settings) -> bool:
     """Only in development/test with no read token configured are read endpoints unauthenticated."""
     return settings.env != "production" and not settings.api_read_token
+
+
+def writes_are_open(settings: Settings) -> bool:
+    """Local development with no tokens at all: journal and risk settings are editable without auth."""
+    return settings.env != "production" and not (
+        settings.api_read_token or settings.api_write_token or settings.api_admin_token
+    )
 
 
 def _b64(data: bytes) -> str:

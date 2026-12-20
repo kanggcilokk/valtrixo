@@ -19,6 +19,7 @@ dependencies = [
   "alembic==1.20.1",
   "pandas==3.0.5",
   "numpy==2.5.3",
+  "cryptography==46.0.7",
 ]
 
 [project.optional-dependencies]
@@ -59,7 +60,7 @@ select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "S", "DTZ", "RUF", "SIM"]
 ignore = ["S101", "S311", "RUF012"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S105", "S106", "S108"]
+"tests/**" = ["S105", "S106", "S108", "RUF001", "RUF002", "RUF003"]
 "valtrixo/db/migrations/**" = ["E501"]
 
 [tool.mypy]

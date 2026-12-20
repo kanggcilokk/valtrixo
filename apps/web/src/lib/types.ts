@@ -128,3 +128,357 @@ export interface MarketStreamMessage {
   closed: CandleRow[];
   forming: FormingCandle | null;
 }
+
+export interface SystemConfig {
+  timeframes: Timeframe[];
+  quote_asset: string;
+  universe_size: number;
+  scanner_interval_minutes: number;
+  scan_stale_after_seconds: number;
+  version: string;
+}
+
+export interface RiskSettings {
+  profile: string;
+  trading_capital: string;
+  risk_per_trade_pct: string;
+  max_open_positions: number;
+  daily_loss_limit_pct: string;
+  min_risk_reward: string;
+  max_portfolio_exposure_pct: string;
+  consecutive_loss_warning: number;
+  fee_rate_pct: string;
+  slippage_bps: string;
+  updated_at: string;
+}
+
+export type RiskSettingsInput = Omit<RiskSettings, "profile" | "updated_at">;
+
+export interface RiskAlert {
+  level: "info" | "warning" | "danger";
+  message: string;
+}
+
+export interface RiskStatus {
+  settings: RiskSettings;
+  open_positions: number;
+  open_exposure: string;
+  exposure_pct: string | null;
+  realized_pnl_today: string;
+  daily_loss_used_pct: string | null;
+  consecutive_losses: number;
+  open_without_stop: number;
+  alerts: RiskAlert[];
+}
+
+export interface RiskTarget {
+  price: string;
+  reward_per_unit: string;
+  risk_reward: string;
+  profit: string;
+}
+
+export interface RiskCalculation {
+  symbol: string;
+  status: "ok" | "blocked";
+  quantity: string;
+  notional: string;
+  risk_budget: string;
+  risk_amount: string;
+  risk_pct_of_capital: string;
+  price_risk_per_unit: string;
+  loss_per_unit: string;
+  estimated_costs_if_stopped: string;
+  exposure_after_pct: string;
+  primary_risk_reward: string | null;
+  targets: RiskTarget[];
+  caps_applied: string[];
+  reasons: string[];
+  warnings: string[];
+  inputs: {
+    capital: string;
+    risk_per_trade_pct: string;
+    fee_rate_pct: string;
+    slippage_bps: string;
+    spread_bps: string | null;
+    step_size: string | null;
+    min_qty: string | null;
+    min_notional: string | null;
+    tick_size: string | null;
+    open_positions: number;
+    open_exposure: string;
+    realized_pnl_today: string;
+    consecutive_losses: number;
+  };
+}
+
+export interface JournalEntry {
+  id: number;
+  symbol: string;
+  status: "open" | "closed";
+  is_paper: boolean;
+  entry_time: string;
+  entry_price: string;
+  quantity: string;
+  notional: string;
+  stop_loss: string | null;
+  take_profit: string | null;
+  exit_time: string | null;
+  exit_price: string | null;
+  fees: string;
+  realized_pnl: string | null;
+  initial_risk: string | null;
+  r_multiple: string | null;
+  holding_hours: string | null;
+  setup: string | null;
+  notes: string | null;
+  tags: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface JournalStats {
+  closed_trades: number;
+  wins: number;
+  losses: number;
+  breakeven: number;
+  win_rate_pct: string | null;
+  gross_profit: string;
+  gross_loss: string;
+  net_pnl: string;
+  profit_factor: string | null;
+  average_win: string | null;
+  average_loss: string | null;
+  expectancy: string | null;
+  average_r: string | null;
+  average_holding_hours: string | null;
+  current_loss_streak: number;
+  longest_loss_streak: number;
+}
+
+export interface JournalList {
+  entries: JournalEntry[];
+  stats: JournalStats;
+}
+
+// ------------------------------------------------------------------------------------ backtesting
+export interface ExitPlan {
+  stop_pct: number;
+  take_profits: { pct: number; fraction: number }[];
+  trail_pct: number | null;
+  breakeven_after_tp1: boolean;
+  max_hold_hours: number;
+}
+
+export interface StrategyInfo {
+  key: string;
+  name: string;
+  version: string;
+  description: string;
+  rules: string[];
+  params: Record<string, number>;
+  entry_timeframe: string;
+  context_timeframes: string[];
+}
+
+export interface StrategiesResponse {
+  strategies: StrategyInfo[];
+  presets: Record<string, ExitPlan>;
+  default_grid: Record<string, (number | null)[]>;
+  modes: string[];
+  warmup_days: number;
+}
+
+export interface BacktestHeadline {
+  trades: number;
+  win_rate_pct: number | null;
+  total_return_pct: number | null;
+  max_drawdown_pct: number | null;
+  profit_factor: number | null;
+  expectancy_r: number | null;
+}
+
+export interface BacktestRunSummary {
+  id: number;
+  status: "queued" | "running" | "completed" | "failed";
+  mode: string;
+  strategy: string;
+  strategy_version: string;
+  symbols: string[];
+  period_start: string;
+  period_end: string;
+  preset: string | null;
+  progress: string | null;
+  error: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  headline: BacktestHeadline | null;
+}
+
+export type BacktestMetrics = BacktestHeadline & {
+  wins: number;
+  losses: number;
+  cagr_pct: number | null;
+  final_equity: number | null;
+  net_profit: number | null;
+  max_drawdown_days: number | null;
+  expectancy: number | null;
+  expectancy_pct: number | null;
+  avg_win_pct: number | null;
+  avg_loss_pct: number | null;
+  best_trade_pct: number | null;
+  worst_trade_pct: number | null;
+  max_consecutive_losses: number;
+  sharpe: number | null;
+  sortino: number | null;
+  avg_hold_hours: number | null;
+  max_hold_hours: number | null;
+  time_in_market_pct: number | null;
+  trades_per_week: number | null;
+  total_fees: number | null;
+  total_slippage: number | null;
+  costs_pct_of_gross_profit: number | null;
+  target_hit_rate_pct: Record<string, number | null>;
+  exit_reasons: Record<string, number>;
+  skipped_signals: Record<string, number>;
+  by_symbol: Record<string, { trades: number; wins: number; pnl: number | null; win_rate_pct: number | null }>;
+  period_days: number | null;
+  warnings: string[];
+};
+
+export interface BacktestTradeRow {
+  symbol: string;
+  entry_time: string;
+  entry_price: string;
+  exit_time: string | null;
+  exit_price: string | null;
+  quantity: string;
+  pnl: string | null;
+  r_multiple: string | null;
+  fees: string;
+  exit_reason: string | null;
+  details: {
+    pnl_pct: number;
+    hold_hours: number;
+    targets_hit: string[];
+    reasons: string[];
+    mfe_pct: number;
+    mae_pct: number;
+  };
+}
+
+export interface BacktestReport {
+  notes?: string[];
+  chosen_label?: string;
+  grid?: { label: string; score: number | null; metrics: Partial<BacktestMetrics> }[];
+  folds?: {
+    fold: number;
+    test_start_ms: number;
+    test_end_ms: number;
+    chosen_label: string;
+    ranked: boolean;
+    train_expectancy_r: number | null;
+    test: Partial<BacktestMetrics>;
+  }[];
+  split_ms?: number;
+  in_sample?: { best: Partial<BacktestMetrics> | null };
+  data_quality?: Record<string, { files: number; missing_files: number; missing_bars: number; gaps: number }>;
+  symbols_tested?: string[];
+}
+
+export interface BacktestDetail extends BacktestRunSummary {
+  parameters: Record<string, unknown>;
+  cost_model: Record<string, number>;
+  data_fingerprint: string | null;
+  metrics: BacktestMetrics | null;
+  report: BacktestReport | null;
+  equity_curve: [number, number][];
+  trades_total: number;
+  trades: BacktestTradeRow[];
+}
+
+// ------------------------------------------------------------------------------------- AI analyst
+export type AIProvider = "openai" | "anthropic";
+
+export interface AIProviderStatus {
+  provider: AIProvider;
+  configured: boolean;
+  key_hint: string | null;
+  model: string | null;
+  updated_at: string | null;
+  suggested_models: string[];
+}
+
+export interface AISettings {
+  active_provider: AIProvider | null;
+  language: "id" | "en";
+  daily_request_limit: number;
+  max_output_tokens: number;
+  used_today: number;
+  encryption_ready: boolean;
+  providers: AIProviderStatus[];
+}
+
+export interface AIPrediction {
+  id: number;
+  created_at: string;
+  provider: AIProvider;
+  model: string;
+  symbol: string;
+  data_as_of: string | null;
+  price_at_request: string | null;
+  status: "accepted" | "rejected" | "wait" | "error";
+  action: "BUY" | "WAIT" | null;
+  confidence: number | null;
+  entry: string | null;
+  stop_loss: string | null;
+  take_profits: { price: number; sell_percent: number }[];
+  max_hold_hours: string | null;
+  summary: string | null;
+  reasons: string[];
+  risks: string[];
+  invalidation: string | null;
+  check_reasons: string[];
+  check_warnings: string[];
+  sizing: {
+    quantity: string;
+    notional: string;
+    risk_amount: string;
+    risk_pct_of_capital: string;
+    stop_pct: number;
+    targets: { price: string; pct: number; risk_reward: string; profit: string }[];
+  } | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  latency_ms: number | null;
+  error: string | null;
+  outcome: string | null;
+  outcome_at: string | null;
+  outcome_return_pct: string | null;
+  mfe_pct: string | null;
+  mae_pct: string | null;
+}
+
+export interface AIModelStats {
+  requests: number;
+  buy_accepted: number;
+  buy_rejected: number;
+  wait: number;
+  errors: number;
+  tp1: number;
+  stop: number;
+  expired: number;
+  open: number;
+  resolved: number;
+  tp1_rate_pct: number | null;
+  avg_return_pct: number | null;
+  total_return_pct: number | null;
+  avg_confidence_winners: number | null;
+  avg_confidence_losers: number | null;
+}
+
+export interface AIPredictionList {
+  predictions: AIPrediction[];
+  stats: Record<string, AIModelStats>;
+}

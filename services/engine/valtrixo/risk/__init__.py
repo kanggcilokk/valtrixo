@@ -1,1 +1,1 @@
-"""Reserved for a later phase (see docs/IMPLEMENTATION_PLAN.md). Intentionally empty in Phase 1."""
+"""Risk management: position sizing and journal arithmetic (pure functions, Decimal only)."""

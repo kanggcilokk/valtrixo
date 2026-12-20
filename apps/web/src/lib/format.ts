@@ -18,6 +18,15 @@ export function price(value: string | null | undefined): string {
   return `${negative ? "-" : ""}${grouped}${frac ? `.${frac}` : ""}`;
 }
 
+const money2 = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** Quote-currency amounts (P/L, fees, order value) shown to the cent. */
+export function usdt(value: string | null | undefined): string {
+  if (value == null || value === "") return "—";
+  const n = Number(value);
+  return Number.isFinite(n) ? money2.format(n) : "—";
+}
+
 export function compactNumber(value: string | null | undefined): string {
   if (value == null || value === "") return "—";
   const n = Number(value);

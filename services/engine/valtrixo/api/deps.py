@@ -9,7 +9,7 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from valtrixo.api.security import Role, reads_are_open, role_for_token
+from valtrixo.api.security import Role, reads_are_open, role_for_token, writes_are_open
 from valtrixo.core.config import Settings
 
 bearer = HTTPBearer(auto_error=False)
@@ -61,5 +61,23 @@ def require_admin(settings: SettingsDep, creds: Credentials) -> Role:
     )
 
 
+def require_write(settings: SettingsDep, creds: Credentials) -> Role:
+    role = role_for_token(creds.credentials if creds else None, settings)
+    if role in (Role.WRITE, Role.ADMIN):
+        return role
+    if role is None and writes_are_open(settings):
+        return Role.WRITE
+    if role is Role.READ:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "write role required")
+    if not (settings.api_write_token or settings.api_admin_token):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "writes are disabled: set API_WRITE_TOKEN")
+    raise HTTPException(
+        status.HTTP_401_UNAUTHORIZED,
+        "missing or invalid bearer token",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
 ReadRole = Annotated[Role, Depends(require_read)]
+WriteRole = Annotated[Role, Depends(require_write)]
 AdminRole = Annotated[Role, Depends(require_admin)]

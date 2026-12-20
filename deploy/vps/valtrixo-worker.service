@@ -1,0 +1,21 @@
+# /etc/systemd/system/valtrixo-worker.service — the always-on scanner. Restarts itself if it ever exits.
+[Unit]
+Description=Valtrixo scanner worker
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=valtrixo
+WorkingDirectory=/opt/valtrixo/services/engine
+EnvironmentFile=/opt/valtrixo/services/engine/.env
+ExecStart=/opt/valtrixo/services/engine/.venv/bin/python -m valtrixo.worker
+Restart=always
+RestartSec=10
+KillSignal=SIGTERM
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

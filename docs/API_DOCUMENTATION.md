@@ -8,22 +8,25 @@ Base URL: the `valtrixo-api` service (locally `http://localhost:8000`). Interact
 
 - **Decimals are strings** (`"64123.45"`) so no precision is lost. Candle times are UTC milliseconds; other
   timestamps are ISO 8601 UTC.
-- **Authentication:** `Authorization: Bearer <token>`. `read` endpoints accept the read or admin token;
-  `admin` endpoints need the admin token. In development with `API_READ_TOKEN` empty, read endpoints are open.
+- **Authentication:** `Authorization: Bearer <token>`. Three roles, each including the ones before it:
+  `read` (`API_READ_TOKEN`), `write` (`API_WRITE_TOKEN`: journal, risk settings, backtests, AI keys and AI requests) and `admin`
+  (`API_ADMIN_TOKEN`: scanner control). In development with no tokens configured, read and write endpoints are open.
 - **Errors** use one shape:
   ```json
   { "error": { "code": "not_found", "message": "unknown symbol FOOUSDT" } }
   ```
-  Codes: `bad_request` 400, `unauthorized` 401, `forbidden` 403, `not_found` 404, `validation_error` 422,
-  `rate_limited` 429 (with `Retry-After`), `internal_error` 500, `unavailable` 503.
+  Codes: `bad_request` 400, `unauthorized` 401, `forbidden` 403, `not_found` 404, `conflict` 409,
+  `validation_error` 422, `rate_limited` 429 (with `Retry-After` for the API limit), `internal_error` 500,
+  `upstream_error` 502 (an AI provider failed), `unavailable` 503.
 - **Rate limit:** `API_RATE_LIMIT_PER_MINUTE` per client IP (default 240), sliding 60 s window.
 - Every response carries `X-Request-ID`.
 
-## Implemented in Phase 1
+## Implemented
 
 | Method | Path | Role | Purpose |
 | --- | --- | --- | --- |
 | GET | `/api/health` | public | Liveness and database check |
+| GET | `/api/system/config` | read | Enabled timeframes, universe size, scan cadence |
 | GET | `/api/market/assets` | read | Universe assets (or all with `universe_only=false`) |
 | GET | `/api/market/ticker` | read | Latest scan per asset |
 | GET | `/api/market/candles` | read | Closed candles plus the forming candle |
@@ -32,12 +35,39 @@ Base URL: the `valtrixo-api` service (locally `http://localhost:8000`). Interact
 | POST | `/api/scanner/start` | admin | Ask the worker to run |
 | POST | `/api/scanner/stop` | admin | Ask the worker to stop (additive endpoint) |
 | POST | `/api/auth/ws-ticket` | read | Short-lived WebSocket ticket (additive endpoint) |
+| GET | `/api/settings/risk` | read | Active risk limits |
+| PUT | `/api/settings/risk` | write | Replace the risk limits |
+| GET | `/api/risk/status` | read | Open positions, exposure, today's P/L, alerts |
+| POST | `/api/risk/calculate` | read | Position size for a planned trade (no side effects) |
+| GET | `/api/journal` | read | Journal entries and statistics |
+| POST | `/api/journal` | write | Record a trade (open or already closed) |
+| PATCH | `/api/journal/{id}` | write | Edit, close or reopen a trade (additive endpoint) |
+| DELETE | `/api/journal/{id}` | write | Delete a mistaken entry (additive endpoint) |
+| GET | `/api/strategies` | read | Strategies, rules, exit presets, default grid, modes |
+| POST | `/api/backtest/run` | write | Queue a backtest (202); the worker runs it |
+| GET | `/api/backtest/runs` | read | Recent backtests with headline metrics |
+| GET | `/api/backtest/results/{id}` | read | Metrics, report, equity curve and trades |
+| DELETE | `/api/backtest/runs/{id}` | write | Delete a backtest that is not running |
+| GET | `/api/ai/settings` | read | AI provider status (key hint only), preferences, usage today |
+| PUT | `/api/ai/settings` | write | Default provider, language, daily limit, answer length |
+| PUT | `/api/ai/keys/{provider}` | write | Save or replace a key and model (`openai` or `anthropic`) |
+| DELETE | `/api/ai/keys/{provider}` | write | Remove a saved key |
+| POST | `/api/ai/keys/{provider}/models` | write | Check the saved key by listing its models |
+| POST | `/api/ai/analyze` | write | Ask the AI about one pair; returns the checked prediction |
+| GET | `/api/ai/predictions` | read | Prediction log and per-model track record |
+| GET | `/api/ai/predictions/{id}` | read | One prediction |
 | WS | `/ws/market` | ticket | Closed and forming candles for one symbol/timeframe |
 | WS | `/ws/scanner-status` | ticket | Scanner status changes |
 
 ### GET /api/health
 ```json
 { "status": "ok", "database": true, "version": "0.1.0", "time": "2026-12-20T00:25:32Z" }
+```
+
+### GET /api/system/config
+```json
+{ "timeframes": ["1m","1h","4h","1d","1w"], "quote_asset": "USDT", "universe_size": 30,
+  "scanner_interval_minutes": 5, "scan_stale_after_seconds": 660.0, "version": "0.1.0" }
 ```
 
 ### GET /api/market/assets
@@ -61,7 +91,7 @@ Query: `symbol` (optional, `^[A-Z0-9]{2,30}$`). Returns the newest completed sca
     "timeframe_health": { "1m": { "status": "ok", "last_closed_open_time": 1797725400000, "forming_partial": false } },
     "captured_at": "2026-12-20T00:31:05Z" }] }
 ```
-`is_stale` is true when the newest scan is older than 3 minutes. `data_status`: `ok`, `stale`,
+`is_stale` is true when the newest scan is older than two scan intervals plus a minute (11 minutes by default). `data_status`: `ok`, `stale`,
 `incomplete`, `unavailable` (rules in TECHNICAL_DESIGN.md §6). 404 if `symbol` is not in the scan.
 
 ### GET /api/market/candles
@@ -112,16 +142,119 @@ Then `"type": "update"` whenever new closed candles or a changed forming candle 
 ### WS /ws/scanner-status?ticket=…
 `{ "type": "scanner_status", …same fields as GET /api/scanner/status… }`, sent on connect and on every change.
 
+### GET /api/settings/risk · PUT /api/settings/risk
+PUT takes every field (extra fields are rejected) and returns the stored profile:
+```json
+{ "trading_capital": "10000", "risk_per_trade_pct": "1", "max_open_positions": 3, "daily_loss_limit_pct": "3",
+  "min_risk_reward": "2", "max_portfolio_exposure_pct": "50", "consecutive_loss_warning": 3,
+  "fee_rate_pct": "0.1", "slippage_bps": "5" }
+```
+Percentages must be in (0, 100]; capital ≥ 0; counts ≥ 1. 422 on invalid values, 403 with a read token.
+
+### POST /api/risk/calculate
+```json
+{ "symbol": "SOLUSDT", "entry_price": "100", "stop_loss": "95", "take_profits": ["115", "120"], "spread_bps": null }
+```
+Response (abridged):
+```json
+{ "symbol": "SOLUSDT", "status": "ok", "quantity": "18.89", "notional": "1889.00", "risk_budget": "100.00",
+  "risk_amount": "99.98", "risk_pct_of_capital": "1.00", "loss_per_unit": "5.2925",
+  "estimated_costs_if_stopped": "5.53", "exposure_after_pct": "18.89", "primary_risk_reward": "2.77",
+  "targets": [{ "price": "115", "reward_per_unit": "14.6775", "risk_reward": "2.77", "profit": "277.26" }],
+  "caps_applied": [], "reasons": [], "warnings": [],
+  "inputs": { "capital": "10000.00", "fee_rate_pct": "0.1000", "slippage_bps": "5.000", "spread_bps": null,
+              "step_size": "0.01", "min_qty": "0.01", "min_notional": "5", "tick_size": "0.01",
+              "open_positions": 0, "open_exposure": "0", "realized_pnl_today": "0", "consecutive_losses": 0 } }
+```
+`status` is `blocked` when a limit is broken; `reasons` say which. 400 for invalid trades (capital not set,
+stop not below entry, targets not ascending and above entry); 404 for an unknown symbol. Formulas:
+RISK_MANAGEMENT.md.
+
+### GET /api/risk/status
+```json
+{ "settings": { … }, "open_positions": 1, "open_exposure": "1000", "exposure_pct": "10.00",
+  "realized_pnl_today": "-1", "daily_loss_used_pct": "0.33", "consecutive_losses": 1, "open_without_stop": 0,
+  "alerts": [{ "level": "warning", "message": "1 open trade(s) have no stop loss in the journal." }] }
+```
+Live trades only; "today" is the UTC day.
+
+### GET /api/journal
+Query: `status` (`open` | `closed` | `all`, default `all`), `is_paper` (default `false`), `limit` (≤ 1000).
+Returns `{ "entries": [...], "stats": {...} }`. Each entry includes computed `notional`, `realized_pnl`,
+`initial_risk`, `r_multiple` and `holding_hours`. Stats: `closed_trades`, `wins`, `losses`, `breakeven`,
+`win_rate_pct`, `gross_profit`, `gross_loss`, `net_pnl`, `profit_factor`, `average_win`, `average_loss`,
+`expectancy`, `average_r`, `average_holding_hours`, `current_loss_streak`, `longest_loss_streak`.
+
+### POST /api/journal
+```json
+{ "symbol": "SOLUSDT", "is_paper": false, "entry_time": "2026-12-20T07:05:00+07:00", "entry_price": "100",
+  "quantity": "10", "stop_loss": "95", "take_profit": "115", "fees": "0", "setup": "4H breakout retest",
+  "notes": null, "tags": ["breakout"], "exit_time": null, "exit_price": null }
+```
+Times must carry a timezone. Rules: stop below entry; exit time and price together; exit not before entry; no
+times more than 5 minutes in the future. Returns 201 with the entry; realised P/L is computed by the server.
+
+### PATCH /api/journal/{id}
+Send only the fields to change. Close a trade with `{ "exit_time": "...", "exit_price": "110", "fees": "1" }`;
+reopen it with `{ "exit_time": null, "exit_price": null }`. The same rules apply to the merged result.
+
+### DELETE /api/journal/{id}
+204 on success, 404 if it does not exist. Deletion is permanent.
+
+### POST /api/backtest/run
+```json
+{ "strategy": "pullback", "symbols": ["ETHUSDT", "SOLUSDT"], "start": "2024-06-01", "end": "2025-11-30",
+  "mode": "walk_forward", "preset": "standard", "exit_plan": null,
+  "risk": { "initial_equity": 1000, "risk_per_trade_pct": 1, "max_open_positions": 3, "fee_rate_pct": 0.1,
+            "slippage_bps": 5, "spread_bps": 2 },
+  "grid": { "stop_pcts": [0.03, 0.05], "tp1_pcts": [0.03, 0.05], "trail_pcts": [null, 0.04], "max_hold_hours": [48] },
+  "options": { "folds": 4, "train_folds": 2 } }
+```
+`mode`: `historical`, `grid`, `out_of_sample` (option `in_sample_fraction`, default 0.7) or `walk_forward`.
+Give a `preset` (`quick`, `standard`, `patient`) or a custom `exit_plan`
+(`{ "stop_pct": 0.05, "take_profits": [{ "pct": 0.05, "fraction": 0.5 }], "trail_pct": 0.04,
+"breakeven_after_tp1": true, "max_hold_hours": 48 }`). Percentages are fractions (0.05 = 5%). Other `risk` keys:
+`max_exposure_pct`, `daily_loss_limit_pct`, `trade_through_bps`, `cooldown_bars`, `min_notional`. Returns 202 with
+the run (`status: "queued"`); 409 when three runs are already queued or running; 422 for invalid input. At most
+60 symbols, three years and 300 grid combinations.
+
+### GET /api/backtest/results/{id}
+Query `trades_limit` (default 1000, ≤ 5000). Returns the run summary plus `parameters`, `cost_model`,
+`data_fingerprint`, `metrics` (see BACKTESTING_METHODOLOGY.md), `report` (notes, chosen exit plan, grid rows,
+walk-forward folds, data quality per symbol), `equity_curve` (`[[ms, equity], …]`, at most ~1,500 points) and
+`trades` (each with `details`: fills, reasons, targets hit, holding hours, best and worst move).
+
+### PUT /api/ai/keys/{provider}
+```json
+{ "api_key": "sk-…", "model": "claude-sonnet-5-5" }
+```
+Omit `api_key` (or send `null`) to change only the model. The key is encrypted with
+`AI_KEY_ENCRYPTION_SECRET` (503 when it is not set) and never returned; responses carry `key_hint` (last four
+characters). Returns the same body as `GET /api/ai/settings`.
+
+### POST /api/ai/analyze
+```json
+{ "symbol": "ETHUSDT", "provider": null }
+```
+`provider` defaults to the saved default. Returns the prediction: `status` (`accepted`, `rejected`, `wait`),
+`action`, `confidence`, `entry`, `stop_loss`, `take_profits`, `max_hold_hours`, `summary`, `reasons`, `risks`,
+`invalidation`, `check_reasons`, `check_warnings`, `sizing` (quantity, risk amount, stop % and per-target %,
+R:R and profit), token counts, latency, and `outcome` once scored. Errors: 409 when market data is stale or
+missing (nothing was sent), 422 when no key is saved, 429 when the daily AI limit is used, 502 when the provider
+failed (the failed request is still logged). May take up to `AI_REQUEST_TIMEOUT_SECONDS` (default 120).
+
+### GET /api/ai/predictions
+Query `limit` (≤ 500) and `symbol`. Returns `{ "predictions": [...], "stats": { "<provider>/<model>": {...} } }`
+with requests, BUYs passed and blocked, WAITs, errors, outcome counts, TP1 rate, average and total result, and
+the average confidence of winners and losers.
+
 ## Planned (not yet implemented)
 
-These endpoints from the brief arrive with their phase. They are not stubbed: calling them today returns 404.
+These endpoints arrive with their phase. They are not stubbed: calling them today returns 404.
 
 | Endpoint | Phase |
 | --- | --- |
-| `GET /api/signals`, `GET /api/signals/{id}`, `WS /ws/signals` | 2 |
-| `POST /api/risk/calculate`, `GET /api/settings/risk`, `PUT /api/settings/risk` | 3 |
-| `GET /api/journal`, `POST /api/journal` | 3 |
-| `POST /api/backtest/run`, `GET /api/backtest/results/{id}` | 4 |
+| `GET /api/signals`, `GET /api/signals/{id}`, `WS /ws/signals` | 4 |
 
 Backward compatibility: response fields are only ever added; removing or renaming a field requires a new
 versioned path.

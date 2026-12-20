@@ -3,92 +3,140 @@
 One phase at a time. A phase is complete only when its tests, lint, type checks and build pass and its known
 limitations are written down here.
 
-## Phase 1: foundation and market data — complete (December 2026)
+## Direction (decided 20 December 2026, refined the same day)
 
-| # | Brief item | Delivered in |
-| --- | --- | --- |
-| 1 | Next.js dashboard foundation | `apps/web`: 9-section shell, Overview, Market scanner, Asset analysis, Settings; later sections state their phase and show no sample data |
-| 2 | FastAPI backend | `valtrixo/api`: typed schemas, bearer roles, rate limiting, uniform errors |
-| 3 | Binance REST integration | `market/binance_rest.py`: weight budget, 429/418/451 handling, paging |
-| 4 | Binance WebSocket integration | `market/binance_ws.py`: combined streams, stale detection, 24 h rotation, backoff |
-| 5 | Historical OHLCV collection | `MarketDataEngine._backfill_symbol`: per-timeframe backfill of what the database lacks |
-| 6 | Market data validation | `market/validation.py`: candle and series checks; database CHECK constraints |
-| 7 | Multi-timeframe candle processor | `market/aggregator.py` + native reconciliation in `scanner/engine.py` |
-| 8 | Dynamic cryptocurrency universe | `market/universe.py`: top 100 USDT pairs, liquidity, spread, history and stablecoin filters |
-| 9 | Market scanner | `scanner/engine.py` (runs every minute) + `worker.py` (always on, independent of the dashboard) |
-| 10 | Database schema | Alembic `0001`: all 12 required tables plus `market_candles_forming` and `scanner_state` |
+Valtrixo is a **personal tool for the owner's own short-term trading**, not a product for other users. The order
+of work follows from that:
 
-Brief requirements checked: closed candles for confirmed data and forming candles tracked separately;
-duplicate processing prevented (aggregator cursor plus primary key); disconnects handled with automatic
-reconnect; missing candles detected and recovered; timestamps normalised to UTC; rate limits handled.
+- **Make decisions disciplined and measurable first.** Position sizing and a journal are useful on day one,
+  whether or not any strategy has an edge.
+- **Prove a strategy before trusting it.** Strategies are built together with a backtester, then forward-tested
+  in paper trading against pass/fail criteria written down in advance. Signals become "actionable" only after
+  that. The same applies to the AI analyst: every AI answer is logged and scored against what the market did.
+- **Short-term horizon, small universe.** Trades are normally held up to two days (up to a week when a losing
+  trade still has a reasonable chance to recover). 1D and 4H decide direction, 1H confirms, 15m times the entry.
+  About 30 liquid pairs. 1m is collected only as the base stream and kept for two days.
+- **Stops and targets in percent of the entry**, with the position size following from the risk per trade, so a
+  wider stop means a smaller position, not a bigger loss. Which percentages work is chosen by walk-forward
+  testing, not by hand.
+- **Simple, cheap operations.** One small VPS in a Binance-permitted region (Singapore) runs everything (see
+  DEPLOYMENT_GUIDE.md). Render + Supabase + Vercel remains documented as an alternative.
+- **Alerts over screen time** (Telegram, phase 4), and eventually one app with the Porto portfolio dashboard so
+  holdings and risk live in one place.
+
+## Phase 1: foundation and market data — complete
+
+Binance REST and WebSocket ingestion, validation, multi-timeframe candle processing with native verification,
+dynamic universe, always-on scanner, database schema, API and dashboard shell. Details of what was delivered
+are in ARCHITECTURE.md and TECHNICAL_DESIGN.md.
+
+Defaults changed after the direction decision: `UNIVERSE_SIZE=30`, `TIMEFRAMES=1m,1h,4h,1d,1w`, 1m retention
+2 days, market snapshots every 5 minutes (`SCANNER_INTERVAL_MINUTES`). Everything stays configurable.
+
+## Phase 2: position sizing and trading journal — complete
+
+| Delivered | Where |
+| --- | --- |
+| Position sizing with fees, slippage, spread, exchange step size, minimum quantity and order value, exposure cap, open-position and daily-loss limits, R:R after costs | `valtrixo/risk/sizing.py` |
+| Journal arithmetic: realised P/L, R multiple, win rate, profit factor, expectancy, holding time, loss streaks | `valtrixo/risk/journal.py` |
+| Migration `0002`: journal setup label, exit completeness, long-only stop and non-negative fee checks | `db/migrations/versions/0002_…` |
+| `GET/PUT /api/settings/risk`, `POST /api/risk/calculate`, `GET /api/risk/status`, `GET/POST /api/journal`, `PATCH/DELETE /api/journal/{id}`, `GET /api/system/config` | `api/routes_trading.py`, `api/routes.py` |
+| `write` role (`API_WRITE_TOKEN`) between read and admin | `api/security.py`, `api/deps.py` |
+| Risk management page (calculator, limits, live status and alerts), Trading journal page (live and paper, record, close, delete, stats), risk summary on Overview | `apps/web/src/app/risk`, `apps/web/src/app/journal` |
+| Dashboard edits allowed only when the dashboard is password-protected (`DASHBOARD_BASIC_AUTH`) in production | `apps/web/src/lib/backend.ts` |
+
+Rules worth knowing (full detail in RISK_MANAGEMENT.md): the minimum R:R is checked against TP1 *after* costs;
+open exposure, open positions, today's realised P/L (UTC day) and the losing streak come from open and closed
+**live** journal trades; paper trades never affect live limits; a plan that breaks a limit is returned as
+blocked with its reasons and is never resized past the limit.
 
 ### Verification (run in the build sandbox)
 
 | Check | Result |
 | --- | --- |
-| Backend tests (`pytest`) | 88 passed; 11 live-Binance tests skipped (no network access to Binance from the sandbox) |
-| Backend lint (`ruff check`, `ruff format --check`) | clean |
-| Backend types (`mypy --strict`) | clean, 33 files |
-| Migration | upgrade, downgrade, upgrade, `alembic check`: no drift |
-| Dashboard lint (`eslint`), types (`tsc --noEmit`), tests (`node --test`) | clean; 4 formatting tests passed |
-| Dashboard build (`next build`) | succeeded |
-| Process smoke test | worker and API started against PostgreSQL; with Binance unreachable the worker reported `error` with the exact cause and backed off; start/stop through the admin API took effect within one poll |
-| End-to-end UI check | dashboard → API → PostgreSQL in headless Chrome, including the WebSocket ticket flow (rendered against throwaway test fixtures) |
+| Backend tests (`pytest`) | 119 passed; 11 live-Binance tests skipped (no network access to Binance from the sandbox) |
+| Backend lint and formatting (`ruff`) | clean |
+| Backend types (`mypy --strict`) | clean, 37 files |
+| Migrations | 0001 → 0002, down to 0001 and back up; `alembic check`: no drift |
+| Dashboard lint, types, tests, build | clean; 5 formatting tests passed; `next build` succeeded |
+| End-to-end in headless Chrome (password-protected dashboard → API → PostgreSQL, throwaway test data) | set limits, sized a trade (correctly blocked at 1:1.98 after costs, allowed at TP1 580), recorded it from the calculator, recorded a closed loss, closed the open trade; journal P/L, R, win rate, profit factor and average R matched hand calculations |
 
-What the tests cover: timeframe maths (including Monday weekly buckets), every validation rule, the rate
-limiter, the REST client's status-code handling and paging, the WebSocket client (URL, reconnect, stale
-connection, server shutdown, chunking) against a local server, universe filters, aggregation with exact
-expected values, gap handling, seeding, upsert precedence, append-only signal events, unique open setups,
-retention, API auth/roles/validation/rate limiting, WebSockets, and a full pipeline test (universe → backfill →
-live candles → gap fill → aggregation → reconciliation → snapshots → staleness).
+## Phase 3: strategies, backtesting and the AI analyst — complete
 
-### Known limitations of Phase 1
+The AI analyst was planned for phase 4. It was moved into phase 3 at the owner's request; it uses the same
+indicators, risk checks and data-freshness rules.
+
+| Delivered | Where |
+| --- | --- |
+| Short-term defaults: `TIMEFRAMES=1m,15m,1h,4h,1d`, 15m kept 60 days | `core/config.py` |
+| Indicators in NumPy (SMA, EMA, Wilder RSI and ATR, MACD, Bollinger, highest/lowest, confirmed swing highs and lows, volume ratio) with hand-computed reference tests and a no-look-ahead test for each | `signals/indicators.py` |
+| Multi-timeframe alignment that only uses higher-timeframe candles once they have closed; aggregation that drops incomplete buckets | `signals/bars.py` |
+| Two versioned strategies, *Trend pullback 1.0.0* and *Range breakout 1.0.0*, with a BTC 4H market filter and a reason for every rule | `signals/strategies.py` |
+| Exit plans in percent: stop, take-profit ladder with sell fractions, break-even after TP1, trailing remainder, maximum holding time; presets *quick*, *standard*, *patient* | `signals/exits.py` |
+| Historical loader for data.binance.vision: monthly and daily files, SHA-256 checksum verification, microsecond timestamps, header detection, gap and bad-row report, on-disk cache, data fingerprint | `backtest/archive.py` |
+| Event-driven portfolio backtester on 15m candles reusing `risk/sizing.py` for every entry (rules in BACKTESTING_METHODOLOGY.md) | `backtest/engine.py` |
+| Metrics, warnings and a downsampled equity curve | `backtest/metrics.py` |
+| Grid, out-of-sample and walk-forward selection of the stop and target percentages | `backtest/optimize.py` |
+| CLI: `python -m valtrixo.backtest download|run` | `backtest/cli.py` |
+| Backtest jobs: queued by the API, run by the worker in a thread, interrupted runs marked failed at boot | `backtest/jobs.py`, `worker.py` |
+| AI analyst: the owner's OpenAI or Anthropic key, stored encrypted; JSON-schema answers; checks against price, long-only rules and risk limits; prediction log; daily request cap; forward scoring by the worker (details in AI_ANALYST.md) | `valtrixo/ai/` |
+| Migrations `0003` (backtest job columns, symbol on trades) and `0004` (AI tables) | `db/migrations/versions/` |
+| `GET /api/strategies`, `POST /api/backtest/run`, `GET /api/backtest/runs`, `GET /api/backtest/results/{id}`, `DELETE /api/backtest/runs/{id}`, `/api/ai/*` | `api/routes_backtest.py`, `api/routes_ai.py` |
+| Backtesting, Strategy lab and AI analyst pages | `apps/web/src/app/backtesting`, `strategy-lab`, `ai` |
+
+### Verification (run in the build sandbox)
+
+| Check | Result |
+| --- | --- |
+| Backend tests (`pytest`) | 207 passed; 11 live-Binance tests skipped (no network access to Binance from the sandbox) |
+| Backend lint, formatting, types | `ruff` clean; `mypy --strict` clean, 59 files |
+| Migrations | base → 0004 and back; `alembic check`: no drift |
+| Dashboard | `eslint` and `tsc` clean; 5 node tests passed; `next build` succeeded |
+| End-to-end in headless Chrome (password-protected dashboard → API → worker → PostgreSQL) with a local stand-in for data.binance.vision and for the Anthropic API serving **synthetic test data** | saved a key (never present in any page or response), checked it, asked for an analysis: a BUY with a 6% stop and a 5% TP1 was correctly blocked at R:R 1:0.76, a tighter one passed and was sized; queued a walk-forward backtest that the worker downloaded, verified and ran; results, equity curve, slices and trades displayed; no horizontal overflow at 390 px |
+
+The sandbox cannot reach Binance, data.binance.vision, OpenAI or Anthropic, so **no real backtest has been run
+and no real AI request has been sent.** Both clients follow the providers' published request formats and are
+tested against recorded response shapes.
+
+### Before trusting a strategy: pass/fail criteria for paper trading
+
+Written down now so they cannot be bent later. A strategy (or an AI model) earns "actionable" status only if,
+on walk-forward results **and** then on at least 2 months of paper trading:
+
+1. at least 100 out-of-sample trades in the backtest and 30 paper trades;
+2. positive expectancy after fees, slippage and spread (average R above +0.10);
+3. profit factor above 1.2;
+4. maximum drawdown below 15% at 1% risk per trade;
+5. paper results not worse than half of the walk-forward expectancy.
+
+## Phase 4: live signals, paper trading and alerts
+
+Run the strategies on live closed candles; Trading signals page with the state machine in SIGNAL_ENGINE.md;
+paper trades recorded in the journal (`is_paper`); Telegram alerts with pair, entry, stop, targets and the size
+from your limits; "I entered" confirmation linking a signal to a journal trade; optional automatic AI second
+opinion on each rule signal, within the daily cap.
+
+## Phase 5: one app with Porto
+
+Signal history and indicators in Asset analysis, a watchlist, and integration with the Porto portfolio
+dashboard so live holdings drive exit signals and portfolio-level risk.
+
+## Known limitations
 
 1. **Never run against live Binance yet.** Run `VALTRIXO_LIVE_TESTS=1 pytest tests/live` from a permitted
    location before relying on the data.
-2. WebSocket pushes poll PostgreSQL every `API_WS_POLL_SECONDS` (default 2 s), so dashboard updates lag by up to
-   that much. Redis pub/sub can replace polling later without changing the WebSocket contract.
-3. The API's rate limiter is in memory, so it is per instance.
-4. The dashboard has no user accounts. Protect it with Vercel Deployment Protection or `DASHBOARD_BASIC_AUTH`
-   before Phase 3 adds a journal and risk data. Scanner start/stop needs the admin token, so it happens
-   through the API rather than a dashboard button.
-5. Universe refresh reconnects only the changed WebSocket chunks; symbols in those chunks rely on gap
-   recovery for the seconds of reconnection.
-6. The 24h ticker and book ticker come from REST every minute (84 weight a minute), not from streams.
-
-## Phase 2: signal engine
-
-Design: SIGNAL_ENGINE.md.
-1. Indicators in NumPy with reference-value tests (EMA, RSI, MACD, ATR, ADX, VWAP, volume SMA, Bollinger,
-   swings, BOS/CHoCH).
-2. Strategy registry (`strategies` rows, immutable versions).
-3. Multi-timeframe evaluation and weighted scoring; WAIT reasons.
-4. Signal state machine with append-only events; duplicate-setup protection already in the schema.
-5. `indicator_values` persistence; `GET /api/signals`, `GET /api/signals/{id}`, `WS /ws/signals`.
-6. Dashboard: Trading signals page; trend, score and signal columns in the scanner; indicator panels and
-   signal history in Asset analysis.
-Exit criteria: look-ahead test, state-machine tests, scoring boundary tests.
-
-## Phase 3: risk management
-
-Design: RISK_MANAGEMENT.md. Calculator with exchange precision and costs; portfolio checks gating BUY signals;
-`POST /api/risk/calculate`, `GET|PUT /api/settings/risk`; journal endpoints and pages; dashboard
-authentication (Supabase Auth or equivalent) before any personal data is stored.
-
-## Phase 4: backtesting
-
-Design: BACKTESTING_METHODOLOGY.md. Event-driven engine reusing Phase 2 and 3 code; historical, chronological,
-walk-forward and out-of-sample modes; metrics with formula tests; `POST /api/backtest/run`,
-`GET /api/backtest/results/{id}`; Backtesting and Strategy lab pages.
-
-## Phase 5: paper trading
-
-Simulated entries and exits on live closed candles with virtual capital; stop and target monitoring; trade
-history, equity curve and analytics. No exchange orders, ever.
-
-## Dependencies and conflicts to watch
-
-- `pandas-ta`: use NumPy implementations instead (archival risk, NumPy 2 compatibility).
-- Next.js 16 uses Cache Components; any server-side data fetching must sit inside `<Suspense>` or the build
-  fails. The dashboard fetches client-side through `/api/v/*` for that reason.
-- `NEXT_PUBLIC_VALTRIXO_WS_URL` is inlined at build time.
+2. Manual trades on another exchange: the calculator uses Binance's lot size, tick size and the latest Binance
+   spread. Check prices on the exchange you actually use.
+3. Dashboard WebSocket updates poll PostgreSQL every `API_WS_POLL_SECONDS` (default 2 s).
+4. The API rate limiter is in memory and keyed by client IP. Behind the dashboard all requests share the
+   server's IP; 240/minute is ample for one person but raise `API_RATE_LIMIT_PER_MINUTE` if you keep many tabs open.
+5. No user accounts: one person, protected by `DASHBOARD_BASIC_AUTH` (and HTTPS from Caddy or Vercel).
+6. The 24h ticker and book ticker come from REST every scan (84 weight per scan), not from streams.
+7. Backtests use the symbols you choose. Choosing today's most liquid pairs is survivorship bias: coins that
+   collapsed or were delisted are missing, so results look better than reality.
+8. Backtests run in a thread inside the worker; a large grid on many pairs slows the worker's other work while it
+   runs (a 30-pair, one-year single run takes about half a second; a 36-combination grid about 15 seconds).
+9. The AI analyst cannot see news, order books or anything outside the candles it is sent. Its confidence number
+   is the model's own estimate, not a measured probability; the track record on the AI page is the measurement.
+10. `AI_KEY_ENCRYPTION_SECRET` protects stored keys at rest. Anyone with shell access to the server can read both
+    the secret and the database, so keep the VPS itself locked down (SSH keys only, firewall).

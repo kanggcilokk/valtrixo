@@ -2,7 +2,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ago, bps, compactNumber, decimalsOf, direction, percent, price, secondsSince, trimDecimal, utcTime } from "./format.ts";
+import {
+  ago,
+  bps,
+  compactNumber,
+  decimalsOf,
+  direction,
+  percent,
+  price,
+  secondsSince,
+  trimDecimal,
+  usdt,
+  utcTime,
+} from "./format.ts";
 
 test("price keeps exchange decimals and groups thousands", () => {
   assert.equal(price("64123.45000000"), "64,123.45");
@@ -10,6 +22,13 @@ test("price keeps exchange decimals and groups thousands", () => {
   assert.equal(price("1000000"), "1,000,000");
   assert.equal(price("-1234.50"), "-1,234.5");
   assert.equal(price(null), "—");
+});
+
+test("usdt rounds amounts to the cent", () => {
+  assert.equal(usdt("158.3861"), "158.39");
+  assert.equal(usdt("-13.28"), "-13.28");
+  assert.equal(usdt("1234567.5"), "1,234,567.50");
+  assert.equal(usdt(null), "—");
 });
 
 test("trimDecimal and decimalsOf", () => {

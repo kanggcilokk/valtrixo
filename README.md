@@ -1,33 +1,38 @@
 # Valtrixo Trading Intelligence
 
-Crypto market scanning and explainable signal analysis for Binance Spot USDT pairs.
+A personal short-term crypto trading assistant for Binance Spot USDT pairs: clean market data, position sizing,
+a trading journal, strategies with an honest backtester, and an AI analyst that uses your own OpenAI or Claude
+key. Every idea, rule-based or AI, has to prove itself before it is trusted.
 
 **Manual execution only.** Valtrixo reads public market data. It holds no exchange keys, never places orders
-and never requests withdrawal permissions. Signals (from Phase 2) are information for a person to act on, and a
-signal score is never a probability of winning.
+and never requests withdrawal permissions. A signal score or an AI confidence is never a probability of winning.
 
 ## Status
 
 | Phase | Scope | State |
 | --- | --- | --- |
-| 1 | Foundation and market data: Binance REST + WebSocket ingestion, validation, multi-timeframe candles, dynamic top-100 universe, always-on scanner, database schema, API, dashboard shell | **Complete** (see the verification table in [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)) |
-| 2 | Signal engine | Designed ([SIGNAL_ENGINE.md](docs/SIGNAL_ENGINE.md)) |
-| 3 | Risk management | Designed ([RISK_MANAGEMENT.md](docs/RISK_MANAGEMENT.md)) |
-| 4 | Backtesting | Designed ([BACKTESTING_METHODOLOGY.md](docs/BACKTESTING_METHODOLOGY.md)) |
-| 5 | Paper trading | Planned |
+| 1 | Market data foundation: Binance REST + WebSocket ingestion, validation, multi-timeframe candles, dynamic universe, always-on scanner, schema, API, dashboard | **Complete** |
+| 2 | Position sizing (fees, slippage, spread, exchange rules, exposure and daily-loss limits) and trading journal (P/L, R, win rate, expectancy) | **Complete** |
+| 3 | Indicators, two short-term strategies with percent-based exits, backtester with grid / out-of-sample / walk-forward, AI analyst (OpenAI or Claude, your key) with rule checks and a track record | **Complete** ([SIGNAL_ENGINE.md](docs/SIGNAL_ENGINE.md), [BACKTESTING_METHODOLOGY.md](docs/BACKTESTING_METHODOLOGY.md), [AI_ANALYST.md](docs/AI_ANALYST.md)) |
+| 4 | Live signals, paper trading, Telegram alerts, signals page | Next |
+| 5 | One app with the Porto portfolio dashboard | Planned |
 
-Phase 1 has not yet run against live Binance: the build environment had no network access to it. Run the live
-test suite (below) from a permitted location first.
+Why this order, and the verification for each phase: [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md).
+
+The system has not yet run against live Binance, data.binance.vision, OpenAI or Anthropic: the build
+environment had no network access to them. Run the live test suite (below) from a permitted location first,
+and your first real backtest and AI request from the server.
 
 ## How it fits together
 
 ```
 Binance (read-only) ──▶ worker ──▶ PostgreSQL ◀── API ◀── Next.js dashboard ◀── you
                          │                        ▲
-                         └─ scanner every minute  └─ WebSocket (signed ticket) from the browser
+                         └─ scan every 5 min      └─ WebSocket (signed ticket) from the browser
 ```
-Only the worker talks to Binance, so the scanner keeps running when nobody has the dashboard open. Details:
-[ARCHITECTURE.md](docs/ARCHITECTURE.md) and [TECHNICAL_DESIGN.md](docs/TECHNICAL_DESIGN.md).
+Only the worker talks to Binance, so scanning continues when nobody has the dashboard open. The worker also runs
+queued backtests and scores AI predictions; the API calls the AI provider when you ask. Defaults: 30 most liquid
+USDT pairs; 15m, 1H, 4H and 1D candles (1m is the base stream, kept two days).
 
 ## Quick start (local)
 
@@ -44,12 +49,23 @@ make worker                      # terminal 1: backfills, then streams and scans
 make api                         # terminal 2: http://localhost:8000/api/docs
 make web                         # terminal 3: http://localhost:3000
 ```
+With no tokens set (local development), the dashboard can read and edit without logging in. Set your capital on
+the Risk management page before using the calculator.
 
-The worker starts because the migration sets the scanner's desired state to `running`. To stop or start it,
-set `API_ADMIN_TOKEN` in `services/engine/.env`, restart the API, then:
+To stop or start the scanner, set `API_ADMIN_TOKEN` in `services/engine/.env`, restart the API, then:
 ```bash
 curl -X POST -H "Authorization: Bearer $API_ADMIN_TOKEN" localhost:8000/api/scanner/stop
 ```
+
+## Deploy
+
+For one person the simplest setup is a single small Ubuntu VPS in Singapore. Upload the zip, then:
+```bash
+bash valtrixo/deploy/vps/install.sh --domain trade.yourdomain.com    # or --domain auto without a domain
+```
+It installs everything, generates the secrets, sets up HTTPS and daily backups, and prints your login. Run it
+again after uploading a new version. Render + Supabase + Vercel is also documented:
+[DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md).
 
 ## Checks
 
@@ -57,25 +73,18 @@ curl -X POST -H "Authorization: Bearer $API_ADMIN_TOKEN" localhost:8000/api/scan
 make check                       # ruff, mypy, eslint, tsc, pytest, node tests, next build
 cd services/engine && VALTRIXO_LIVE_TESTS=1 .venv/bin/pytest tests/live -v   # real Binance, permitted network only
 ```
-Integration tests need a disposable PostgreSQL database (`TEST_DATABASE_URL`, default
-`valtrixo_test` on localhost); they are skipped if it is unreachable.
-
-## Repository
-
-```
-apps/web/          Next.js 16 dashboard
-services/engine/   Python package: market data, scanner, API, worker (+ tests, migrations)
-docs/              Architecture, design, schema, API, phases, deployment
-render.yaml        Render Blueprint (API + worker in Frankfurt)
-.env.example       Every environment variable, documented
-```
+Integration tests need a disposable PostgreSQL database (`TEST_DATABASE_URL`, default `valtrixo_test` on
+localhost); they are skipped if it is unreachable.
 
 ## Documentation
 
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md): assessment, risks, system context, module boundaries
 - [TECHNICAL_DESIGN.md](docs/TECHNICAL_DESIGN.md): rate limits, streams, candle processing, freshness, security
-- [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md): phase plan, Phase 1 verification, known limitations
+- [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md): direction, phases, verification, known limitations
+- [RISK_MANAGEMENT.md](docs/RISK_MANAGEMENT.md): position sizing and journal formulas with worked examples
 - [DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md): tables, constraints, retention, capacity
-- [API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md): endpoints, auth, errors, WebSocket protocol
-- [SIGNAL_ENGINE.md](docs/SIGNAL_ENGINE.md), [RISK_MANAGEMENT.md](docs/RISK_MANAGEMENT.md), [BACKTESTING_METHODOLOGY.md](docs/BACKTESTING_METHODOLOGY.md): designs for phases 2–4
-- [DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md): Supabase, Render, Vercel, operations
+- [API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md): endpoints, roles, errors, WebSocket protocol
+- [SIGNAL_ENGINE.md](docs/SIGNAL_ENGINE.md): indicators, strategies, exit plans, phase 4 signal design
+- [BACKTESTING_METHODOLOGY.md](docs/BACKTESTING_METHODOLOGY.md): data, fill rules, choosing percentages, metrics
+- [AI_ANALYST.md](docs/AI_ANALYST.md): connecting OpenAI or Claude, what is sent, checks, scoring, security
+- [DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md): single VPS (recommended) or Render + Supabase + Vercel

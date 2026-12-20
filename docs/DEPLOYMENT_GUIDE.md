@@ -1,100 +1,194 @@
 # Deployment guide
 
-Target: **Supabase** (PostgreSQL) · **Render** (API web service + scanner background worker) · **Vercel** (dashboard).
+Two supported setups:
 
-## 0. Before you start
+- **A. One VPS (recommended for personal use):** PostgreSQL, worker, API and dashboard on one small Linux
+  server behind Caddy. One bill, one place to look, and the API never needs to be public.
+- **B. Render + Supabase + Vercel:** managed services, more moving parts.
 
-- **Region matters.** Binance answers HTTP 451 to restricted locations, including the US. Deploy the API and
-  worker in **Frankfurt or Singapore** (`render.yaml` pins Frankfurt). Pick the Supabase region close to it
-  (for example `eu-central-1`).
-- The worker must be always on: Render's free instances spin down after 15 minutes idle and background workers
-  have no free instance type. Plan for a paid Starter worker.
-- Generate three secrets of at least 32 characters (for example `openssl rand -hex 32`):
-  `API_READ_TOKEN`, `API_ADMIN_TOKEN`, `API_WS_TICKET_SECRET`.
+The templates in this repository (`deploy/vps/*`, `render.yaml`) have not been run in the build sandbox; treat
+them as starting points and check each step's output.
 
-## 1. Supabase
+## Before you start (both setups)
 
-1. Create a project in a European region.
-2. **Connect → Session pooler**: copy the URI (port 5432, IPv4, supports prepared statements). Change the
-   scheme to `postgresql+asyncpg://`.
-   ```
-   DATABASE_URL=postgresql+asyncpg://postgres.<ref>:<password>@aws-<n>-eu-central-1.pooler.supabase.com:5432/postgres
-   DATABASE_POOLER_MODE=session
-   ```
-   The direct connection (`db.<ref>.supabase.co`) is IPv6-only unless you buy the IPv4 add-on. If you use the
-   **transaction pooler** (port 6543) for the API, also set `DATABASE_POOLER_MODE=transaction` (prepared
-   statements and the app-side pool are turned off). Keep the worker on the session pooler.
-3. Size: check DATABASE_SCHEMA.md → Capacity planning. 100 pairs with default retention settle around 1.1 GB.
+- **Region matters.** Binance answers HTTP 451 to restricted locations, including the US. Run the worker in a
+  permitted region such as **Singapore** or **Frankfurt**. If the scanner status ever shows
+  `BinanceRestrictedLocationError`, the server is in the wrong place.
+- The worker must run continuously; it restarts itself after crashes and resumes from the database.
+- Generate secrets of at least 32 characters, for example `openssl rand -hex 32`:
+  `API_READ_TOKEN`, `API_WRITE_TOKEN`, `API_ADMIN_TOKEN`, `API_WS_TICKET_SECRET`, plus a dashboard password for
+  `DASHBOARD_BASIC_AUTH`. For the AI analyst, also `AI_KEY_ENCRYPTION_SECRET` (`openssl rand -base64 48`); keep a
+  copy somewhere safe, because changing it makes saved AI keys unreadable.
+- The worker downloads backtest history from data.binance.vision into `VALTRIXO_DATA_DIR` (default `data` under
+  `services/engine`). One year of 15m candles is about 1.5 MB per pair.
+- The API (not the worker) calls OpenAI and Anthropic when you ask the AI analyst, so the server needs outbound
+  HTTPS to `api.openai.com` and `api.anthropic.com`.
 
-## 2. Render
+---
 
-1. Push the repository to GitHub, then **New → Blueprint** and select the repo. `render.yaml` creates
-   `valtrixo-api` (web) and `valtrixo-worker` (worker), both in Frankfurt.
-2. Fill in the `sync: false` variables on both services: `DATABASE_URL`, the three secrets and, on the API,
-   `API_CORS_ORIGINS=https://<your-dashboard>.vercel.app`.
-3. The API runs `alembic upgrade head` as its pre-deploy command, so migrations apply before each release.
-   (Pre-deploy commands need a paid instance; on a free API instance, run `alembic upgrade head` once from
-   your machine with the production `DATABASE_URL`.)
-4. Check:
+## A. One VPS
+
+You need: Ubuntu 22.04 or 24.04, at least 1 GB RAM (2 GB is more comfortable), 20 GB disk, in Singapore or
+another Binance-permitted region, and root (or sudo) access over SSH. For HTTPS you also need a domain or
+subdomain whose DNS **A record** points to the server's IP. No domain? Use `--domain auto`, which gives you
+`<server-ip>.sslip.io` with a real certificate.
+
+### Install
+
+1. **DNS** (skip with `--domain auto`): at your DNS provider, add an A record such as `trade` → the VPS IP.
+   On Cloudflare, set it to "DNS only" (grey cloud).
+2. **Upload** the project zip from your computer (macOS/Linux terminal, or PowerShell on Windows):
    ```bash
-   curl https://valtrixo-api.onrender.com/api/health
-   curl -H "Authorization: Bearer $API_READ_TOKEN" https://valtrixo-api.onrender.com/api/scanner/status
+   scp valtrixo-phase3.zip root@<server-ip>:/root/
    ```
-   The worker reports `starting` while it backfills (about 800 kline requests for 100 symbols × 8
-   timeframes, typically a minute or two), then `running`. The first scan follows within a minute.
-5. If status shows `BinanceRestrictedLocationError`, the service is not running in a permitted region:
-   recreate it in Frankfurt or Singapore (Render regions cannot be changed after creation).
+3. **Run the installer** on the server:
+   ```bash
+   ssh root@<server-ip>
+   apt-get update && apt-get install -y unzip
+   unzip -o valtrixo-phase3.zip
+   bash valtrixo/deploy/vps/install.sh --domain trade.yourdomain.com     # or: --domain auto
+   ```
+   It takes 5–10 minutes and ends with the dashboard address, the login name and a generated password (also
+   saved in `/root/valtrixo-credentials.txt`, readable by root only).
+4. **Open the dashboard**, log in, set your capital on Risk management, and add your AI key on AI analyst. The
+   worker starts collecting data straight away; the Overview fills in within a few minutes.
 
-Python version: Render reads `services/engine/.python-version` (3.13). Set `PYTHON_VERSION` on the services if
-you need to pin a specific patch release.
+### Install from GitHub instead of a zip
 
-## 3. Vercel
+With the code in a GitHub repository, the server pulls updates itself. For a **private** repository, give the
+server a read-only deploy key first:
+```bash
+ssh root@<server-ip>
+apt-get update && apt-get install -y git
+ssh-keygen -t ed25519 -N "" -f /root/.ssh/valtrixo_deploy -C "valtrixo-vps"
+cat /root/.ssh/valtrixo_deploy.pub
+```
+Copy the printed line into GitHub: repository → Settings → Deploy keys → Add deploy key (leave "Allow write
+access" off). Then:
+```bash
+printf 'Host github.com\n  IdentityFile /root/.ssh/valtrixo_deploy\n  IdentitiesOnly yes\n' >> /root/.ssh/config
+git clone git@github.com:<owner>/<repo>.git /root/valtrixo
+bash /root/valtrixo/deploy/vps/install.sh --domain trade.yourdomain.com     # or: --domain auto
+```
+For a public repository, skip the key and clone with `git clone https://github.com/<owner>/<repo>.git
+/root/valtrixo`. Keep the clone in `/root/valtrixo`; the installer copies the code to `/opt/valtrixo`.
 
-1. **New Project** → import the repo → **Root Directory** `apps/web` (framework: Next.js, package manager: pnpm).
-2. Environment variables:
-   | Name | Value |
-   | --- | --- |
-   | `VALTRIXO_API_URL` | `https://valtrixo-api.onrender.com` |
-   | `VALTRIXO_API_READ_TOKEN` | same as the API's `API_READ_TOKEN` |
-   | `NEXT_PUBLIC_VALTRIXO_WS_URL` | `wss://valtrixo-api.onrender.com` (inlined at build time: redeploy after changing it) |
-   | `DASHBOARD_BASIC_AUTH` | optional `user:password` |
-3. Protect the deployment (Vercel Deployment Protection, or `DASHBOARD_BASIC_AUTH`). The dashboard has no user
-   accounts yet.
-4. Open the dashboard: the status bar should show the scanner state and, after the first scan, how many assets
-   are current.
+### What the installer does
 
-## 4. Operating
+`deploy/vps/install.sh` is plain bash; read it to see every step. In order:
+
+- installs PostgreSQL, Python 3.12 (deadsnakes PPA on 22.04), Node.js 22 (NodeSource), Caddy, git, rsync;
+  adds 2 GB swap when the server has less than 2.5 GB RAM (the dashboard build needs it);
+- creates a system user `valtrixo` (home `/var/lib/valtrixo`), copies the code to `/opt/valtrixo`;
+- creates the `valtrixo` database with a random password;
+- writes `services/engine/.env` and `apps/web/.env.local` with fresh random secrets (API tokens, WebSocket
+  ticket secret, `AI_KEY_ENCRYPTION_SECRET`, dashboard password), mode 600; history is cached in
+  `/var/lib/valtrixo/data`;
+- installs the Python packages, runs the database migrations, installs and builds the dashboard;
+- installs and starts `valtrixo-api`, `valtrixo-worker` and `valtrixo-web` (systemd), writes the Caddy config
+  for your domain (HTTPS certificate obtained and renewed automatically), and a daily backup job;
+- checks that the API and dashboard answer, that Binance and data.binance.vision are reachable from the
+  server, and that your domain points at it.
+
+Only ports 80 and 443 (Caddy) and SSH are exposed: PostgreSQL, the API and the dashboard listen on 127.0.0.1.
+If you want a firewall as well and SSH uses port 22:
+`ufw allow OpenSSH && ufw allow 80,443/tcp && ufw enable`.
+
+### Updating
+
+Upload the new zip, then on the server:
+```bash
+rm -rf valtrixo && unzip -o valtrixo-phaseN.zip
+bash valtrixo/deploy/vps/install.sh            # the domain is remembered
+```
+With a GitHub clone, one command pulls and re-runs the installer:
+```bash
+bash /root/valtrixo/deploy/vps/update.sh
+```
+Either way, secrets, the database, AI keys and downloaded history are kept; code is replaced, migrations run,
+the dashboard is rebuilt and the services restart. Take a backup first if you like:
+`/etc/cron.daily/valtrixo-backup`.
+
+### Backups
+
+`/etc/cron.daily/valtrixo-backup` writes `/var/backups/valtrixo/valtrixo-YYYY-MM-DD.dump` every day and keeps
+14 days. It skips market candles (re-downloaded from Binance) and keeps everything you entered or produced:
+journal, risk settings, AI keys (encrypted) and predictions, backtests. Copy the files off the server now and
+then, together with a private copy of `AI_KEY_ENCRYPTION_SECRET`. Restore:
+`sudo -u postgres pg_restore --clean --if-exists -d valtrixo /var/backups/valtrixo/<file>.dump`.
+
+### If something is wrong
+
+| Symptom | Check |
+| --- | --- |
+| Browser cannot reach the site or shows a certificate error | `journalctl -u caddy -n 50`; the domain's A record must point to this server and ports 80/443 must be open in the provider's firewall |
+| Dashboard shows "Could not reach the Valtrixo API" | `systemctl status valtrixo-api`, `journalctl -u valtrixo-api -n 50` |
+| Scanner status shows an error | `journalctl -u valtrixo-worker -n 50`; `BinanceRestrictedLocationError` means the server's region is blocked by Binance |
+| The installer stops at the dashboard build | `/var/lib/valtrixo/last-build.log`; usually memory (the script adds swap on small servers) |
+| You lost the dashboard password | `cat /root/valtrixo-credentials.txt`, or change `DASHBOARD_BASIC_AUTH` in `/opt/valtrixo/apps/web/.env.local` and `systemctl restart valtrixo-web` |
+
+The installer was run end to end in an Ubuntu 24.04 sandbox except for the package-repository and systemd steps
+(that sandbox cannot reach NodeSource, Caddy's repository or Binance and has no systemd); the services were
+started by hand there with the generated settings and answered correctly.
+
+---
+
+## B. Render + Supabase + Vercel
+
+### Supabase
+1. Create a project in a European or Singapore region.
+2. **Connect → Session pooler**: copy the URI (port 5432, IPv4, supports prepared statements) and change the
+   scheme to `postgresql+asyncpg://`. Set `DATABASE_POOLER_MODE=session`. The direct connection is IPv6-only
+   unless you buy the IPv4 add-on. If you use the transaction pooler (port 6543) for the API, set
+   `DATABASE_POOLER_MODE=transaction` for it; keep the worker on the session pooler.
+
+### Render
+1. **New → Blueprint** with this repository. `render.yaml` creates `valtrixo-api` (web) and `valtrixo-worker`
+   (background worker) in Frankfurt; change `region` to `singapore` if you prefer. Regions cannot be changed
+   after creation. Background workers have no free instance type.
+2. Fill in the `sync: false` variables: `DATABASE_URL`, `API_READ_TOKEN`, `API_WRITE_TOKEN` (API),
+   `API_ADMIN_TOKEN`, `API_WS_TICKET_SECRET`, and on the API `API_CORS_ORIGINS=https://<dashboard>.vercel.app`.
+3. The API runs `alembic upgrade head` before each deploy. Check `https://<api>.onrender.com/api/health`.
+
+### Vercel
+1. Import the repository with **Root Directory** `apps/web`.
+2. Environment variables: `VALTRIXO_API_URL=https://<api>.onrender.com`, `VALTRIXO_API_READ_TOKEN`,
+   `VALTRIXO_API_WRITE_TOKEN`, `NEXT_PUBLIC_VALTRIXO_WS_URL=wss://<api>.onrender.com` (redeploy after changing
+   it), and `DASHBOARD_BASIC_AUTH`. Without `DASHBOARD_BASIC_AUTH` the dashboard refuses journal and risk edits.
+
+---
+
+## Operating
 
 | Task | How |
 | --- | --- |
-| Stop / start scanning | `curl -X POST -H "Authorization: Bearer $API_ADMIN_TOKEN" https://<api>/api/scanner/stop` (or `/start`). Applied within 5 s. |
-| Watch data quality | Dashboard → Settings (gaps, recovered minutes, rejected candles, reconciliation mismatches) and Render logs (`data.reconcile_mismatch`, `engine.exchange_gap`). |
-| Rotate a secret | Update it on both Render services (and Vercel for the read token), then redeploy. Tickets expire within 60 s. |
-| Roll back a migration | `alembic downgrade -1` from a machine with the production `DATABASE_URL`, then redeploy the previous release. |
-| Live data check | From a permitted location: `VALTRIXO_LIVE_TESTS=1 pytest tests/live -v` in `services/engine`. |
+| Stop / start scanning | `curl -X POST -H "Authorization: Bearer $API_ADMIN_TOKEN" <api>/api/scanner/stop` (or `/start`); applied within 5 s. On the VPS, `<api>` is `http://127.0.0.1:8000`. |
+| Watch data quality | Dashboard → Settings (gaps, recovered minutes, rejected candles, reconciliation mismatches) and the worker logs (`data.reconcile_mismatch`, `engine.exchange_gap`). |
+| Rotate a secret | Update it in the backend `.env` (and the dashboard's for the read/write tokens), restart, rebuild the dashboard if a `NEXT_PUBLIC_` value changed. |
+| Roll back a migration | `alembic downgrade -1`, then deploy the previous release. |
+| Run a backtest from the shell | `cd services/engine && .venv/bin/python -m valtrixo.backtest run --strategy pullback --mode walk_forward --symbols ETHUSDT,SOLUSDT --start 2024-06-01 --end 2025-11-30` (the dashboard does the same through the worker) |
+| AI analyst | Dashboard → AI analyst: save a key, check it, ask. Failed requests show the provider's reason (invalid key, quota, timeout). Usage is billed to your provider account; the daily limit caps it. |
+| Live data check | From the server: `cd services/engine && VALTRIXO_LIVE_TESTS=1 .venv/bin/pytest tests/live -v` (needs `pip install -e ".[dev]"`). |
 
-## 5. Local development
+## Local development
 
 ```bash
-# 1. Database (native PostgreSQL 16, or: docker compose up -d postgres)
+# Database: native PostgreSQL 16, or `docker compose up -d postgres`
 # native: psql -U postgres -c "CREATE ROLE valtrixo LOGIN PASSWORD 'valtrixo' CREATEDB"
 createdb -U valtrixo valtrixo; createdb -U valtrixo valtrixo_test
 
-# 2. Backend
 cd services/engine
 python3.13 -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
-cp ../../.env.example .env            # adjust if needed; development defaults work locally
+cp ../../.env.example .env            # development defaults work locally (no tokens = open API)
 alembic upgrade head
-python -m valtrixo.worker             # terminal 1: scanner (needs network access to Binance)
+python -m valtrixo.worker             # terminal 1 (needs network access to Binance)
 uvicorn valtrixo.api.main:app_factory --factory --reload --port 8000   # terminal 2
 
-# 3. Dashboard
 cd apps/web
 pnpm install
 cp ../../.env.example .env.local      # keep the dashboard section
 pnpm dev                              # http://localhost:3000
 
-# Checks (from the repository root)
-make check
+make check                            # from the repository root
 ```

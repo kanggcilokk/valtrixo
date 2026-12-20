@@ -1,0 +1,305 @@
+"""Risk settings, position calculator, risk status and the trading journal."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, HTTPException, Query, Response, status
+
+from valtrixo.api.deps import ReadRole, SessionDep, WriteRole
+from valtrixo.api.schemas import (
+    JournalEntryIn,
+    JournalEntryOut,
+    JournalEntryPatch,
+    JournalListOut,
+    JournalStatsOut,
+    RiskAlert,
+    RiskCalculationIn,
+    RiskCalculationOut,
+    RiskInputsOut,
+    RiskSettingsIn,
+    RiskSettingsOut,
+    RiskStatusOut,
+    TargetOut,
+)
+from valtrixo.db import trading_repo as trepo
+from valtrixo.db.models import TradingJournal
+from valtrixo.risk.journal import compute_stats, initial_risk, r_multiple
+from valtrixo.risk.sizing import CostModel, SymbolRules, plan_long_position
+
+router = APIRouter(prefix="/api")
+HUNDRED = Decimal(100)
+FUTURE_TOLERANCE = timedelta(minutes=5)
+
+
+def _now() -> datetime:
+    return datetime.now(tz=UTC)
+
+
+def _pct(part: Decimal, whole: Decimal) -> Decimal | None:
+    return (part / whole * HUNDRED).quantize(Decimal("0.01")) if whole > 0 else None
+
+
+# ------------------------------------------------------------------------------------------ settings
+@router.get("/settings/risk", response_model=RiskSettingsOut, tags=["risk"])
+async def get_risk_settings(session: SessionDep, _: ReadRole) -> RiskSettingsOut:
+    return RiskSettingsOut.model_validate(await trepo.active_risk_settings(session))
+
+
+@router.put("/settings/risk", response_model=RiskSettingsOut, tags=["risk"])
+async def put_risk_settings(body: RiskSettingsIn, session: SessionDep, _: WriteRole) -> RiskSettingsOut:
+    row = await trepo.update_risk_settings(session, body.model_dump())
+    await session.commit()
+    return RiskSettingsOut.model_validate(row)
+
+
+# ------------------------------------------------------------------------------------------ status
+@router.get("/risk/status", response_model=RiskStatusOut, tags=["risk"])
+async def risk_status(session: SessionDep, _: ReadRole) -> RiskStatusOut:
+    settings = await trepo.active_risk_settings(session)
+    state, no_stop = await trepo.portfolio_state(session, _now())
+    capital = settings.trading_capital
+    exposure_pct = _pct(state.open_exposure, capital)
+    loss_today = max(Decimal(0), -state.realized_pnl_today)
+    daily_limit = capital * settings.daily_loss_limit_pct / HUNDRED
+    daily_used = _pct(loss_today, daily_limit)
+
+    alerts: list[RiskAlert] = []
+    if capital <= 0:
+        alerts.append(
+            RiskAlert(level="warning", message="Set your trading capital to enable position sizing.")
+        )
+    if daily_used is not None and daily_used >= 100:
+        alerts.append(
+            RiskAlert(level="danger", message="Daily loss limit reached. No new positions until 00:00 UTC.")
+        )
+    elif daily_used is not None and daily_used >= 50:
+        alerts.append(RiskAlert(level="warning", message=f"{daily_used}% of today's loss limit is used."))
+    if state.open_positions >= settings.max_open_positions:
+        alerts.append(
+            RiskAlert(level="warning", message=f"Maximum open positions reached ({state.open_positions}).")
+        )
+    if exposure_pct is not None and exposure_pct >= settings.max_portfolio_exposure_pct:
+        alerts.append(
+            RiskAlert(level="warning", message=f"Portfolio exposure is at {exposure_pct}% of capital.")
+        )
+    if state.consecutive_losses >= settings.consecutive_loss_warning:
+        alerts.append(
+            RiskAlert(level="warning", message=f"{state.consecutive_losses} losing trades in a row.")
+        )
+    if no_stop:
+        alerts.append(
+            RiskAlert(level="warning", message=f"{no_stop} open trade(s) have no stop loss in the journal.")
+        )
+    return RiskStatusOut(
+        settings=RiskSettingsOut.model_validate(settings),
+        open_positions=state.open_positions,
+        open_exposure=state.open_exposure,
+        exposure_pct=exposure_pct,
+        realized_pnl_today=state.realized_pnl_today,
+        daily_loss_used_pct=daily_used,
+        consecutive_losses=state.consecutive_losses,
+        open_without_stop=no_stop,
+        alerts=alerts,
+    )
+
+
+# ---------------------------------------------------------------------------------------- calculator
+@router.post("/risk/calculate", response_model=RiskCalculationOut, tags=["risk"])
+async def risk_calculate(body: RiskCalculationIn, session: SessionDep, _: ReadRole) -> RiskCalculationOut:
+    """Size a spot long from the active risk profile, the symbol's exchange rules and open journal trades."""
+    asset = await trepo.asset_by_symbol(session, body.symbol)
+    if asset is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"unknown symbol {body.symbol}")
+    settings = await trepo.active_risk_settings(session)
+    state, _no_stop = await trepo.portfolio_state(session, _now())
+    spread = (
+        body.spread_bps if body.spread_bps is not None else await trepo.latest_spread_bps(session, asset.id)
+    )
+    rules = SymbolRules(asset.step_size, asset.min_qty, asset.min_notional, asset.tick_size)
+    try:
+        plan = plan_long_position(
+            capital=settings.trading_capital,
+            entry=body.entry_price,
+            stop=body.stop_loss,
+            targets=list(body.take_profits),
+            limits=trepo.limits_from(settings),
+            costs=CostModel.from_settings(settings.fee_rate_pct, settings.slippage_bps, spread),
+            rules=rules,
+            portfolio=state,
+        )
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+    return RiskCalculationOut(
+        symbol=body.symbol,
+        status=plan.status,
+        quantity=plan.quantity,
+        notional=plan.notional,
+        risk_budget=plan.risk_budget,
+        risk_amount=plan.risk_amount,
+        risk_pct_of_capital=plan.risk_pct_of_capital,
+        price_risk_per_unit=plan.price_risk_per_unit,
+        loss_per_unit=plan.loss_per_unit,
+        estimated_costs_if_stopped=plan.estimated_costs_if_stopped,
+        exposure_after_pct=plan.exposure_after_pct,
+        primary_risk_reward=plan.primary_risk_reward,
+        targets=[
+            TargetOut(
+                price=t.price, reward_per_unit=t.reward_per_unit, risk_reward=t.risk_reward, profit=t.profit
+            )
+            for t in plan.targets
+        ],
+        caps_applied=plan.caps_applied,
+        reasons=plan.reasons,
+        warnings=plan.warnings,
+        inputs=RiskInputsOut(
+            capital=settings.trading_capital,
+            risk_per_trade_pct=settings.risk_per_trade_pct,
+            fee_rate_pct=settings.fee_rate_pct,
+            slippage_bps=settings.slippage_bps,
+            spread_bps=spread,
+            step_size=asset.step_size,
+            min_qty=asset.min_qty,
+            min_notional=asset.min_notional,
+            tick_size=asset.tick_size,
+            open_positions=state.open_positions,
+            open_exposure=state.open_exposure,
+            realized_pnl_today=state.realized_pnl_today,
+            consecutive_losses=state.consecutive_losses,
+        ),
+    )
+
+
+# ------------------------------------------------------------------------------------------- journal
+def _entry_out(e: TradingJournal, symbol: str) -> JournalEntryOut:
+    risk = initial_risk(e.entry_price, e.stop_loss, e.quantity)
+    holding = None
+    if e.exit_time is not None:
+        holding = (Decimal((e.exit_time - e.entry_time).total_seconds()) / 3600).quantize(Decimal("0.1"))
+    return JournalEntryOut(
+        id=e.id,
+        symbol=symbol,
+        status="closed" if e.exit_time is not None else "open",
+        is_paper=e.is_paper,
+        entry_time=e.entry_time,
+        entry_price=e.entry_price,
+        quantity=e.quantity,
+        notional=(e.entry_price * e.quantity).quantize(Decimal("0.01")),
+        stop_loss=e.stop_loss,
+        take_profit=e.take_profit,
+        exit_time=e.exit_time,
+        exit_price=e.exit_price,
+        fees=e.fees,
+        realized_pnl=e.realized_pnl,
+        initial_risk=risk.quantize(Decimal("0.01")) if risk is not None else None,
+        r_multiple=r_multiple(e.realized_pnl, risk) if e.realized_pnl is not None else None,
+        holding_hours=holding,
+        setup=e.setup,
+        notes=e.notes,
+        tags=list(e.tags or []),
+        created_at=e.created_at,
+        updated_at=e.updated_at,
+    )
+
+
+def _check_trade(values: dict[str, Any]) -> dict[str, Any]:
+    """Cross-field rules for a long spot trade; returns values with realized P/L recomputed."""
+    now = _now()
+    entry_time, exit_time = values.get("entry_time"), values.get("exit_time")
+    entry, exit_price, stop = values.get("entry_price"), values.get("exit_price"), values.get("stop_loss")
+    if (exit_time is None) != (exit_price is None):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "exit_time and exit_price go together")
+    if entry_time is not None and entry_time > now + FUTURE_TOLERANCE:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "entry_time is in the future")
+    if exit_time is not None:
+        if exit_time > now + FUTURE_TOLERANCE:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "exit_time is in the future")
+        if entry_time is not None and exit_time < entry_time:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "exit_time is before entry_time")
+    if stop is not None and entry is not None and stop >= entry:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "stop_loss must be below entry_price (long only)"
+        )
+    if exit_price is not None and entry is not None:
+        values["realized_pnl"] = (exit_price - entry) * values["quantity"] - values.get("fees", Decimal(0))
+    else:
+        values["realized_pnl"] = None
+    return values
+
+
+@router.get("/journal", response_model=JournalListOut, tags=["journal"])
+async def list_journal(
+    session: SessionDep,
+    _: ReadRole,
+    status_filter: Annotated[Literal["open", "closed", "all"], Query(alias="status")] = "all",
+    is_paper: bool = False,
+    limit: Annotated[int, Query(ge=1, le=1000)] = 200,
+) -> JournalListOut:
+    rows = await trepo.list_entries(session, status=status_filter, is_paper=is_paper, limit=limit)
+    stats = compute_stats(await trepo.closed_trades(session, is_paper=is_paper))
+    return JournalListOut(
+        entries=[_entry_out(e, s) for e, s in rows],
+        stats=JournalStatsOut(**{f: getattr(stats, f) for f in JournalStatsOut.model_fields}),
+    )
+
+
+@router.post(
+    "/journal", response_model=JournalEntryOut, status_code=status.HTTP_201_CREATED, tags=["journal"]
+)
+async def create_journal_entry(body: JournalEntryIn, session: SessionDep, _: WriteRole) -> JournalEntryOut:
+    asset = await trepo.asset_by_symbol(session, body.symbol)
+    if asset is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"unknown symbol {body.symbol}")
+    values = _check_trade(body.model_dump(exclude={"symbol"}))
+    entry = await trepo.create_entry(session, {**values, "asset_id": asset.id})
+    await session.commit()
+    return _entry_out(entry, body.symbol)
+
+
+@router.patch("/journal/{entry_id}", response_model=JournalEntryOut, tags=["journal"])
+async def update_journal_entry(
+    entry_id: int, body: JournalEntryPatch, session: SessionDep, _: WriteRole
+) -> JournalEntryOut:
+    found = await trepo.get_entry(session, entry_id)
+    if found is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"journal entry {entry_id} not found")
+    entry, _symbol = found
+    changes = body.model_dump(exclude_unset=True)
+    for required in ("entry_time", "entry_price", "quantity", "fees", "is_paper", "tags"):
+        if required in changes and changes[required] is None:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"{required} cannot be null")
+    current = {
+        c: getattr(entry, c)
+        for c in (
+            "is_paper",
+            "entry_time",
+            "entry_price",
+            "quantity",
+            "stop_loss",
+            "take_profit",
+            "exit_time",
+            "exit_price",
+            "fees",
+            "setup",
+            "notes",
+            "tags",
+        )
+    }
+    merged = _check_trade({**current, **changes})
+    await trepo.update_entry(session, entry_id, merged)
+    await session.commit()
+    found = await trepo.get_entry(session, entry_id)
+    assert found is not None
+    await session.refresh(found[0])
+    return _entry_out(*found)
+
+
+@router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["journal"])
+async def delete_journal_entry(entry_id: int, session: SessionDep, _: WriteRole) -> Response:
+    deleted = await trepo.delete_entry(session, entry_id)
+    await session.commit()
+    if not deleted:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"journal entry {entry_id} not found")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

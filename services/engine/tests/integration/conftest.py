@@ -60,6 +60,21 @@ async def sessions(migrated_db: str) -> AsyncIterator[async_sessionmaker[AsyncSe
         await conn.execute(text("DELETE FROM market_snapshots"))
         await conn.execute(text("DELETE FROM scanner_runs"))
         await conn.execute(text("DELETE FROM market_candles_forming"))
+        await conn.execute(text("DELETE FROM trading_journal"))
+        await conn.execute(text("DELETE FROM backtest_runs"))
+        await conn.execute(text("DELETE FROM ai_predictions"))
+        await conn.execute(text("DELETE FROM ai_provider_keys"))
+        await conn.execute(
+            text(
+                "UPDATE risk_settings SET trading_capital=0, risk_per_trade_pct=1, max_open_positions=3, "
+                "daily_loss_limit_pct=3, min_risk_reward=2, max_portfolio_exposure_pct=50, "
+                "consecutive_loss_warning=3, fee_rate_pct=0.1, slippage_bps=5 WHERE is_active"
+            )
+        )
+        await conn.execute(
+            text("UPDATE ai_settings SET active_provider=NULL, language='id', daily_request_limit=30")
+        )
+        await conn.execute(text("DELETE FROM strategies WHERE id NOT IN (SELECT strategy_id FROM signals)"))
         await conn.execute(text("DELETE FROM market_candles"))
         await conn.execute(text("DELETE FROM assets"))
         await conn.execute(

@@ -7,6 +7,12 @@ orders. The Binance client can only call public market-data endpoints.
 Priority order from the brief, used to settle every trade-off:
 **data integrity > signal quality > risk management > backtesting > UI polish.**
 
+**Direction (20 December 2026):** a personal tool for the owner's own short-term trading (positions held up to
+about two days). Defaults are 30 pairs and 1m (base) / 15m / 1H / 4H / 1D; position sizing and the journal came
+before signals, and a strategy (or the AI analyst) must pass backtesting and paper trading before its signals
+are treated as actionable. The phase order is in
+IMPLEMENTATION_PLAN.md.
+
 ## 1. Pre-build assessment (December 2026)
 
 | Item | Finding |
@@ -14,7 +20,7 @@ Priority order from the brief, used to settle every trade-off:
 | Existing repository | None found. The owner's GitHub account had four unrelated repositories and the workspace was empty, so this is a new monorepo. Nothing existing was replaced. |
 | Toolchain verified | Node 22, pnpm 10, Python 3.13, pandas 3.0, NumPy 2.5, PostgreSQL 16 |
 | Network constraint | The build sandbox could not reach Binance. Everything was built against Binance's documented API and tested against a local fake Binance (REST and WebSocket). A live test suite (`tests/live`) must be run from a permitted network. |
-| Indicator library | The original `pandas-ta` announced it would be archived after July 2026 without more support; it now survives as community forks. Phase 2 will implement indicators in NumPy, validated against reference values. |
+| Indicator library | The original `pandas-ta` announced it would be archived after July 2026 without more support; it now survives as community forks. Phase 3 implemented the indicators in NumPy, validated against reference values. |
 
 ### Risks and compatibility concerns
 
@@ -35,8 +41,8 @@ Priority order from the brief, used to settle every trade-off:
    `Retry-After`.
 6. **Vercel and WebSockets.** Vercel functions cannot hold WebSocket connections, so the browser connects to
    the API on Render directly, using a short-lived signed ticket.
-7. **Storage.** About 144,000 1m candles a day for 100 pairs (186 bytes per row measured with indexes).
-   Per-timeframe retention is configurable; see DATABASE_SCHEMA.md.
+7. **Storage.** 186 bytes per candle row measured with indexes. With the personal defaults (30 pairs, 1m kept
+   two days) the database settles around 130 MB; see DATABASE_SCHEMA.md.
 
 ## 2. System context
 
@@ -70,8 +76,8 @@ consume Binance rate limit.
 valtrixo/
 ├─ apps/web/                     Next.js 16 App Router dashboard (TypeScript, Tailwind 4, Lightweight Charts 5)
 │  └─ src/
-│     ├─ app/                    pages (9 sections) + route handlers (/api/v/*, /api/ws-ticket)
-│     ├─ components/             rail, status strip, integrity matrix, chart, states
+│     ├─ app/                    pages (10 sections) + route handlers (/api/v/*, /api/ws-ticket)
+│     ├─ components/             rail, status strip, integrity matrix, candle and equity charts, states
 │     ├─ lib/                    typed API contracts, formatting, polling + stream hooks
 │     └─ proxy.ts                optional HTTP Basic protection
 ├─ services/engine/              Python package `valtrixo`
@@ -80,10 +86,15 @@ valtrixo/
 │  ├─ valtrixo/scanner/          market-data engine, freshness rules
 │  ├─ valtrixo/db/               ORM models, repositories, Alembic migrations
 │  ├─ valtrixo/api/              FastAPI app, schemas, auth, rate limiting, WebSockets
-│  ├─ valtrixo/signals|risk|backtest|paper/   reserved for phases 2–5 (empty)
+│  ├─ valtrixo/risk/             position sizing and journal arithmetic (pure Decimal)
+│  ├─ valtrixo/signals/          indicators, multi-timeframe bars, strategies, exit plans
+│  ├─ valtrixo/backtest/         archive loader, backtester, metrics, optimisation, jobs, CLI
+│  ├─ valtrixo/ai/               AI analyst: key encryption, provider clients, context, checks, scoring
+│  ├─ valtrixo/paper/            reserved for phase 4 (empty)
 │  ├─ valtrixo/worker.py         supervisor process
 │  └─ tests/                     unit/ integration/ live/
 ├─ docs/                         this documentation set
+├─ deploy/vps/                   systemd units, Caddyfile and update script for a single VPS
 ├─ render.yaml                   Render Blueprint (API + worker, Frankfurt)
 ├─ docker-compose.yml            optional local PostgreSQL
 ├─ Makefile                      setup, run, check targets
@@ -98,9 +109,13 @@ valtrixo/
 | `market` | Binance I/O, validation, aggregation, universe rules. `aggregator` and `validation` are pure (no I/O). | `core` |
 | `db` | Schema, migrations, idempotent repositories | `core`, `market` (types only) |
 | `scanner` | Orchestrates market → db; computes freshness; scanner runs | `market`, `db` |
-| `api` | HTTP/WS contracts, auth, rate limiting. Reads the database only. | `db`, `scanner.health` |
-| `worker` | Process supervision, desired/observed state, heartbeat | `scanner` |
-| `signals`, `risk`, `backtest`, `paper` | Phases 2–5. Will consume closed, verified candles from `db` and hook into `MarketDataEngine.scan_hooks`. | `core`, `db` |
+| `risk` | Position sizing and journal statistics; pure functions with no I/O | — |
+| `api` | HTTP/WS contracts, auth (read / write / admin), rate limiting. Never calls Binance; calls the AI provider only on request. | `db`, `risk`, `scanner.health`, `backtest`, `ai` |
+| `signals` | Indicators, closed-candle multi-timeframe alignment, versioned strategies, exit plans; pure NumPy | `core` |
+| `backtest` | History archive (checksummed), event-driven backtester sizing every entry with `risk`, metrics, grid / out-of-sample / walk-forward, job runner | `signals`, `risk`, `db` (jobs only) |
+| `ai` | The owner's OpenAI / Anthropic key (encrypted), context from stored candles, JSON-schema requests, rule checks, prediction log, forward scoring | `signals`, `risk`, `db`, `scanner.health` |
+| `worker` | Process supervision, desired/observed state, heartbeat; runs queued backtests and AI scoring | `scanner`, `backtest`, `ai` |
+| `paper` | Phase 4: live signals and paper trades, hooked into `MarketDataEngine.scan_hooks` | `signals`, `db`, `risk` |
 
 The dashboard depends only on the API's typed contracts (`apps/web/src/lib/types.ts` mirrors
 `valtrixo/api/schemas.py`).

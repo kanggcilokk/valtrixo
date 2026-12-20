@@ -18,6 +18,7 @@ from valtrixo.api.schemas import (
     HealthOut,
     ScannerRunOut,
     ScannerStatusOut,
+    SystemConfigOut,
     TickerListOut,
     TickerOut,
     TimeframeHealthOut,
@@ -32,7 +33,6 @@ from valtrixo.scanner.health import timeframe_status
 router = APIRouter(prefix="/api")
 
 SYMBOL_PATTERN = r"^[A-Z0-9]{2,30}$"
-TICKER_STALE_AFTER_S = 180.0
 
 
 def _now() -> datetime:
@@ -49,6 +49,19 @@ async def health(session: SessionDep) -> HealthOut:
     return HealthOut(status="ok" if db_ok else "degraded", database=db_ok, version=__version__, time=_now())
 
 
+@router.get("/system/config", response_model=SystemConfigOut, tags=["system"])
+async def system_config(settings: SettingsDep, _: ReadRole) -> SystemConfigOut:
+    """Non-secret settings the dashboard needs to render correctly."""
+    return SystemConfigOut(
+        timeframes=[tf.value for tf in settings.timeframes],
+        quote_asset=settings.universe_quote_asset,
+        universe_size=settings.universe_size,
+        scanner_interval_minutes=settings.scanner_interval_minutes,
+        scan_stale_after_seconds=settings.scan_stale_after_seconds,
+        version=__version__,
+    )
+
+
 # ------------------------------------------------------------------------------------------ market
 @router.get("/market/assets", response_model=list[AssetOut], tags=["market"])
 async def market_assets(
@@ -61,6 +74,7 @@ async def market_assets(
 @router.get("/market/ticker", response_model=TickerListOut, tags=["market"])
 async def market_ticker(
     session: SessionDep,
+    settings: SettingsDep,
     _: ReadRole,
     symbol: Annotated[str | None, Query(pattern=SYMBOL_PATTERN)] = None,
 ) -> TickerListOut:
@@ -98,7 +112,7 @@ async def market_ticker(
         scanner_run_id=run.id,
         captured_at=run.started_at,
         age_seconds=age,
-        is_stale=age > TICKER_STALE_AFTER_S,
+        is_stale=age > settings.scan_stale_after_seconds,
         tickers=tickers,
     )
 
