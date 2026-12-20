@@ -26,7 +26,7 @@ SMALL_GRID = {
 }
 
 
-def publish(srv: FakeArchive, symbol: str, bars: Bars) -> None:
+def publish(srv: FakeArchive, symbol: str, bars: Bars, market: str = "spot") -> None:
     months: dict[str, list[str]] = {}
     for i in range(len(bars)):
         ot = int(bars.open_time[i])
@@ -35,8 +35,25 @@ def publish(srv: FakeArchive, symbol: str, bars: Bars) -> None:
             f"{ot},{bars.open[i]:.8f},{bars.high[i]:.8f},{bars.low[i]:.8f},{bars.close[i]:.8f},"
             f"{bars.volume[i]:.4f},{ot + 899_999},0,0,0,0,0"
         )
+    header = "open_time,open,high,low,close,volume,close_time,quote_volume,count,taker_buy_volume,"
+    header += "taker_buy_quote_volume,ignore\n"
     for month, lines in months.items():
-        srv.add(ArchiveFile(symbol, "15m", "monthly", month), "\n".join(lines) + "\n")
+        text = "\n".join(lines) + "\n"
+        srv.add(
+            ArchiveFile(symbol, "15m", "monthly", month, market),
+            header + text if market == "futures" else text,
+        )
+
+
+def publish_funding(srv: FakeArchive, symbol: str, bars: Bars, rate: float) -> None:
+    """A settlement every 8 hours at a fixed rate, in the archive's fundingRate format."""
+    months: dict[str, list[str]] = {}
+    for ot in bars.open_time[::32].tolist():  # 32 x 15m = 8 h
+        key = datetime.fromtimestamp(ot / 1000, UTC).strftime("%Y-%m")
+        months.setdefault(key, []).append(f"{ot},8,{rate}")
+    for month, lines in months.items():
+        text = "calc_time,funding_interval_hours,last_funding_rate\n" + "\n".join(lines) + "\n"
+        srv.add(ArchiveFile(symbol, "fundingRate", "monthly", month, "futures"), text)
 
 
 @pytest.fixture(scope="module")
@@ -196,3 +213,30 @@ def test_new_strategies_holdout_and_pattern_report(archive: BinanceArchive) -> N
         execute(
             req(mode="grid", grid=SMALL_GRID, options={"holdout_days": 150}), archive, today=date(2025, 1, 1)
         )
+
+
+def test_futures_shorts_with_funding(tmp_path: Path) -> None:
+    srv = FakeArchive()
+    n = 96 * 240
+    for sym, seed in (("BTCUSDT", 21), ("ETHUSDT", 22), ("SOLUSDT", 23)):
+        bars = trending_15m(n, seed=seed, start=START, drift=-0.0002, period=288, wave=0.05, noise=0.006)
+        publish(srv, sym, bars, "futures")
+        publish_funding(srv, sym, bars, 0.0001)
+    client = httpx.Client(transport=httpx.MockTransport(srv.handler))
+    fut = BinanceArchive("https://data.binance.vision", tmp_path, client=client)
+    with pytest.raises(ValueError, match="short strategy"):
+        execute(req(strategy="pullback_1h_short"), fut, today=date(2025, 1, 1))
+    out = execute(
+        req(strategy="pullback_1h_short", preset="default", market="futures"), fut, today=date(2025, 1, 1)
+    )
+    trades = out["result"].trades
+    assert trades and all(t.side == -1 for t in trades)
+    assert out["metrics"]["market"] == "futures" and out["result"].config.fee_rate_pct == 0.05
+    assert out["result"].config.maker_fee_pct == 0.02
+    assert out["metrics"]["total_funding"] < 0  # shorts receive a positive funding rate
+    assert any("Futures" in note for note in out["notes"])
+    assert any("/data/futures/um/monthly/fundingRate/ETHUSDT/" in r for r in srv.requests)
+    longs = execute(
+        req(strategy="pullback_1h", preset="default", market="futures"), fut, today=date(2025, 1, 1)
+    )
+    assert longs["result"].trades == []  # no longs in a falling market

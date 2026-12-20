@@ -9,7 +9,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { ErrorNote, Loading } from "@/components/States";
 import { price, usdt } from "@/lib/format";
 import { apiSend } from "@/lib/send";
-import type { Asset, RiskCalculation, RiskSettings, RiskSettingsInput, RiskStatus } from "@/lib/types";
+import type { Asset, Market, RiskCalculation, RiskSettings, RiskSettingsInput, RiskStatus, Side } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 
 const LIMIT_FIELDS: { key: keyof RiskSettingsInput; label: string; suffix?: string; hint?: string; int?: boolean }[] = [
@@ -22,6 +22,10 @@ const LIMIT_FIELDS: { key: keyof RiskSettingsInput; label: string; suffix?: stri
   { key: "consecutive_loss_warning", label: "Warn after consecutive losses", int: true },
   { key: "fee_rate_pct", label: "Trading fee per side", suffix: "%", hint: "Check your Binance fee tier" },
   { key: "slippage_bps", label: "Expected slippage per fill", suffix: "bps", hint: "1 bps = 0.01%" },
+  { key: "max_leverage", label: "Futures: maximum leverage", suffix: "x", int: true, hint: "The app never recommends more" },
+  { key: "futures_fee_rate_pct", label: "Futures taker fee", suffix: "%", hint: "Market orders and stops; 0.05% for regular users" },
+  { key: "futures_maker_fee_pct", label: "Futures maker fee", suffix: "%", hint: "Take-profit limit orders; 0.02% for regular users" },
+  { key: "maintenance_margin_pct", label: "Futures maintenance margin", suffix: "%", hint: "For the liquidation estimate; higher for small coins" },
 ];
 
 function trim(v: string): string {
@@ -82,9 +86,37 @@ function LimitsForm({ settings, onSaved }: { settings: RiskSettings; onSaved: ()
   );
 }
 
+function Toggle<T extends string>({ label, value, options, onChange }: {
+  label: string;
+  value: T;
+  options: [T, string][];
+  onChange: (v: T) => void;
+}) {
+  return (
+    <div role="group" aria-label={label}>
+      <span className="block text-muted">{label}</span>
+      <div className="mt-1 flex gap-2">
+        {options.map(([v, text]) => (
+          <button
+            key={v}
+            type="button"
+            aria-pressed={value === v}
+            onClick={() => onChange(v)}
+            className={`rounded-sm border px-2.5 py-1 ${value === v ? "border-paper text-paper" : "border-rule-strong text-muted hover:text-paper"}`}
+          >
+            {text}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function Calculator({ assets }: { assets: Asset[] }) {
   const { tickers } = useLiveData();
   const [symbol, setSymbol] = useState(assets[0]?.symbol ?? "BTCUSDT");
+  const [market, setMarket] = useState<Market>("spot");
+  const [side, setSide] = useState<Side>("long");
   const [entry, setEntry] = useState("");
   const [stop, setStop] = useState("");
   const [tps, setTps] = useState(["", "", ""]);
@@ -108,6 +140,8 @@ function Calculator({ assets }: { assets: Asset[] }) {
           entry_price: entry.trim(),
           stop_loss: stop.trim(),
           take_profits: targets,
+          market,
+          side: market === "spot" ? "long" : side,
         }),
       );
     } catch (err) {
@@ -125,6 +159,9 @@ function Calculator({ assets }: { assets: Asset[] }) {
         stop: stop.trim(),
         qty: result.quantity,
         tp: tps.find((t) => t.trim()) ?? "",
+        ...(result.market === "futures"
+          ? { market: "futures", side: result.side ?? "long", leverage: String(result.futures?.leverage ?? "") }
+          : {}),
       }).toString()}`
     : "#";
 
@@ -157,10 +194,33 @@ function Calculator({ assets }: { assets: Asset[] }) {
             ))}
           </select>
         </label>
+        <Toggle
+          label="Market"
+          value={market}
+          options={[["spot", "Spot"], ["futures", "Futures (USDT-M)"]]}
+          onChange={(v) => {
+            setMarket(v);
+            if (v === "spot") setSide("long");
+            setResult(null);
+          }}
+        />
+        {market === "futures" ? (
+          <Toggle
+            label="Direction"
+            value={side}
+            options={[["long", "Long"], ["short", "Short"]]}
+            onChange={(v) => {
+              setSide(v);
+              setResult(null);
+            }}
+          />
+        ) : (
+          <div />
+        )}
         <Field label="Entry price" inputMode="decimal" value={entry} onChange={(e) => setEntry(e.target.value)}
           placeholder={last ? `last ${price(last)}` : undefined} />
         <Field label="Stop loss" inputMode="decimal" value={stop} onChange={(e) => setStop(e.target.value)}
-          hint="Below the entry: spot positions are long only" />
+          hint={side === "short" ? "Above the entry for a short" : "Below the entry for a long"} />
         {tps.map((tp, i) => (
           <Field
             key={i}
@@ -196,16 +256,49 @@ function Calculator({ assets }: { assets: Asset[] }) {
               {price(result.quantity)}
             </span>
             <span className="text-muted">
-              {result.symbol.replace(/USDT$/, "")} {result.status === "ok" ? "to buy" : "(not allowed by your limits)"}
+              {result.symbol.replace(/USDT$/, "")}{" "}
+              {result.status !== "ok"
+                ? "(not allowed by your limits)"
+                : result.side === "short"
+                  ? "to sell short"
+                  : "to buy"}
             </span>
           </div>
+          {result.futures ? (
+            <div className="mt-4 border-l-2 border-brass pl-4">
+              <p className="text-md">
+                Use <span className="num text-paper">{result.futures.leverage}x</span> leverage, isolated margin
+              </p>
+              <dl className="mt-2 grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-3">
+                {[
+                  ["Margin locked", `${usdt(result.futures.margin)} USDT`],
+                  ["Liquidation ≈", price(result.futures.liquidation_price)],
+                  ["Liquidation distance", `${trim(result.futures.liquidation_distance_pct)}%`],
+                  ["Stop distance", `${trim(result.futures.stop_distance_pct)}%`],
+                  ["Safe up to", `${result.futures.max_safe_leverage}x`],
+                  ["Your maximum", `${result.futures.max_leverage}x`],
+                ].map(([k, v]) => (
+                  <div key={k}>
+                    <dt className="text-muted">{k}</dt>
+                    <dd className="num">{v}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="mt-2 text-xs text-faint">
+                The loss at the stop is the same at any leverage; leverage only decides how much margin is locked.
+                The lowest leverage that fits your margin per trade (capital ÷ maximum positions) is recommended,
+                and never one whose liquidation would come less than twice as far as the stop. Liquidation is an
+                estimate: Binance uses tiered maintenance margins.
+              </p>
+            </div>
+          ) : null}
           <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-3">
             {[
               ["Order value", `${usdt(result.notional)} USDT`],
               ["Loss if stopped", `${usdt(result.risk_amount)} USDT`],
               ["Of capital", `${result.risk_pct_of_capital}%`],
               ["Costs if stopped", `${usdt(result.estimated_costs_if_stopped)} USDT`],
-              ["Exposure after", `${result.exposure_after_pct}%`],
+              [result.futures ? "Margin in use after" : "Exposure after", `${result.exposure_after_pct}%`],
               ["Spread used", result.inputs.spread_bps ? `${trim(result.inputs.spread_bps)} bps` : "none"],
             ].map(([k, v]) => (
               <div key={k}>

@@ -124,6 +124,8 @@ def compute_metrics(result: BacktestResult) -> dict[str, Any]:
         "trades_per_week": _r(n / days * 7, 2),
         "total_fees": _r(fees, 2),
         "total_slippage": _r(slip, 2),
+        "total_funding": _r(float(sum(t.funding for t in trades)), 2),
+        "market": cfg.market,
         "costs_pct_of_gross_profit": _r((fees + slip) / gross_win * 100, 2) if gross_win > 0 else None,
         "target_hit_rate_pct": {
             label: _r(sum(label in t.targets_hit for t in trades) / n * 100, 2) if n else None

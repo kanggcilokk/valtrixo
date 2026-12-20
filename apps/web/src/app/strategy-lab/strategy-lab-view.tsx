@@ -57,6 +57,7 @@ export function StrategyLabView() {
               </div>
               <p className="max-w-prose">{s.description}</p>
               <p className="text-muted">
+                {s.side === "short" ? <span className="text-down">Short, USDT-M futures only · </span> : null}
                 Entries on the {TF_WORDS[s.entry_timeframe] ?? s.entry_timeframe} chart · default exit plan:{" "}
                 <span className="capitalize">{s.default_preset}</span>{" "}
                 ({meta.data?.preset_labels?.[s.default_preset]})

@@ -226,7 +226,8 @@ Give a `preset` (`quick`, `standard`, `patient`, `atr`, `structure`, `reversion`
 strategy's own) or a custom `exit_plan`
 (`{ "stop_pct": 0.05, "take_profits": [{ "pct": 0.05, "fraction": 0.5 }], "trail_pct": 0.04,
 "breakeven_after_tp1": true, "max_hold_hours": 48, "stop_mode": "pct", "atr_mult": 2, "targets_in_r": false }`).
-`stop_mode` is `pct`, `atr` or `structure`; with `targets_in_r` each `pct` is a multiple of the risk (1.5 = 1.5R).
+`market` is `spot` (default) or `futures` (USDT-M data, futures fees and funding; required for short strategies;
+extra `risk` keys `maker_fee_pct`, `max_leverage`, `maintenance_margin_pct`). `stop_mode` is `pct`, `atr` or `structure`; with `targets_in_r` each `pct` is a multiple of the risk (1.5 = 1.5R).
 Percentages are fractions (0.05 = 5%). Grid keys for ATR or structure stops: `"stop_mode": "atr"`,
 `atr_mults` and `tp1_rs` instead of `stop_pcts` and `tp1_pcts`. Other `risk` keys:
 `max_exposure_pct`, `daily_loss_limit_pct`, `trade_through_bps`, `cooldown_bars`, `min_notional`. Returns 202 with
@@ -274,12 +275,23 @@ signals, open, closed, wins, win rate, average and total R.
 
 ### PUT /api/live/strategies/{key}
 ```json
-{ "enabled": true, "preset": "default", "exit_plan": null, "paper_trading": true, "ai_second_opinion": false,
+{ "enabled": true, "market": "futures", "preset": "default", "exit_plan": null, "paper_trading": true, "ai_second_opinion": false,
   "alerts": true }
 ```
 Give a `preset` or an `exit_plan` (same shape as for backtests) to change the plan; omit both to keep it.
 Returns the same body as `GET /api/live/strategies`, which also carries `engine`: the last processed candle,
 the last run time, the last error and that run's counts (signals updated, closed, new, pairs skipped as stale).
+
+Signals carry `market` (`spot`/`futures`) and `side` (`long`/`short`); a futures signal's `sizing` adds
+`leverage`, `max_safe_leverage`, `max_leverage`, `margin`, `liquidation_price`, `liquidation_distance_pct`,
+`mark_price`, `funding_rate` and `funding_per_8h`. Short strategies accept only `"market": "futures"` (422
+otherwise).
+
+### POST /api/risk/calculate (futures)
+Add `"market": "futures"` and `"side": "long"` or `"short"`. The response adds `market`, `side` and `futures`:
+recommended `leverage`, `max_safe_leverage`, `max_leverage`, `margin`, `margin_budget`, `liquidation_price`,
+`liquidation_distance_pct`, `stop_distance_pct`. Spot with `"side": "short"` returns 400. Journal entries accept
+`market`, `side`, `leverage` and `funding` (paid, negative when received) and return `margin`.
 
 ### PUT /api/alerts/telegram
 ```json

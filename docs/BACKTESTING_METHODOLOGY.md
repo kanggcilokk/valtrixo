@@ -38,7 +38,13 @@ the same position code (`backtest/positions.py`), so a backtest and a paper trad
    volume ratio goes first.
 9. Fees are charged on every fill (0.1% per side by default); slippage 5 bps per side and spread 2 bps by
    default, all editable per run.
-10. Stops are a fixed %, a multiple of ATR(14) on the strategy's decision timeframe, or 0.1% below the setup's
+10. **Futures** (`market: "futures"`): USDT-M perpetual 15m klines and the monthly `fundingRate` files from
+    data.binance.vision (checksummed like the Spot files); taker fee 0.05% on market fills and stops, maker fee
+    0.02% on take-profits by default; funding charged or credited at each settlement while a position is open
+    (mark = that bar's open); size and leverage from `risk.futures`, with margin per trade instead of cash.
+    Short strategies can only be tested on futures. The current month's funding file is published after the
+    month ends, so those days carry no funding (the report says so).
+11. Stops are a fixed %, a multiple of ATR(14) on the strategy's decision timeframe, or 0.1% below the setup's
     own low; ATR and structure stops outside 0.3%–25% below the entry skip the signal. Targets are % above the
     entry or multiples of the risk (R). Details and presets in SIGNAL_ENGINE.md.
 

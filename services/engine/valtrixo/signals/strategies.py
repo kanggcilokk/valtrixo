@@ -1,4 +1,5 @@
-"""Versioned entry strategies for short-term spot longs (held up to about two days).
+"""Versioned entry strategies for short-term trades (held up to about two days): longs for Spot or futures,
+and shorts (``side="short"``) for USDT-M futures only.
 
 Strategies decide on closed bars of their entry timeframe (15m or 1H). Higher timeframes are read from the
 newest bar that had *closed* at each decision time (``bars.align``), so a decision at time t never sees data
@@ -35,6 +36,11 @@ class StrategySpec:
     params: Mapping[str, float]
     entry_timeframe: Timeframe = Timeframe.M15
     default_preset: str = "standard"
+    side: str = "long"  # "short" strategies need the futures market
+
+    @property
+    def sign(self) -> int:
+        return 1 if self.side == "long" else -1
 
 
 @dataclass
@@ -46,8 +52,11 @@ class SignalSet:
     conditions: dict[str, np.ndarray] = field(default_factory=dict)  # bool arrays, one per rule
     features: dict[str, F64] = field(default_factory=dict)
     entry_label: str = "15m"
+    side: int = 1  # +1 long, -1 short
 
     def reasons(self, i: int) -> list[str]:
+        if self.side < 0:
+            return self._short_reasons(i)
         f = {k: float(v[i]) for k, v in self.features.items()}
         out: list[str] = []
         tf = self.entry_label
@@ -70,6 +79,28 @@ class SignalSet:
             out.append(f"{tf} RSI {f['rsi']:.1f}, volume {f['vol_ratio']:.2f}x its 20-bar average")
         if "btc_h4_close" in f and f["btc_h4_close"] > f.get("btc_h4_ema50", float("inf")):
             out.append("BTC 4H above its EMA50 (market not in a downtrend)")
+        return out
+
+    def _short_reasons(self, i: int) -> list[str]:
+        f = {k: float(v[i]) for k, v in self.features.items()}
+        out: list[str] = []
+        tf = self.entry_label
+        inf = float("inf")
+        if "d1_close" in f and f["d1_close"] < f.get("d1_ema50", -inf):
+            out.append(f"1D close {f['d1_close']:.6g} below EMA50 {f['d1_ema50']:.6g}")
+        if "h4_ema20" in f and f["h4_ema20"] < f.get("h4_ema50", -inf):
+            out.append(f"4H downtrend: EMA20 {f['h4_ema20']:.6g} below EMA50 {f['h4_ema50']:.6g}")
+        if "h1_close" in f and f["h1_close"] < f.get("h1_ema50", -inf):
+            out.append(f"1H close {f['h1_close']:.6g} below EMA50 {f['h1_ema50']:.6g}")
+        if "rsi2" in f and "bb_upper" in f:
+            out.append(
+                f"{tf} RSI(2) {f['rsi2']:.1f}, close {f['close']:.6g} above the upper Bollinger band "
+                f"{f['bb_upper']:.6g}"
+            )
+        elif "rsi" in f and "vol_ratio" in f:
+            out.append(f"{tf} RSI {f['rsi']:.1f}, volume {f['vol_ratio']:.2f}x its 20-bar average")
+        if "btc_h4_close" in f and f["btc_h4_close"] < f.get("btc_h4_ema50", -inf):
+            out.append("BTC 4H below its EMA50 (market not rising)")
         return out
 
 
@@ -98,8 +129,10 @@ class Strategy(ABC):
         for cond in conditions.values():
             entry &= cond
         if etf is ENTRY_TF:
-            return SignalSet(entry_bars.open_time, entry, conditions, f, etf.value)
-        return project(entry_bars, frames[ENTRY_TF], entry, conditions, f, etf.value)
+            return SignalSet(entry_bars.open_time, entry, conditions, f, etf.value, self.spec.sign)
+        out = project(entry_bars, frames[ENTRY_TF], entry, conditions, f, etf.value)
+        out.side = self.spec.sign
+        return out
 
 
 def project(
@@ -404,9 +437,127 @@ class CandleTrendV1(_CandleBase):
         return rules
 
 
+# ------------------------------------------------------------------------------------------ shorts (futures)
+def _downtrend_rules(f: dict[str, F64]) -> dict[str, np.ndarray]:
+    rules = {
+        "daily_downtrend": f["d1_close"] < f["d1_ema50"],
+        "h4_downtrend": (f["h4_ema20"] < f["h4_ema50"]) & (f["h4_close"] < f["h4_ema50"]),
+        "h1_below_ema50": f["h1_close"] < f["h1_ema50"],
+    }
+    if "btc_h4_close" in f:
+        rules["btc_not_rising"] = f["btc_h4_close"] < f["btc_h4_ema50"]
+    return rules
+
+
+def _touched_from_below(high: F64, level: F64, band: float, bars: int) -> np.ndarray:
+    """A high came within ``band`` below ``level`` in the last ``bars`` bars."""
+    with np.errstate(invalid="ignore"):
+        hit = (high >= level * (1 - band)).astype(np.float64)
+    hit[np.isnan(level)] = 0.0
+    return ind.highest(hit, bars) > 0
+
+
+class _ShortBase(Strategy):
+    def extra_features(self, bars: Bars, f: dict[str, F64]) -> None:
+        f["structure_stop"] = ind.highest(bars.high, 6)  # a short's stop goes above the setup's high
+
+
+class PullbackH1ShortV1(_ShortBase):
+    spec = StrategySpec(
+        key="pullback_1h_short",
+        name="Trend pullback short (1H)",
+        version="1.0.0",
+        description="Futures only. Sell a 1H bounce to EMA20 inside a 1D/4H downtrend once 1H momentum turns "
+        "back down; the mirror image of Trend pullback (1H). Stop above, ATR-based.",
+        rules=(
+            "1D close below EMA50",
+            "4H EMA20 below EMA50 and 4H close below EMA50",
+            "1H close below EMA50",
+            "BTC 4H close below its EMA50",
+            "Within the last 3 bars, a 1H high came within 0.3% of the 1H EMA20",
+            "1H close back below EMA20",
+            "1H RSI rose above 55 in the last 6 bars and now crosses back below 50",
+            "1H volume at least its 20-bar average",
+        ),
+        params={
+            "touch_band": 0.003,
+            "touch_bars": 3,
+            "lookback": 6,
+            "rsi_pop": 55,
+            "rsi_trigger": 50,
+            "min_volume": 1.0,
+        },
+        entry_timeframe=Timeframe.H1,
+        default_preset="atr",
+        side="short",
+    )
+
+    def rules(self, f: dict[str, F64]) -> dict[str, np.ndarray]:
+        p = self.spec.params
+        rsi = f["rsi"]
+        prev_rsi = np.concatenate(([NAN], rsi[:-1]))
+        rules = _downtrend_rules(f)
+        rules |= {
+            "touched_ema20": _touched_from_below(
+                f["high"], f["ema20"], p["touch_band"], int(p["touch_bars"])
+            ),
+            "lost_ema20": f["close"] < f["ema20"],
+            "rsi_turned_down": (ind.highest(rsi, int(p["lookback"])) > p["rsi_pop"])
+            & (rsi <= p["rsi_trigger"])
+            & (prev_rsi > p["rsi_trigger"]),
+            "volume_ok": f["vol_ratio"] >= p["min_volume"],
+        }
+        return rules
+
+
+class MeanReversionShortV1(_ShortBase):
+    spec = StrategySpec(
+        key="mean_reversion_short",
+        name="Mean reversion short (1H)",
+        version="1.0.0",
+        description="Futures only. In a daily downtrend, sell a sharp short-term spike on 1H (very high "
+        "RSI(2), close above the upper Bollinger band) and buy back into the drop within a day.",
+        rules=(
+            "1D close below EMA50 (long-term downtrend)",
+            "1H close below its EMA200 (not a breakout into a new uptrend)",
+            "1H RSI(2) above 90",
+            "1H close above the upper Bollinger band (20, 2)",
+        ),
+        params={"rsi2_min": 90, "bb_period": 20, "bb_k": 2.0},
+        entry_timeframe=Timeframe.H1,
+        default_preset="reversion",
+        side="short",
+    )
+
+    def extra_features(self, bars: Bars, f: dict[str, F64]) -> None:
+        super().extra_features(bars, f)
+        p = self.spec.params
+        f["rsi2"] = ind.rsi(bars.close, 2)
+        _, _, f["bb_upper"] = ind.bollinger(bars.close, int(p["bb_period"]), p["bb_k"])
+        f["ema200"] = ind.ema(bars.close, 200)
+
+    def rules(self, f: dict[str, F64]) -> dict[str, np.ndarray]:
+        p = self.spec.params
+        return {
+            "daily_downtrend": f["d1_close"] < f["d1_ema50"],
+            "below_ema200": f["close"] < f["ema200"],
+            "rsi2_overbought": f["rsi2"] > p["rsi2_min"],
+            "above_upper_band": f["close"] > f["bb_upper"],
+        }
+
+
 STRATEGIES: dict[str, Strategy] = {
     s.spec.key: s
-    for s in (PullbackV1(), BreakoutV1(), PullbackH1V1(), MeanReversionV1(), CandleV1(), CandleTrendV1())
+    for s in (
+        PullbackV1(),
+        BreakoutV1(),
+        PullbackH1V1(),
+        MeanReversionV1(),
+        CandleV1(),
+        CandleTrendV1(),
+        PullbackH1ShortV1(),
+        MeanReversionShortV1(),
+    )
 }
 
 

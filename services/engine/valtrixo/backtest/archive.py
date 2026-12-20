@@ -43,9 +43,10 @@ class ChecksumMismatchError(ArchiveError):
 @dataclass(frozen=True)
 class ArchiveFile:
     symbol: str
-    interval: str
+    interval: str  # "15m", or "fundingRate" for funding files
     kind: str  # "monthly" | "daily"
     period: str  # "2024-01" or "2024-01-31"
+    market: str = "spot"  # "spot" or "futures" (USDT-M)
 
     @property
     def name(self) -> str:
@@ -53,6 +54,10 @@ class ArchiveFile:
 
     @property
     def rel_path(self) -> str:
+        if self.market == "futures":
+            if self.interval == "fundingRate":
+                return f"data/futures/um/{self.kind}/fundingRate/{self.symbol}/{self.name}"
+            return f"data/futures/um/{self.kind}/klines/{self.symbol}/{self.interval}/{self.name}"
         return f"data/spot/{self.kind}/klines/{self.symbol}/{self.interval}/{self.name}"
 
 
@@ -77,7 +82,9 @@ def month_starts(start: date, end: date) -> Iterator[date]:
         d = date(d.year + (d.month == 12), d.month % 12 + 1, 1)
 
 
-def files_for(symbol: str, interval: str, start: date, end: date, today: date) -> list[ArchiveFile]:
+def files_for(
+    symbol: str, interval: str, start: date, end: date, today: date, market: str = "spot"
+) -> list[ArchiveFile]:
     """Files covering [start, end] (inclusive days). Days from ``today`` on are not published yet."""
     last_day = min(end, today - timedelta(days=1))
     recent_cutoff = date(today.year, today.month, 1) - timedelta(days=1)  # end of last month
@@ -85,11 +92,11 @@ def files_for(symbol: str, interval: str, start: date, end: date, today: date) -
     out: list[ArchiveFile] = []
     for m in month_starts(start, last_day):
         if m < recent_cutoff:
-            out.append(ArchiveFile(symbol, interval, "monthly", m.strftime("%Y-%m")))
+            out.append(ArchiveFile(symbol, interval, "monthly", m.strftime("%Y-%m"), market))
             continue
         d = max(m, start)
         while d <= last_day and d.month == m.month:
-            out.append(ArchiveFile(symbol, interval, "daily", d.isoformat()))
+            out.append(ArchiveFile(symbol, interval, "daily", d.isoformat(), market))
             d += timedelta(days=1)
     return out
 
@@ -185,6 +192,7 @@ class BinanceArchive:
         *,
         today: date | None = None,
         offline: bool | None = None,
+        market: str = "spot",
     ) -> tuple[Bars, LoadReport]:
         """Closed candles with open time in [start 00:00, end 23:59:59] UTC, validated and gap-reported."""
         today = today or datetime.now(UTC).date()
@@ -192,7 +200,7 @@ class BinanceArchive:
         report = LoadReport(symbol, interval)
         by_open: dict[int, tuple[float, float, float, float, float]] = {}
         ms = timeframe.milliseconds
-        for f in files_for(symbol, interval, start, end, today):
+        for f in files_for(symbol, interval, start, end, today, market):
             got = self.fetch(f, offline=offline)
             if got is None:
                 report.files_missing.append(f.name)
@@ -241,6 +249,39 @@ class BinanceArchive:
                 report.missing_bars += (last - first) // ms + 1
         bars = Bars(timeframe, open_time, arr[:, 0], arr[:, 1], arr[:, 2], arr[:, 3], arr[:, 4])
         return bars, report
+
+    def load_funding(
+        self, symbol: str, start: date, end: date, *, today: date | None = None, offline: bool | None = None
+    ) -> tuple[np.ndarray, np.ndarray, LoadReport]:
+        """USDT-M funding settlements (times in ms, rates) from the monthly fundingRate files. The current
+        month is not published until it ends; the report lists missing months."""
+        today = today or datetime.now(UTC).date()
+        report = LoadReport(symbol, "fundingRate")
+        last_day = min(end, today - timedelta(days=1))
+        found: dict[int, float] = {}
+        for m in month_starts(start, last_day):
+            f = ArchiveFile(symbol, "fundingRate", "monthly", m.strftime("%Y-%m"), "futures")
+            got = self.fetch(f, offline=offline)
+            if got is None:
+                report.files_missing.append(f.name)
+                continue
+            path, sha = got
+            report.files_used += 1
+            report.checksums.append(sha)
+            with zipfile.ZipFile(path) as z:
+                names = [n for n in z.namelist() if n.endswith(".csv")]
+                if len(names) != 1:
+                    raise ArchiveError(f"{f.name}: expected one CSV, found {len(names)}")
+                text = z.read(names[0]).decode()
+            for row in parse_kline_csv(text):  # calc_time, funding_interval_hours, last_funding_rate
+                report.rows += 1
+                try:
+                    found[_to_ms(int(row[0]))] = float(row[-1])
+                except (ValueError, IndexError):
+                    report.rows_rejected += 1
+        times = np.array(sorted(found), dtype=np.int64)
+        rates = np.array([found[t] for t in times.tolist()], dtype=np.float64)
+        return times, rates, report
 
 
 def fingerprint(reports: list[LoadReport]) -> str:

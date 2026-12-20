@@ -152,6 +152,24 @@ The sandbox cannot reach Binance or Telegram, so **no live signal has been produ
 Telegram message has been sent.** The Telegram client follows the Bot API's published format and is tested
 against a stand-in.
 
+## Futures update: long and short signals with a leverage recommendation — complete
+
+| Delivered | Where |
+| --- | --- |
+| Positions for both sides (stops above and targets below for shorts), maker/taker fees, funding | `backtest/positions.py`, `signals/exits.py` |
+| Futures sizing: margin per trade, lowest leverage that fits, safe-leverage cap from the liquidation estimate, your maximum | `risk/futures.py` |
+| Two short strategies (1H pullback short, 1H mean reversion short) | `signals/strategies.py` |
+| Futures backtests on USDT-M klines and funding files from data.binance.vision | `backtest/archive.py`, `engine.py`, `runner.py` |
+| Live futures signals: contracts, mark price and funding from Binance's public futures API; paper trades on futures candles with funding | `market/binance_futures.py`, `paper/live.py` |
+| Journal for both sides with leverage and funding; futures calculator; futures risk settings | migration `0006`, `api/routes_trading.py` |
+| Dashboard: market per live strategy, LONG/SHORT signals with leverage, margin and liquidation; futures backtests; long/short calculator; journal fields | `apps/web` |
+
+Verification: 249 backend tests pass (including a futures short followed from signal to TP2 with leverage 3x and a
+funding settlement, a stand-in Binance Futures API refusing with HTTP 451, futures backtests with funding,
+short sizing and journal arithmetic); `ruff`, `mypy --strict` (68 files), migrations base → 0006 and back, dashboard
+lint, types, tests and build clean; preview in headless Chrome with synthetic data. **Not yet run against the
+real Binance Futures API** (the sandbox cannot reach it); the installer now checks whether the server can.
+
 ## Phase 5: one app with Porto
 
 Signal history and indicators in Asset analysis, a watchlist, and integration with the Porto portfolio
@@ -182,3 +200,6 @@ dashboard so live holdings drive exit signals and portfolio-level risk.
     timeframe is skipped for that candle rather than judged on old data.
 13. A signal and its paper trade use candle prices. A real order placed by hand later than the next 15m open
     will fill at a different price.
+14. Futures signals are decided on Spot candles and priced at the perpetual's mark price; the two usually
+    differ by a small basis. Futures paper trades use futures candles.
+15. Liquidation prices are estimates (one maintenance-margin rate, no fees, no margin tiers).

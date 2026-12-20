@@ -149,10 +149,16 @@ export interface RiskSettings {
   consecutive_loss_warning: number;
   fee_rate_pct: string;
   slippage_bps: string;
+  futures_fee_rate_pct: string;
+  futures_maker_fee_pct: string;
+  max_leverage: number;
+  maintenance_margin_pct: string;
   updated_at: string;
 }
 
 export type RiskSettingsInput = Omit<RiskSettings, "profile" | "updated_at">;
+export type Market = "spot" | "futures";
+export type Side = "long" | "short";
 
 export interface RiskAlert {
   level: "info" | "warning" | "danger";
@@ -210,6 +216,20 @@ export interface RiskCalculation {
     realized_pnl_today: string;
     consecutive_losses: number;
   };
+  market?: Market;
+  side?: Side;
+  futures?: {
+    leverage: number;
+    max_leverage: number;
+    max_safe_leverage: number;
+    margin: string;
+    margin_budget: string;
+    liquidation_price: string;
+    liquidation_distance_pct: string;
+    stop_distance_pct: string;
+    maker_fee_pct: string;
+    maintenance_margin_pct: string;
+  } | null;
 }
 
 export interface JournalEntry {
@@ -217,6 +237,12 @@ export interface JournalEntry {
   symbol: string;
   status: "open" | "closed";
   is_paper: boolean;
+  signal_id?: number | null;
+  market: Market;
+  side: Side;
+  leverage: number | null;
+  margin: string | null;
+  funding: string;
   entry_time: string;
   entry_price: string;
   quantity: string;
@@ -285,6 +311,8 @@ export interface StrategyInfo {
   params: Record<string, number>;
   entry_timeframe: string;
   default_preset: string;
+  side: Side;
+  markets: Market[];
 }
 
 export interface StrategiesResponse {
@@ -315,6 +343,7 @@ export interface BacktestRunSummary {
   period_start: string;
   period_end: string;
   preset: string | null;
+  market?: Market;
   progress: string | null;
   error: string | null;
   created_at: string;
@@ -351,6 +380,8 @@ export type BacktestMetrics = BacktestHeadline & {
   cost_per_trade_r?: number | null;
   net_profit_gross_approx?: number | null;
   patterns_found?: number;
+  total_funding?: number;
+  market?: Market;
   target_hit_rate_pct: Record<string, number | null>;
   exit_reasons: Record<string, number>;
   skipped_signals: Record<string, number>;
@@ -433,6 +464,9 @@ export interface BacktestReport {
     slippage_bps: number;
     spread_bps: number;
     min_notional: number;
+    market?: Market;
+    maker_fee_pct?: number | null;
+    max_leverage?: number;
   };
 }
 
@@ -544,6 +578,17 @@ export interface SignalSizing {
   reasons: string[];
   warnings: string[];
   targets: { price: string; risk_reward: string }[];
+  // futures only
+  leverage?: number;
+  max_safe_leverage?: number;
+  max_leverage?: number;
+  margin?: string;
+  liquidation_price?: string;
+  liquidation_distance_pct?: string;
+  funding_per_8h?: string | null;
+  mark_price?: number;
+  funding_rate?: number;
+  paper?: { quantity: string; leverage: number; margin: string; liquidation_price: string };
 }
 
 export interface LiveSignal {
@@ -553,6 +598,8 @@ export interface LiveSignal {
   strategy_name: string;
   strategy_version: string;
   state: SignalState;
+  market: Market;
+  side: Side;
   created_at: string;
   data_as_of: string;
   expires_at: string | null;
@@ -600,6 +647,9 @@ export interface LiveStrategy {
   name: string;
   version: string;
   entry_timeframe: string;
+  side: Side;
+  market: Market;
+  markets: Market[];
   enabled: boolean;
   exit_plan: ExitPlan;
   exit_plan_label: string;
@@ -615,7 +665,7 @@ export interface LiveStrategiesResponse {
     last_bar_open: string | null;
     last_run_at: string | null;
     last_error: string | null;
-    details: { updated?: number; closed?: number; new_signals?: number; stale?: string[] };
+    details: { updated?: number; closed?: number; new_signals?: number; stale?: string[]; futures_error?: string | null };
   };
 }
 

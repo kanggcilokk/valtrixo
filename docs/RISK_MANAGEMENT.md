@@ -1,6 +1,7 @@
 # Risk management and journal
 
-**Status: implemented (phase 2).** Code: `services/engine/valtrixo/risk/sizing.py` and `risk/journal.py`
+**Status: implemented (phase 2; futures sizing with leverage since the futures update).** Code:
+`services/engine/valtrixo/risk/sizing.py` (Spot), `risk/futures.py` (USDT-M futures) and `risk/journal.py`
 (pure Decimal functions), endpoints in `api/routes_trading.py`, pages at `/risk` and `/journal`.
 Every formula below has unit tests with hand-worked expected values (`tests/unit/test_risk_sizing.py`,
 `tests/unit/test_risk_journal.py`).
@@ -24,6 +25,10 @@ Stored in `risk_settings` (one active profile), edited on the Risk management pa
 | Consecutive-loss warning | 3 | Warning only |
 | Fee per side | 0.1% | Set it to your Binance fee tier |
 | Slippage per fill | 5 bps | An assumption; adjust once you have real fills |
+| Futures: maximum leverage | 3x | The leverage recommendation never goes above it |
+| Futures taker fee | 0.05% | Binance regular user, market orders and stops |
+| Futures maker fee | 0.02% | Binance regular user, take-profit limit orders |
+| Futures maintenance margin | 1% | Used for the approximate liquidation price; raise it for small coins |
 
 ## Position sizing (long spot only)
 
@@ -66,22 +71,46 @@ Without costs the same trade would be 20 units at 1:3.00. With a 2 bps spread, c
 18.82. The gap between nominal and after-cost R:R is the reason costs are always included: in the dashboard test,
 entry 540 / stop 525 / TP1 575 looks like 1:2.33 but is 1:1.98 after costs and was correctly blocked.
 
+## Futures sizing and the leverage recommendation (`risk/futures.py`)
+
+Futures positions can be long or short. The loss at the stop is set by the risk per trade exactly as in Spot;
+leverage only decides how much margin the (isolated) position locks.
+
+```
+s               = +1 long, -1 short;  c = taker fee + slippage + half the spread
+loss per unit   = |entry − stop| + c × (entry + stop)
+quantity        = risk budget ÷ loss per unit, rounded DOWN to the contract's step size
+margin budget   = capital ÷ maximum open positions, never more than the margin still free
+leverage        = smallest whole number with quantity × entry ≤ margin budget × leverage
+safe leverage   = floor(1 ÷ (2 × stop distance + maintenance margin))
+liquidation ≈   entry × (1 − s × (1 ÷ leverage − maintenance margin))
+reward per unit = s × (target − entry) − c × entry − maker fee × target
+```
+The recommendation is capped by your maximum and by the safe leverage, so the estimated liquidation price is at
+least twice as far from the entry as the stop. When the position needs more than the cap, its size is reduced
+and the plan says the trade now risks less than planned. Example: capital 1,000 USDT, 1% risk, long at 100 with
+the stop at 98: 4.508 units (451 USDT), margin budget 333 USDT, **2x**, margin 225 USDT, liquidation ≈ 51. The
+liquidation estimate ignores Binance's margin tiers and fees; the stop always comes first by design. Funding
+at the current rate is shown per 8 hours, with a warning when it is large compared with the risk.
+
 ## Journal
 
 `trading_journal` rows are your own trades, entered on the Trading journal page (or prefilled from the
 calculator). Live and paper trades are kept apart; paper trades never affect live risk numbers.
 
 ```
-realized P/L  = (exit − entry) × quantity − fees
-initial risk  = (entry − stop) × quantity           (only when a stop below the entry is recorded)
+realized P/L  = s × (exit − entry) × quantity − fees − funding      (s = +1 long, −1 short)
+initial risk  = |entry − stop| × quantity          (only when the stop is on the losing side of the entry)
 R multiple    = realized P/L ÷ initial risk
 win rate      = winning trades ÷ closed trades
 profit factor = gross profit ÷ |gross loss|          (none when there are no losses)
 expectancy    = net P/L ÷ closed trades; average R over trades that have a stop
 loss streak   = consecutive losing trades counted back from the most recent close
 ```
-Database checks enforce: positive price and quantity, stop below entry, exit price and time recorded together,
-exit not before entry, fees not negative.
+Database checks enforce: positive price and quantity, stop below the entry for a long and above it for a
+short, shorts only on futures, leverage only on futures (1–125), exit price and time recorded together, exit not
+before entry, fees not negative. Exposure for the limits counts the entry value of Spot trades and the margin
+(entry value ÷ leverage) of futures trades.
 
 ## Risk status and alerts (`GET /api/risk/status`)
 

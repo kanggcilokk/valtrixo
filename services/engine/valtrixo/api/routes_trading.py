@@ -25,9 +25,10 @@ from valtrixo.api.schemas import (
     TargetOut,
 )
 from valtrixo.db import trading_repo as trepo
-from valtrixo.db.models import Signal, TradingJournal
-from valtrixo.risk.journal import compute_stats, initial_risk, r_multiple
-from valtrixo.risk.sizing import CostModel, SymbolRules, plan_long_position
+from valtrixo.db.models import FuturesSymbol, RiskSettings, Signal, TradingJournal
+from valtrixo.risk.futures import plan_futures_position
+from valtrixo.risk.journal import compute_stats, initial_risk, r_multiple, realized_pnl
+from valtrixo.risk.sizing import CostModel, PortfolioState, SymbolRules, plan_long_position
 
 router = APIRouter(prefix="/api")
 HUNDRED = Decimal(100)
@@ -50,7 +51,16 @@ async def get_risk_settings(session: SessionDep, _: ReadRole) -> RiskSettingsOut
 
 @router.put("/settings/risk", response_model=RiskSettingsOut, tags=["risk"])
 async def put_risk_settings(body: RiskSettingsIn, session: SessionDep, _: WriteRole) -> RiskSettingsOut:
-    row = await trepo.update_risk_settings(session, body.model_dump())
+    values = body.model_dump()
+    for optional in (
+        "futures_fee_rate_pct",
+        "futures_maker_fee_pct",
+        "max_leverage",
+        "maintenance_margin_pct",
+    ):
+        if values[optional] is None:
+            del values[optional]  # not sent: keep the stored value
+    row = await trepo.update_risk_settings(session, values)
     await session.commit()
     return RiskSettingsOut.model_validate(row)
 
@@ -109,7 +119,8 @@ async def risk_status(session: SessionDep, _: ReadRole) -> RiskStatusOut:
 # ---------------------------------------------------------------------------------------- calculator
 @router.post("/risk/calculate", response_model=RiskCalculationOut, tags=["risk"])
 async def risk_calculate(body: RiskCalculationIn, session: SessionDep, _: ReadRole) -> RiskCalculationOut:
-    """Size a spot long from the active risk profile, the symbol's exchange rules and open journal trades."""
+    """Size a Spot long, or a futures long or short with a leverage recommendation, from the active risk
+    profile, the symbol's exchange rules and open journal trades."""
     asset = await trepo.asset_by_symbol(session, body.symbol)
     if asset is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"unknown symbol {body.symbol}")
@@ -119,6 +130,10 @@ async def risk_calculate(body: RiskCalculationIn, session: SessionDep, _: ReadRo
         body.spread_bps if body.spread_bps is not None else await trepo.latest_spread_bps(session, asset.id)
     )
     rules = SymbolRules(asset.step_size, asset.min_qty, asset.min_notional, asset.tick_size)
+    if body.market == "futures":
+        return await _futures_calculation(body, session, settings, state, spread, rules)
+    if body.side == "short":
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "shorts are only possible on the futures market")
     try:
         plan = plan_long_position(
             capital=settings.trading_capital,
@@ -172,9 +187,104 @@ async def risk_calculate(body: RiskCalculationIn, session: SessionDep, _: ReadRo
     )
 
 
+async def _futures_calculation(
+    body: RiskCalculationIn,
+    session: SessionDep,
+    settings: RiskSettings,
+    state: PortfolioState,
+    spread: Decimal | None,
+    spot_rules: SymbolRules,
+) -> RiskCalculationOut:
+    contract = await session.get(FuturesSymbol, body.symbol)
+    rules = (
+        SymbolRules(contract.step_size, contract.min_qty, contract.min_notional, contract.tick_size)
+        if contract
+        else spot_rules
+    )
+    try:
+        plan = plan_futures_position(
+            capital=settings.trading_capital,
+            entry=body.entry_price,
+            stop=body.stop_loss,
+            targets=list(body.take_profits),
+            side=body.side,
+            limits=trepo.limits_from(settings),
+            costs=CostModel.from_settings(settings.futures_fee_rate_pct, settings.slippage_bps, spread),
+            maker_fee_rate=settings.futures_maker_fee_pct / HUNDRED,
+            rules=rules,
+            portfolio=state,
+            max_leverage=settings.max_leverage,
+            maintenance_margin=settings.maintenance_margin_pct / HUNDRED,
+        )
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+    warnings = list(plan.warnings)
+    if contract is None:
+        warnings.append(
+            "No USDT-M contract rules stored for this pair yet (the worker loads them); Spot rules were used."
+        )
+    return RiskCalculationOut(
+        symbol=body.symbol,
+        status=plan.status,
+        quantity=plan.quantity,
+        notional=plan.notional,
+        risk_budget=plan.risk_budget,
+        risk_amount=plan.risk_amount,
+        risk_pct_of_capital=plan.risk_pct_of_capital,
+        price_risk_per_unit=abs(body.entry_price - body.stop_loss),
+        loss_per_unit=plan.loss_per_unit,
+        estimated_costs_if_stopped=(plan.loss_per_unit - abs(body.entry_price - body.stop_loss))
+        * plan.quantity,
+        exposure_after_pct=(
+            (state.open_exposure + plan.margin) / settings.trading_capital * HUNDRED
+        ).quantize(Decimal("0.01"))
+        if settings.trading_capital > 0
+        else Decimal(0),
+        primary_risk_reward=plan.primary_risk_reward,
+        targets=[
+            TargetOut(
+                price=t.price, reward_per_unit=t.reward_per_unit, risk_reward=t.risk_reward, profit=t.profit
+            )
+            for t in plan.targets
+        ],
+        caps_applied=plan.caps_applied,
+        reasons=plan.reasons,
+        warnings=warnings,
+        inputs=RiskInputsOut(
+            capital=settings.trading_capital,
+            risk_per_trade_pct=settings.risk_per_trade_pct,
+            fee_rate_pct=settings.futures_fee_rate_pct,
+            slippage_bps=settings.slippage_bps,
+            spread_bps=spread,
+            step_size=rules.step_size,
+            min_qty=rules.min_qty,
+            min_notional=rules.min_notional,
+            tick_size=rules.tick_size,
+            open_positions=state.open_positions,
+            open_exposure=state.open_exposure,
+            realized_pnl_today=state.realized_pnl_today,
+            consecutive_losses=state.consecutive_losses,
+        ),
+        market="futures",
+        side=body.side,
+        futures={
+            "leverage": plan.leverage,
+            "max_leverage": settings.max_leverage,
+            "max_safe_leverage": plan.max_safe_leverage,
+            "margin": format(plan.margin, "f"),
+            "margin_budget": format(plan.margin_budget, "f"),
+            "liquidation_price": format(plan.liquidation_price, "f"),
+            "liquidation_distance_pct": format(plan.liquidation_distance_pct, "f"),
+            "stop_distance_pct": format(plan.stop_distance_pct, "f"),
+            "maker_fee_pct": format(settings.futures_maker_fee_pct, "f"),
+            "maintenance_margin_pct": format(settings.maintenance_margin_pct, "f"),
+        },
+    )
+
+
 # ------------------------------------------------------------------------------------------- journal
 def _entry_out(e: TradingJournal, symbol: str) -> JournalEntryOut:
-    risk = initial_risk(e.entry_price, e.stop_loss, e.quantity)
+    risk = initial_risk(e.entry_price, e.stop_loss, e.quantity, e.side)
     holding = None
     if e.exit_time is not None:
         holding = (Decimal((e.exit_time - e.entry_time).total_seconds()) / 3600).quantize(Decimal("0.1"))
@@ -184,6 +294,11 @@ def _entry_out(e: TradingJournal, symbol: str) -> JournalEntryOut:
         status="closed" if e.exit_time is not None else "open",
         is_paper=e.is_paper,
         signal_id=e.signal_id,
+        market=e.market,
+        side=e.side,
+        leverage=e.leverage,
+        margin=(e.entry_price * e.quantity / e.leverage).quantize(Decimal("0.01")) if e.leverage else None,
+        funding=e.funding,
         entry_time=e.entry_time,
         entry_price=e.entry_price,
         quantity=e.quantity,
@@ -206,8 +321,15 @@ def _entry_out(e: TradingJournal, symbol: str) -> JournalEntryOut:
 
 
 def _check_trade(values: dict[str, Any]) -> dict[str, Any]:
-    """Cross-field rules for a long spot trade; returns values with realized P/L recomputed."""
+    """Cross-field rules for a trade; returns values with realized P/L recomputed."""
     now = _now()
+    side, market = values.get("side") or "long", values.get("market") or "spot"
+    if side == "short" and market != "futures":
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "a short trade must be on the futures market"
+        )
+    if values.get("leverage") is not None and market != "futures":
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "leverage applies to futures trades only")
     entry_time, exit_time = values.get("entry_time"), values.get("exit_time")
     entry, exit_price, stop = values.get("entry_price"), values.get("exit_price"), values.get("stop_loss")
     if (exit_time is None) != (exit_price is None):
@@ -219,12 +341,22 @@ def _check_trade(values: dict[str, Any]) -> dict[str, Any]:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "exit_time is in the future")
         if entry_time is not None and exit_time < entry_time:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "exit_time is before entry_time")
-    if stop is not None and entry is not None and stop >= entry:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, "stop_loss must be below entry_price (long only)"
-        )
+    if stop is not None and entry is not None:
+        if side == "long" and stop >= entry:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "stop_loss must be below entry_price")
+        if side == "short" and stop <= entry:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, "stop_loss must be above entry_price for a short"
+            )
     if exit_price is not None and entry is not None:
-        values["realized_pnl"] = (exit_price - entry) * values["quantity"] - values.get("fees", Decimal(0))
+        values["realized_pnl"] = realized_pnl(
+            entry,
+            exit_price,
+            values["quantity"],
+            values.get("fees", Decimal(0)),
+            side,
+            values.get("funding") or Decimal(0),
+        )
     else:
         values["realized_pnl"] = None
     return values
@@ -276,13 +408,27 @@ async def update_journal_entry(
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"journal entry {entry_id} not found")
     entry, _symbol = found
     changes = body.model_dump(exclude_unset=True)
-    for required in ("entry_time", "entry_price", "quantity", "fees", "is_paper", "tags"):
+    for required in (
+        "entry_time",
+        "entry_price",
+        "quantity",
+        "fees",
+        "is_paper",
+        "tags",
+        "market",
+        "side",
+        "funding",
+    ):
         if required in changes and changes[required] is None:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"{required} cannot be null")
     current = {
         c: getattr(entry, c)
         for c in (
             "is_paper",
+            "market",
+            "side",
+            "leverage",
+            "funding",
             "entry_time",
             "entry_price",
             "quantity",

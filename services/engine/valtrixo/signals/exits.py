@@ -1,8 +1,9 @@
 """Exit plans: where the stop goes, a take-profit ladder, break-even, trailing stop and maximum holding time.
 
-The stop can be a percentage below the entry (``pct``), a multiple of the ATR at the signal (``atr``), or just
-below the low of the setup itself (``structure``, e.g. a candle pattern's low). Targets are either percentages
-above the entry or multiples of the risk (R = entry - stop) when ``targets_in_r`` is set.
+The stop can be a percentage away from the entry (``pct``), a multiple of the ATR at the signal (``atr``), or
+just beyond the setup itself (``structure``: below its low for a long, above its high for a short). Targets
+are percentages in the trade's favour or multiples of the risk (R = distance from entry to stop) when
+``targets_in_r`` is set. Longs (side +1) have the stop below and targets above; shorts (side -1) the reverse.
 """
 
 from __future__ import annotations
@@ -60,27 +61,33 @@ class ExitPlan:
         return max(0.0, 1.0 - sum(tp.fraction for tp in self.take_profits))
 
     def levels(
-        self, entry: float, *, atr: float | None = None, structure_stop: float | None = None
+        self, entry: float, *, atr: float | None = None, structure_stop: float | None = None, side: int = 1
     ) -> tuple[float, list[float]] | None:
-        """Stop and target prices for a fill at ``entry``; None when the stop cannot be placed sensibly."""
+        """Stop and target prices for a fill at ``entry``; None when the stop cannot be placed sensibly.
+        ``structure_stop`` is the setup's low for a long and its high for a short."""
         if self.stop_mode == "pct":
-            stop = entry * (1 - self.stop_pct)
+            stop = entry * (1 - side * self.stop_pct)
         elif self.stop_mode == "atr":
             if atr is None or not math.isfinite(atr) or atr <= 0:
                 return None
-            stop = entry - self.atr_mult * atr
+            stop = entry - side * self.atr_mult * atr
         else:
             if structure_stop is None or not math.isfinite(structure_stop) or structure_stop <= 0:
                 return None
-            stop = structure_stop * (1 - STRUCTURE_BUFFER)
-        distance = (entry - stop) / entry
+            stop = structure_stop * (1 - side * STRUCTURE_BUFFER)
+        distance = side * (entry - stop) / entry
         # A percentage stop is the user's explicit choice; ATR and structure stops are checked for sanity.
         if self.stop_mode != "pct" and not MIN_STOP_DISTANCE <= distance <= MAX_STOP_DISTANCE:
             return None
-        risk = entry - stop
+        if distance <= 0:
+            return None
+        risk = abs(entry - stop)
         targets = [
-            entry + tp.pct * risk if self.targets_in_r else entry * (1 + tp.pct) for tp in self.take_profits
+            entry + side * tp.pct * risk if self.targets_in_r else entry * (1 + side * tp.pct)
+            for tp in self.take_profits
         ]
+        if side < 0 and any(t <= 0 for t in targets):
+            return None  # a short target cannot be at or below zero
         return stop, targets
 
     def to_dict(self) -> dict[str, Any]:

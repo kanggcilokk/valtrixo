@@ -1,7 +1,7 @@
-"""Trading-journal arithmetic for spot long trades. Pure Decimal, no I/O.
+"""Trading-journal arithmetic for Spot longs and futures longs and shorts. Pure Decimal, no I/O.
 
-realized P/L = (exit - entry) x quantity - fees
-R multiple   = realized P/L / ((entry - stop) x quantity)      (needs a stop below the entry)
+realized P/L = side x (exit - entry) x quantity - fees - funding     (side +1 long, -1 short)
+R multiple   = realized P/L / (|entry - stop| x quantity)            (needs a stop on the losing side)
 win rate     = winning trades / closed trades
 profit factor = gross profit / |gross loss|
 expectancy   = net P/L / closed trades (and the mean R of trades that have one)
@@ -21,14 +21,25 @@ def _q(value: Decimal, places: Decimal = CENT) -> Decimal:
     return value.quantize(places, rounding=ROUND_HALF_UP)
 
 
-def realized_pnl(entry: Decimal, exit_price: Decimal, quantity: Decimal, fees: Decimal) -> Decimal:
-    return (exit_price - entry) * quantity - fees
+def realized_pnl(
+    entry: Decimal,
+    exit_price: Decimal,
+    quantity: Decimal,
+    fees: Decimal,
+    side: str = "long",
+    funding: Decimal = ZERO,
+) -> Decimal:
+    s = 1 if side == "long" else -1
+    return s * (exit_price - entry) * quantity - fees - funding
 
 
-def initial_risk(entry: Decimal, stop: Decimal | None, quantity: Decimal) -> Decimal | None:
-    if stop is None or stop >= entry:
+def initial_risk(
+    entry: Decimal, stop: Decimal | None, quantity: Decimal, side: str = "long"
+) -> Decimal | None:
+    s = 1 if side == "long" else -1
+    if stop is None or s * (entry - stop) <= 0:
         return None
-    return (entry - stop) * quantity
+    return s * (entry - stop) * quantity
 
 
 def r_multiple(pnl: Decimal, risk: Decimal | None) -> Decimal | None:
