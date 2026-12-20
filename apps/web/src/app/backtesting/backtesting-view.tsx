@@ -47,6 +47,11 @@ const EXIT_LABELS: Record<string, string> = {
 
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 const num = (v: string) => Number(v.trim().replace(",", "."));
+/** Amounts may be typed with thousands separators ("1.000" or "1,000" for one thousand). */
+const amount = (v: string) => {
+  const t = v.trim().replace(/\s/g, "");
+  return /^\d{1,3}([.,]\d{3})+$/.test(t) ? Number(t.replace(/[.,]/g, "")) : num(t);
+};
 const list = (v: string): (number | null)[] =>
   v
     .split(/[,\s]+/)
@@ -162,7 +167,7 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
       end: d.end,
       mode: d.mode,
       risk: {
-        initial_equity: num(d.equity),
+        initial_equity: amount(d.equity),
         risk_per_trade_pct: num(d.risk),
         max_open_positions: num(d.positions),
         fee_rate_pct: num(d.fee),
@@ -290,7 +295,13 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
       <fieldset className="space-y-3">
         <legend className="font-semibold">Account and costs</legend>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-          <Field label="Starting balance" suffix="USDT" value={d.equity} onChange={set("equity")} />
+          <Field
+            label="Starting balance"
+            suffix="USDT"
+            value={d.equity}
+            onChange={set("equity")}
+            hint={Number.isFinite(amount(d.equity)) ? `= ${amount(d.equity).toLocaleString()} USDT` : "Enter a number"}
+          />
           <Field label="Risk per trade" suffix="%" value={d.risk} onChange={set("risk")} />
           <Field label="Open trades at most" value={d.positions} onChange={set("positions")} />
           <Field label="Fee per side" suffix="%" value={d.fee} onChange={set("fee")} />
@@ -339,6 +350,60 @@ function Headline({ m }: { m: BacktestMetrics }) {
   );
 }
 
+function planLabel(p: ExitPlan): string {
+  const pc = (x: number) => `${+(x * 100).toFixed(2)}%`;
+  const tps = p.take_profits.map((t) => `+${pc(t.pct)} sell ${pc(t.fraction)}`).join(", ");
+  return `stop −${pc(p.stop_pct)}${tps ? `, ${tps}` : ""}${p.trail_pct ? `, trail ${pc(p.trail_pct)}` : ""}, max ${p.max_hold_hours} h`;
+}
+
+function SettingsUsed({ c }: { c: NonNullable<BacktestDetail["report"]>["config"] }) {
+  if (!c) return null;
+  return (
+    <dl className="grid grid-cols-1 gap-x-8 gap-y-1 sm:grid-cols-[9rem_1fr]">
+      <dt className="text-muted">Exit plan</dt>
+      <dd>{planLabel(c.exit_plan)}</dd>
+      <dt className="text-muted">Account</dt>
+      <dd className="num">
+        {c.initial_equity.toLocaleString()} USDT, risk {c.risk_per_trade_pct}% per trade, at most {c.max_open_positions} open
+      </dd>
+      <dt className="text-muted">Costs</dt>
+      <dd className="num">
+        fee {c.fee_rate_pct}% per side, slippage {c.slippage_bps} bps, spread {c.spread_bps} bps; minimum order {c.min_notional} USDT
+      </dd>
+    </dl>
+  );
+}
+
+function Signals({ m }: { m: BacktestMetrics }) {
+  const skipped = Object.entries(m.skipped_signals ?? {});
+  if (m.signals_found === undefined && !skipped.length) return null;
+  return (
+    <div className="min-w-0 overflow-x-auto">
+      <h4 className="font-semibold">Signals</h4>
+      <table className="grid-table mt-2">
+        <tbody className="num">
+          <tr>
+            <td>Entry signals found</td>
+            <td className="r">{m.signals_found ?? "—"}</td>
+          </tr>
+          <tr>
+            <td>Traded</td>
+            <td className="r">{m.trades}</td>
+          </tr>
+          {skipped.map(([k, v]) => (
+            <tr key={k}>
+              <td className="text-muted" style={{ whiteSpace: "normal" }}>
+                Skipped: {k}
+              </td>
+              <td className="r">{v}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function Detail({ id }: { id: number }) {
   const res = useApi<BacktestDetail>(`backtest/results/${id}?trades_limit=500`);
   const [allTrades, setAllTrades] = useState(false);
@@ -378,10 +443,12 @@ function Detail({ id }: { id: number }) {
           ))}
         </div>
       ) : null}
+      <SettingsUsed c={rep.config} />
       <Headline m={m} />
-      {r.equity_curve.length ? <EquityChart points={r.equity_curve} start={equity} /> : null}
+      {m.trades > 0 && r.equity_curve.length ? <EquityChart points={r.equity_curve} start={equity} /> : null}
 
       <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
+        <Signals m={m} />
         <div className="min-w-0 overflow-x-auto">
           <h4 className="font-semibold">How trades ended</h4>
           <table className="grid-table mt-2">

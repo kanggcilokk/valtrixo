@@ -342,6 +342,7 @@ export type BacktestMetrics = BacktestHeadline & {
   target_hit_rate_pct: Record<string, number | null>;
   exit_reasons: Record<string, number>;
   skipped_signals: Record<string, number>;
+  signals_found?: number;
   by_symbol: Record<string, { trades: number; wins: number; pnl: number | null; win_rate_pct: number | null }>;
   period_days: number | null;
   warnings: string[];
@@ -385,6 +386,16 @@ export interface BacktestReport {
   in_sample?: { best: Partial<BacktestMetrics> | null };
   data_quality?: Record<string, { files: number; missing_files: number; missing_bars: number; gaps: number }>;
   symbols_tested?: string[];
+  config?: {
+    exit_plan: ExitPlan;
+    initial_equity: number;
+    risk_per_trade_pct: number;
+    max_open_positions: number;
+    fee_rate_pct: number;
+    slippage_bps: number;
+    spread_bps: number;
+    min_notional: number;
+  };
 }
 
 export interface BacktestDetail extends BacktestRunSummary {

@@ -163,6 +163,8 @@ def walk_forward(
     times: list[Any] = []
     values: list[Any] = []
     exposure: list[Any] = []
+    skipped: dict[str, int] = {}
+    found = 0
     for f in range(folds):
         test_start = config.start_ms + (f + train_folds) * span
         test_end = config.end_ms if f == folds - 1 else test_start + span
@@ -205,6 +207,9 @@ def walk_forward(
         times.append(res.equity_time)
         values.append(res.equity)
         exposure.append(res.exposure)
+        found += res.signals_found
+        for k, v in res.skipped.items():
+            skipped[k] = skipped.get(k, 0) + v
         equity = float(res.equity[-1]) if len(res.equity) else equity
         last = res
     assert last is not None
@@ -214,8 +219,9 @@ def walk_forward(
         equity_time=np.concatenate(times),
         equity=np.concatenate(values),
         exposure=np.concatenate(exposure),
-        skipped={},
+        skipped=skipped,
         symbols=last.symbols,
+        signals_found=found,
     )
     return {"folds": fold_rows, "combined": compute_metrics(combined), "result": combined}
 
