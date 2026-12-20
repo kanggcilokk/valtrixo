@@ -1,0 +1,121 @@
+# Architecture
+
+Valtrixo Trading Intelligence is a crypto market-scanning and signal-analysis platform for Binance Spot
+USDT pairs. **Execution is manual**: no component holds exchange credentials, signs requests or places
+orders. The Binance client can only call public market-data endpoints.
+
+Priority order from the brief, used to settle every trade-off:
+**data integrity > signal quality > risk management > backtesting > UI polish.**
+
+## 1. Pre-build assessment (December 2026)
+
+| Item | Finding |
+| --- | --- |
+| Existing repository | None found. The owner's GitHub account had four unrelated repositories and the workspace was empty, so this is a new monorepo. Nothing existing was replaced. |
+| Toolchain verified | Node 22, pnpm 10, Python 3.13, pandas 3.0, NumPy 2.5, PostgreSQL 16 |
+| Network constraint | The build sandbox could not reach Binance. Everything was built against Binance's documented API and tested against a local fake Binance (REST and WebSocket). A live test suite (`tests/live`) must be run from a permitted network. |
+| Indicator library | The original `pandas-ta` announced it would be archived after July 2026 without more support; it now survives as community forks. Phase 2 will implement indicators in NumPy, validated against reference values. |
+
+### Risks and compatibility concerns
+
+1. **Binance geo-restriction.** Binance answers HTTP 451 to restricted locations, including the US. Render
+   defaults to Oregon, so the API and worker are pinned to Frankfurt in `render.yaml`, and the
+   market-data-only hosts (`data-api.binance.vision`, `data-stream.binance.vision`) are the defaults. A 451
+   is surfaced as a distinct error and retried only every 15 minutes. The browser and Vercel never call Binance.
+2. **Always-on scanner.** Render's free instances spin down after 15 minutes idle, and background workers have
+   no free instance type, so the worker needs a paid plan.
+3. **Supabase connections.** The transaction pooler (port 6543) cannot keep prepared statements; asyncpg
+   caches them by default. `DATABASE_POOLER_MODE=transaction` turns caching off. The worker uses the session
+   pooler (IPv4, prepared statements allowed).
+4. **WebSocket limits.** Binance allows 1024 streams per connection and 5 incoming messages per second, and
+   drops each connection at 24 hours. Valtrixo subscribes to 1m klines only (100 streams), sends no client
+   pings, and rotates connections at 23 hours.
+5. **REST bans.** A 429 escalates to a 418 IP ban (2 minutes up to 3 days). The client keeps its own weight
+   budget (50% of the exchange limit by default), adopts the server's `X-MBX-USED-WEIGHT-1M` count, and obeys
+   `Retry-After`.
+6. **Vercel and WebSockets.** Vercel functions cannot hold WebSocket connections, so the browser connects to
+   the API on Render directly, using a short-lived signed ticket.
+7. **Storage.** About 144,000 1m candles a day for 100 pairs (186 bytes per row measured with indexes).
+   Per-timeframe retention is configurable; see DATABASE_SCHEMA.md.
+
+## 2. System context
+
+```
+                 ┌──────────────────────────── Render (Frankfurt) ────────────────────────────┐
+ Binance Spot    │  valtrixo-worker (background worker)          valtrixo-api (web service)   │
+ market data ───▶│  ├─ universe selection (REST, hourly)         ├─ REST  /api/...             │
+ REST + WS       │  ├─ kline streams (WS, 1m)                    ├─ WS    /ws/market            │
+ (read-only)     │  ├─ candle processor + gap fill               │        /ws/scanner-status    │
+                 │  ├─ native reconciliation (REST)              ├─ bearer-token roles          │
+                 │  └─ scanner loop (every minute)               └─ rate limiting               │
+                 └───────────────┬─────────────────────────────────────────┬──────────────────┘
+                                 │ writes                         reads    │  desired state
+                                 ▼                                         ▼
+                         ┌──────────────── PostgreSQL (Supabase) ────────────────┐
+                         │ assets, market_candles, market_candles_forming,        │
+                         │ market_snapshots, scanner_runs, scanner_state, ...     │
+                         └────────────────────────────────────────────────────────┘
+                                                   ▲
+         Browser ──▶ Next.js on Vercel (server routes hold the read token) ──▶ API
+         Browser ──WebSocket with ticket──────────────────────────────────▶ API /ws/*
+```
+
+The worker is the only process that talks to Binance. The API and dashboard read only from PostgreSQL, so
+the scanner keeps running whether or not anyone has the dashboard open, and dashboard traffic can never
+consume Binance rate limit.
+
+## 3. Repository layout
+
+```
+valtrixo/
+├─ apps/web/                     Next.js 16 App Router dashboard (TypeScript, Tailwind 4, Lightweight Charts 5)
+│  └─ src/
+│     ├─ app/                    pages (9 sections) + route handlers (/api/v/*, /api/ws-ticket)
+│     ├─ components/             rail, status strip, integrity matrix, chart, states
+│     ├─ lib/                    typed API contracts, formatting, polling + stream hooks
+│     └─ proxy.ts                optional HTTP Basic protection
+├─ services/engine/              Python package `valtrixo`
+│  ├─ valtrixo/core/             settings, logging, timeframe maths, domain models
+│  ├─ valtrixo/market/           Binance REST/WS clients, rate limiter, validation, aggregator, universe
+│  ├─ valtrixo/scanner/          market-data engine, freshness rules
+│  ├─ valtrixo/db/               ORM models, repositories, Alembic migrations
+│  ├─ valtrixo/api/              FastAPI app, schemas, auth, rate limiting, WebSockets
+│  ├─ valtrixo/signals|risk|backtest|paper/   reserved for phases 2–5 (empty)
+│  ├─ valtrixo/worker.py         supervisor process
+│  └─ tests/                     unit/ integration/ live/
+├─ docs/                         this documentation set
+├─ render.yaml                   Render Blueprint (API + worker, Frankfurt)
+├─ docker-compose.yml            optional local PostgreSQL
+├─ Makefile                      setup, run, check targets
+└─ .env.example                  every environment variable, documented
+```
+
+## 4. Module boundaries
+
+| Module | Responsibility | Depends on |
+| --- | --- | --- |
+| `core` | Settings, timeframe arithmetic, typed domain models | — |
+| `market` | Binance I/O, validation, aggregation, universe rules. `aggregator` and `validation` are pure (no I/O). | `core` |
+| `db` | Schema, migrations, idempotent repositories | `core`, `market` (types only) |
+| `scanner` | Orchestrates market → db; computes freshness; scanner runs | `market`, `db` |
+| `api` | HTTP/WS contracts, auth, rate limiting. Reads the database only. | `db`, `scanner.health` |
+| `worker` | Process supervision, desired/observed state, heartbeat | `scanner` |
+| `signals`, `risk`, `backtest`, `paper` | Phases 2–5. Will consume closed, verified candles from `db` and hook into `MarketDataEngine.scan_hooks`. | `core`, `db` |
+
+The dashboard depends only on the API's typed contracts (`apps/web/src/lib/types.ts` mirrors
+`valtrixo/api/schemas.py`).
+
+## 5. Key decisions
+
+- **One ingestion point.** Only the worker calls Binance; everything else reads PostgreSQL.
+- **1m streams, local aggregation, native verification.** Higher timeframes are built from complete runs of
+  closed 1m candles for immediacy, then replaced by Binance's own closed kline a few seconds later. Mismatches
+  are counted and logged.
+- **Closed and forming candles are physically separate** (`market_candles` vs `market_candles_forming`). The
+  repository refuses to write a forming candle to the closed table.
+- **Database-mediated control.** `POST /api/scanner/start|stop` writes a desired state; the worker polls it,
+  so no Redis is needed in Phase 1.
+- **Decimal end to end.** Prices and volumes stay `Decimal` in Python, `numeric` in PostgreSQL and strings in
+  JSON. Float conversion happens only inside the chart.
+- **No sample data in the product.** Sections for later phases state what they will contain and show nothing
+  else. Test fixtures live under `tests/` only.

@@ -1,0 +1,172 @@
+"""Always-on worker process: supervises the market-data engine and scanner.
+
+The worker runs independently of the dashboard. Control is database-mediated: the API writes the
+desired state (``scanner_state.desired_state``); the worker polls it, starts or stops the engine, and
+reports its observed state and a heartbeat back to the same row.
+
+Run: ``python -m valtrixo.worker`` (or the ``valtrixo-worker`` console script).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import os
+import signal
+import socket
+from typing import Any
+
+from valtrixo.core.config import Settings, get_settings
+from valtrixo.core.logging import configure_logging, ctx
+from valtrixo.core.timeframes import MINUTE_MS, ms_to_datetime, now_ms
+from valtrixo.db import repositories as repo
+from valtrixo.db.session import create_engine, session_factory
+from valtrixo.market.binance_rest import BinanceBannedError, BinanceRestClient, BinanceRestrictedLocationError
+from valtrixo.market.rate_limit import WeightLimiter
+from valtrixo.scanner.engine import MarketDataEngine
+
+log = logging.getLogger("valtrixo.worker")
+
+
+class Supervisor:
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self.db = create_engine(settings)
+        self.sessions = session_factory(self.db)
+        self.worker_id = f"{socket.gethostname()}-{os.getpid()}"
+        self.engine: MarketDataEngine | None = None
+        self.rest: BinanceRestClient | None = None
+        self.observed = "stopped"
+        self.started_at_ms: int | None = None
+        self.last_error: str | None = None
+        self._retry_at_ms = 0
+        self._failures = 0
+        self._stop = asyncio.Event()
+
+    def request_shutdown(self) -> None:
+        self._stop.set()
+
+    async def _start_engine(self) -> None:
+        s = self.settings
+        self.rest = BinanceRestClient(
+            s.binance_rest_base_url,
+            WeightLimiter(s.weight_budget_per_minute),
+            timeout_s=s.binance_request_timeout_seconds,
+            max_retries=s.binance_max_retries,
+        )
+        self.engine = MarketDataEngine(s, self.sessions, self.rest, worker_id=self.worker_id)
+        self.observed = "starting"
+        await self._heartbeat()
+        await self.engine.start()
+        self.observed = "running"
+        self.started_at_ms = now_ms()
+        self.last_error = None
+        self._failures = 0
+
+    async def _stop_engine(self) -> None:
+        if self.engine is not None:
+            await self.engine.stop()
+        if self.rest is not None:
+            await self.rest.aclose()
+        self.engine = None
+        self.rest = None
+        self.started_at_ms = None
+        self.observed = "stopped"
+
+    def _health(self) -> str:
+        if self.engine is None:
+            return self.observed
+        st = self.engine.status()
+        if st["ws_connections"] == 0 or st["ws_connected"] < st["ws_connections"]:
+            return "degraded"
+        last = st["last_closed_event_at"]
+        if last is not None and now_ms() - last > 3 * MINUTE_MS:
+            return "degraded"
+        return "running"
+
+    async def _heartbeat(self) -> None:
+        details: dict[str, Any] = self.engine.status() if self.engine is not None else {}
+        details["retry_at"] = self._retry_at_ms or None
+        async with self.sessions() as session, session.begin():
+            await repo.report_observed_state(
+                session,
+                observed=self.observed
+                if self.observed in ("starting", "error", "stopped")
+                else self._health(),
+                worker_id=self.worker_id,
+                now=ms_to_datetime(now_ms()),
+                started_at=ms_to_datetime(self.started_at_ms) if self.started_at_ms else None,
+                last_error=self.last_error,
+                details=details,
+            )
+
+    async def _tick(self) -> None:
+        async with self.sessions() as session:
+            desired = (await repo.get_scanner_state(session)).desired_state
+        if desired == "running" and self.engine is None and now_ms() >= self._retry_at_ms:
+            try:
+                await self._start_engine()
+            except Exception as exc:
+                await self._stop_engine()
+                self._failures += 1
+                self.observed = "error"
+                self.last_error = f"{type(exc).__name__}: {exc}"
+                if isinstance(exc, BinanceRestrictedLocationError):
+                    backoff_s = 15 * 60.0
+                elif isinstance(exc, BinanceBannedError):
+                    backoff_s = max(exc.retry_after_s, 60.0)
+                else:
+                    backoff_s = min(600.0, 15.0 * 2 ** (self._failures - 1))
+                self._retry_at_ms = now_ms() + int(backoff_s * 1000)
+                log.error("worker.start_failed", extra=ctx(error=self.last_error, retry_in_s=backoff_s))
+        elif desired == "stopped" and self.engine is not None:
+            log.info("worker.stopping_on_request")
+            await self._stop_engine()
+        elif desired == "stopped":
+            self.observed = "stopped"
+            self._retry_at_ms = 0
+
+    async def run(self) -> None:
+        log.info("worker.boot", extra=ctx(worker_id=self.worker_id, env=self.settings.env))
+        last_beat = 0.0
+        loop = asyncio.get_running_loop()
+        try:
+            while not self._stop.is_set():
+                try:
+                    await self._tick()
+                    if loop.time() - last_beat >= self.settings.scanner_heartbeat_seconds:
+                        await self._heartbeat()
+                        last_beat = loop.time()
+                except Exception as exc:
+                    self.last_error = f"{type(exc).__name__}: {exc}"
+                    log.exception("worker.tick_failed")
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(
+                        self._stop.wait(), timeout=self.settings.scanner_control_poll_seconds
+                    )
+        finally:
+            await self._stop_engine()
+            with contextlib.suppress(Exception):
+                await self._heartbeat()
+            await self.db.dispose()
+            log.info("worker.exit")
+
+
+async def _main() -> None:
+    settings = get_settings()
+    configure_logging(settings.log_level, settings.log_format)
+    sup = Supervisor(settings)
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        with contextlib.suppress(NotImplementedError):
+            loop.add_signal_handler(sig, sup.request_shutdown)
+    await sup.run()
+
+
+def main() -> None:
+    asyncio.run(_main())
+
+
+if __name__ == "__main__":
+    main()

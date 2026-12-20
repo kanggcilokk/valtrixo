@@ -1,0 +1,54 @@
+# Render Blueprint: API (web service) + scanner (background worker), both pinned to Frankfurt.
+# Binance refuses requests from restricted locations (HTTP 451), including the US; Render's default
+# region is Oregon, so the region below matters. Singapore is the other non-US option.
+# Python version comes from services/engine/.python-version.
+services:
+  - type: web
+    name: valtrixo-api
+    runtime: python
+    region: frankfurt
+    plan: starter
+    rootDir: services/engine
+    buildCommand: pip install .
+    preDeployCommand: alembic upgrade head
+    startCommand: uvicorn valtrixo.api.main:app_factory --factory --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'
+    healthCheckPath: /api/health
+    envVars:
+      - key: VALTRIXO_ENV
+        value: production
+      - key: API_TRUST_PROXY_HEADERS
+        value: "true"
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_POOLER_MODE
+        value: session
+      - key: API_CORS_ORIGINS
+        sync: false
+      - key: API_READ_TOKEN
+        sync: false
+      - key: API_ADMIN_TOKEN
+        sync: false
+      - key: API_WS_TICKET_SECRET
+        sync: false
+
+  - type: worker
+    name: valtrixo-worker
+    runtime: python
+    region: frankfurt
+    plan: starter        # background workers have no free instance type
+    rootDir: services/engine
+    buildCommand: pip install .
+    startCommand: python -m valtrixo.worker
+    envVars:
+      - key: VALTRIXO_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_POOLER_MODE
+        value: session
+      - key: API_READ_TOKEN
+        sync: false
+      - key: API_ADMIN_TOKEN
+        sync: false
+      - key: API_WS_TICKET_SECRET
+        sync: false

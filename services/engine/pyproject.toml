@@ -1,0 +1,73 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "valtrixo"
+version = "0.1.0"
+description = "Valtrixo Trading Intelligence — market data, scanner, signal, risk and backtesting engine (manual execution only)."
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi==0.168.3",
+  "uvicorn[standard]==0.58.0",
+  "pydantic==2.14.4",
+  "pydantic-settings==2.16.4",
+  "httpx==0.29.0",
+  "websockets==17.4",
+  "sqlalchemy[asyncio]==2.1.10",
+  "asyncpg==0.32.0",
+  "alembic==1.20.1",
+  "pandas==3.0.5",
+  "numpy==2.5.3",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest==9.2.0",
+  "pytest-asyncio==1.5.0",
+  "ruff==0.17.8",
+  "mypy==2.5.0",
+]
+
+[project.scripts]
+valtrixo-worker = "valtrixo.worker:main"
+valtrixo-api = "valtrixo.api.main:run"
+
+[tool.setuptools.packages.find]
+include = ["valtrixo*"]
+
+[tool.setuptools.package-data]
+valtrixo = ["db/migrations/*.ini", "db/migrations/*.mako", "db/migrations/versions/*.py"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+markers = [
+  "integration: needs local services (PostgreSQL) or local fake servers",
+  "live: hits the real Binance API; skipped unless VALTRIXO_LIVE_TESTS=1",
+]
+addopts = "-ra"
+filterwarnings = ["ignore:Using `httpx` with `starlette.testclient` is deprecated"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "S", "DTZ", "RUF", "SIM"]
+ignore = ["S101", "S311", "RUF012"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106", "S108"]
+"valtrixo/db/migrations/**" = ["E501"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+exclude = ["valtrixo/db/migrations/"]
+
+[[tool.mypy.overrides]]
+module = ["asyncpg.*"]
+ignore_missing_imports = true

@@ -1,0 +1,133 @@
+@import "tailwindcss";
+
+/*
+  Valtrixo terminal tokens.
+  Graphite base, warm paper text, brass for attention (stale data, focus), teal/brick only where a
+  direction or a health state is being communicated.
+*/
+@theme {
+  --color-ground: #15171a;
+  --color-panel: #1c1f23;
+  --color-raised: #23272c;
+  --color-rule: #2a2e34;
+  --color-rule-strong: #3a3f46;
+  --color-paper: #e6e3dc;
+  --color-muted: #8e9299;
+  --color-faint: #5f646b;
+  --color-brass: #c9a04a;
+  --color-up: #4dae8c;
+  --color-down: #d46a64;
+
+  --font-sans: "Archivo Variable", "Archivo", ui-sans-serif, system-ui, sans-serif;
+
+  /* Type scale (1.2 minor third from 14px). */
+  --text-xs: 0.729rem;
+  --text-sm: 0.875rem;
+  --text-base: 0.875rem;
+  --text-md: 1.05rem;
+  --text-lg: 1.26rem;
+  --text-xl: 1.512rem;
+  --text-2xl: 1.814rem;
+}
+
+html {
+  background: var(--color-ground);
+  color: var(--color-paper);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  font-stretch: 96%;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+/* Page titles: wide setting carries the identity. */
+.title {
+  font-size: var(--text-2xl);
+  font-weight: 620;
+  font-stretch: 116%;
+  letter-spacing: -0.01em;
+  line-height: 1.1;
+}
+
+.heading {
+  font-size: var(--text-md);
+  font-weight: 600;
+  font-stretch: 108%;
+}
+
+.num {
+  font-variant-numeric: tabular-nums lining-nums;
+  font-stretch: 86%;
+}
+
+.dense {
+  font-stretch: 86%;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-brass);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--color-brass) 35%, transparent);
+}
+
+/* Data tables: hairlines, no zebra, right-aligned figures. */
+.grid-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.grid-table th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  font-stretch: 92%;
+  padding: 0.45rem 0.6rem;
+  border-bottom: 1px solid var(--color-rule-strong);
+  white-space: nowrap;
+  position: sticky;
+  top: 0;
+  background: var(--color-ground);
+  z-index: 1;
+}
+
+.grid-table td {
+  padding: 0.38rem 0.6rem;
+  border-bottom: 1px solid var(--color-rule);
+  white-space: nowrap;
+}
+
+.grid-table th.r,
+.grid-table td.r {
+  text-align: right;
+}
+
+.grid-table tbody tr:hover td {
+  background: var(--color-panel);
+}
+
+.grid-table button.sort {
+  font: inherit;
+  color: inherit;
+}
+
+.grid-table button.sort[aria-pressed="true"] {
+  color: var(--color-paper);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,440 @@
+"""SQLAlchemy ORM models. The schema is owned by Alembic migrations in ``valtrixo/db/migrations``.
+
+Conventions: every timestamp is ``timestamptz`` stored in UTC; market values use unconstrained
+``numeric`` (exact decimal, no float rounding); append-only tables are protected by triggers created in
+the migration.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    MetaData,
+    Numeric,
+    PrimaryKeyConstraint,
+    SmallInteger,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+NAMING = {
+    "ix": "ix_%(column_0_label)s",
+    "uq": "uq_%(table_name)s_%(column_0_name)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+    "pk": "pk_%(table_name)s",
+}
+
+TIMEFRAMES_SQL = "('1m','5m','15m','30m','1h','4h','1d','1w')"
+SIGNAL_STATES_SQL = (
+    "('WAIT','CANDIDATE','ACTIVE','TRIGGERED','TP1','TP2','TP3','COMPLETED','STOPPED','EXPIRED')"
+)
+TERMINAL_SIGNAL_STATES_SQL = "('COMPLETED','STOPPED','EXPIRED')"
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention=NAMING)
+
+
+def _ts(**kw: Any) -> Mapped[datetime]:
+    return mapped_column(DateTime(timezone=True), **kw)
+
+
+def _created() -> Mapped[datetime]:
+    return mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+# ------------------------------------------------------------------------------------- market data
+class Asset(Base):
+    __tablename__ = "assets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False, unique=True)
+    base_asset: Mapped[str] = mapped_column(String(20), nullable=False)
+    quote_asset: Mapped[str] = mapped_column(String(20), nullable=False)
+    exchange_status: Mapped[str] = mapped_column(String(20), nullable=False)
+    is_spot_trading_allowed: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    tick_size: Mapped[Decimal | None] = mapped_column(Numeric)
+    step_size: Mapped[Decimal | None] = mapped_column(Numeric)
+    min_qty: Mapped[Decimal | None] = mapped_column(Numeric)
+    min_notional: Mapped[Decimal | None] = mapped_column(Numeric)
+    base_asset_precision: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    quote_asset_precision: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    listed_at: Mapped[datetime | None] = _ts()  # open time of the first daily kline
+    in_universe: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    universe_rank: Mapped[int | None] = mapped_column(SmallInteger)
+    exclusion_reason: Mapped[str | None] = mapped_column(String(40))
+    first_seen_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (Index("ix_assets_in_universe_rank", "in_universe", "universe_rank"),)
+
+
+class MarketCandle(Base):
+    """Closed candles only. Forming candles live in ``market_candles_forming``."""
+
+    __tablename__ = "market_candles"
+
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"), nullable=False)
+    timeframe: Mapped[str] = mapped_column(String(3), nullable=False)
+    open_time: Mapped[datetime] = _ts(nullable=False)
+    close_time: Mapped[datetime] = _ts(nullable=False)
+    open: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    high: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    low: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    close: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    volume: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    quote_volume: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    trades: Mapped[int] = mapped_column(Integer, nullable=False)
+    taker_buy_base: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    taker_buy_quote: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    source: Mapped[str] = mapped_column(String(10), nullable=False)
+    ingested_at: Mapped[datetime] = _created()
+
+    __table_args__ = (
+        PrimaryKeyConstraint("asset_id", "timeframe", "open_time"),
+        CheckConstraint(f"timeframe IN {TIMEFRAMES_SQL}", name="timeframe"),
+        CheckConstraint("source IN ('rest','ws','aggregated')", name="source"),
+        CheckConstraint("low <= high AND low > 0", name="ohlc"),
+        Index("ix_market_candles_open_time_brin", "open_time", postgresql_using="brin"),
+    )
+
+
+class MarketCandleForming(Base):
+    """Latest forming (not yet closed) candle per asset and timeframe. Never used for confirmed signals."""
+
+    __tablename__ = "market_candles_forming"
+
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"), nullable=False)
+    timeframe: Mapped[str] = mapped_column(String(3), nullable=False)
+    open_time: Mapped[datetime] = _ts(nullable=False)
+    open: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    high: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    low: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    close: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    volume: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    quote_volume: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    trades: Mapped[int] = mapped_column(Integer, nullable=False)
+    is_partial: Mapped[bool] = mapped_column(Boolean, nullable=False)  # earlier constituents missing
+    updated_at: Mapped[datetime] = _ts(nullable=False)
+
+    __table_args__ = (
+        PrimaryKeyConstraint("asset_id", "timeframe"),
+        CheckConstraint(f"timeframe IN {TIMEFRAMES_SQL}", name="timeframe"),
+    )
+
+
+class ScannerRun(Base):
+    __tablename__ = "scanner_runs"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    started_at: Mapped[datetime] = _ts(nullable=False)
+    finished_at: Mapped[datetime | None] = _ts()
+    status: Mapped[str] = mapped_column(String(12), nullable=False)
+    worker_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    universe: Mapped[list[str]] = mapped_column(JSONB, nullable=False)  # survivorship-bias record
+    assets_scanned: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    assets_ok: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    assets_degraded: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    error: Mapped[str | None] = mapped_column(Text)
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+
+    __table_args__ = (
+        CheckConstraint("status IN ('running','completed','partial','failed')", name="status"),
+        Index("ix_scanner_runs_started_at", "started_at"),
+    )
+
+
+class MarketSnapshot(Base):
+    __tablename__ = "market_snapshots"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    scanner_run_id: Mapped[int] = mapped_column(
+        ForeignKey("scanner_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"), nullable=False)
+    captured_at: Mapped[datetime] = _ts(nullable=False)
+    last_price: Mapped[Decimal | None] = mapped_column(Numeric)
+    price_change_pct_24h: Mapped[Decimal | None] = mapped_column(Numeric)
+    high_24h: Mapped[Decimal | None] = mapped_column(Numeric)
+    low_24h: Mapped[Decimal | None] = mapped_column(Numeric)
+    volume_24h: Mapped[Decimal | None] = mapped_column(Numeric)
+    quote_volume_24h: Mapped[Decimal | None] = mapped_column(Numeric)
+    bid_price: Mapped[Decimal | None] = mapped_column(Numeric)
+    ask_price: Mapped[Decimal | None] = mapped_column(Numeric)
+    spread_bps: Mapped[Decimal | None] = mapped_column(Numeric)
+    universe_rank: Mapped[int | None] = mapped_column(SmallInteger)
+    data_status: Mapped[str] = mapped_column(String(12), nullable=False)
+    timeframe_health: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("data_status IN ('ok','stale','incomplete','unavailable')", name="data_status"),
+        Index("ix_market_snapshots_asset_captured", "asset_id", text("captured_at DESC")),
+        Index("ix_market_snapshots_run", "scanner_run_id"),
+    )
+
+
+class ScannerState(Base):
+    """Single row (id = 1): desired state written by the API, observed state written by the worker."""
+
+    __tablename__ = "scanner_state"
+
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    desired_state: Mapped[str] = mapped_column(String(10), nullable=False)
+    desired_updated_at: Mapped[datetime] = _ts(nullable=False)
+    desired_updated_by: Mapped[str | None] = mapped_column(String(64))
+    observed_state: Mapped[str] = mapped_column(String(12), nullable=False)
+    worker_id: Mapped[str | None] = mapped_column(String(64))
+    heartbeat_at: Mapped[datetime | None] = _ts()
+    started_at: Mapped[datetime | None] = _ts()
+    last_error: Mapped[str | None] = mapped_column(Text)
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+
+    __table_args__ = (
+        CheckConstraint("id = 1", name="singleton"),
+        CheckConstraint("desired_state IN ('running','stopped')", name="desired"),
+        CheckConstraint(
+            "observed_state IN ('starting','running','degraded','stopped','error')", name="observed"
+        ),
+    )
+
+
+# --------------------------------------------------------------------- analysis (Phase 2 onwards)
+class Strategy(Base):
+    __tablename__ = "strategies"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    version: Mapped[str] = mapped_column(String(20), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+    parameters: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    created_at: Mapped[datetime] = _created()
+
+    __table_args__ = (UniqueConstraint("name", "version", name="uq_strategies_name_version"),)
+
+
+class IndicatorValue(Base):
+    __tablename__ = "indicator_values"
+
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id", ondelete="CASCADE"), nullable=False)
+    timeframe: Mapped[str] = mapped_column(String(3), nullable=False)
+    open_time: Mapped[datetime] = _ts(nullable=False)
+    indicator_set: Mapped[str] = mapped_column(String(40), nullable=False)  # e.g. "core-v1"
+    values: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    computed_at: Mapped[datetime] = _created()
+
+    __table_args__ = (
+        PrimaryKeyConstraint("asset_id", "timeframe", "open_time", "indicator_set"),
+        CheckConstraint(f"timeframe IN {TIMEFRAMES_SQL}", name="timeframe"),
+    )
+
+
+class Signal(Base):
+    __tablename__ = "signals"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id", ondelete="RESTRICT"), nullable=False)
+    strategy_id: Mapped[int] = mapped_column(ForeignKey("strategies.id", ondelete="RESTRICT"), nullable=False)
+    scanner_run_id: Mapped[int | None] = mapped_column(ForeignKey("scanner_runs.id", ondelete="SET NULL"))
+    setup_key: Mapped[str] = mapped_column(String(120), nullable=False)  # dedupe key for one setup
+    direction: Mapped[str] = mapped_column(String(4), nullable=False)
+    state: Mapped[str] = mapped_column(String(10), nullable=False)
+    score: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
+    score_breakdown: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    current_price: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    entry_low: Mapped[Decimal | None] = mapped_column(Numeric)
+    entry_high: Mapped[Decimal | None] = mapped_column(Numeric)
+    stop_loss: Mapped[Decimal | None] = mapped_column(Numeric)
+    tp1: Mapped[Decimal | None] = mapped_column(Numeric)
+    tp2: Mapped[Decimal | None] = mapped_column(Numeric)
+    tp3: Mapped[Decimal | None] = mapped_column(Numeric)
+    risk_reward: Mapped[Decimal | None] = mapped_column(Numeric(8, 3))
+    timeframe_confirmation: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    indicator_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    explanation: Mapped[str] = mapped_column(Text, nullable=False)
+    invalidation: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    data_as_of: Mapped[datetime] = _ts(nullable=False)  # close time of the newest candle used
+    created_at: Mapped[datetime] = _created()
+    expires_at: Mapped[datetime] = _ts(nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint("direction IN ('BUY','SELL','WAIT')", name="direction"),
+        CheckConstraint(f"state IN {SIGNAL_STATES_SQL}", name="state"),
+        CheckConstraint("score >= 0 AND score <= 100", name="score"),
+        CheckConstraint("expires_at > created_at", name="expiry"),
+        Index(
+            "uq_signals_open_setup",
+            "asset_id",
+            "strategy_id",
+            "setup_key",
+            unique=True,
+            postgresql_where=text(f"state NOT IN {TERMINAL_SIGNAL_STATES_SQL}"),
+        ),
+        Index("ix_signals_state_created", "state", text("created_at DESC")),
+        Index("ix_signals_asset_created", "asset_id", text("created_at DESC")),
+    )
+
+
+class SignalEvent(Base):
+    """Append-only state-transition log (UPDATE/DELETE blocked by trigger)."""
+
+    __tablename__ = "signal_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    signal_id: Mapped[int] = mapped_column(ForeignKey("signals.id", ondelete="RESTRICT"), nullable=False)
+    from_state: Mapped[str | None] = mapped_column(String(10))
+    to_state: Mapped[str] = mapped_column(String(10), nullable=False)
+    occurred_at: Mapped[datetime] = _ts(nullable=False)
+    price: Mapped[Decimal | None] = mapped_column(Numeric)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)  # full signal at transition
+    recorded_at: Mapped[datetime] = _created()
+
+    __table_args__ = (
+        CheckConstraint(f"to_state IN {SIGNAL_STATES_SQL}", name="to_state"),
+        Index("ix_signal_events_signal_occurred", "signal_id", "occurred_at"),
+    )
+
+
+class BacktestRun(Base):
+    __tablename__ = "backtest_runs"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    strategy_id: Mapped[int] = mapped_column(ForeignKey("strategies.id", ondelete="RESTRICT"), nullable=False)
+    status: Mapped[str] = mapped_column(String(12), nullable=False)
+    mode: Mapped[str] = mapped_column(String(20), nullable=False)  # historical / walk_forward / out_of_sample
+    symbols: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    timeframe: Mapped[str] = mapped_column(String(3), nullable=False)
+    period_start: Mapped[datetime] = _ts(nullable=False)
+    period_end: Mapped[datetime] = _ts(nullable=False)
+    parameters: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    cost_model: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)  # fees, slippage, spread
+    data_fingerprint: Mapped[str | None] = mapped_column(String(64))  # hash of the candles used
+    metrics: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    equity_curve: Mapped[list[Any] | None] = mapped_column(JSONB)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+    finished_at: Mapped[datetime | None] = _ts()
+
+    __table_args__ = (
+        CheckConstraint("status IN ('queued','running','completed','failed')", name="status"),
+        CheckConstraint("period_end > period_start", name="period"),
+        Index("ix_backtest_runs_strategy_created", "strategy_id", text("created_at DESC")),
+    )
+
+
+class BacktestTrade(Base):
+    __tablename__ = "backtest_trades"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    backtest_run_id: Mapped[int] = mapped_column(
+        ForeignKey("backtest_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id", ondelete="RESTRICT"), nullable=False)
+    side: Mapped[str] = mapped_column(String(4), nullable=False)
+    entry_time: Mapped[datetime] = _ts(nullable=False)
+    entry_price: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    exit_time: Mapped[datetime | None] = _ts()
+    exit_price: Mapped[Decimal | None] = mapped_column(Numeric)
+    quantity: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    fees: Mapped[Decimal] = mapped_column(Numeric, nullable=False, server_default=text("0"))
+    slippage_cost: Mapped[Decimal] = mapped_column(Numeric, nullable=False, server_default=text("0"))
+    pnl: Mapped[Decimal | None] = mapped_column(Numeric)
+    r_multiple: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
+    exit_reason: Mapped[str | None] = mapped_column(String(20))
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+
+    __table_args__ = (
+        CheckConstraint("side IN ('LONG')", name="side"),  # Spot only: no short positions
+        CheckConstraint("quantity > 0", name="quantity"),
+        Index("ix_backtest_trades_run_entry", "backtest_run_id", "entry_time"),
+    )
+
+
+class TradingJournal(Base):
+    __tablename__ = "trading_journal"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id", ondelete="RESTRICT"), nullable=False)
+    signal_id: Mapped[int | None] = mapped_column(ForeignKey("signals.id", ondelete="SET NULL"))
+    strategy_id: Mapped[int | None] = mapped_column(ForeignKey("strategies.id", ondelete="SET NULL"))
+    is_paper: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    entry_time: Mapped[datetime] = _ts(nullable=False)
+    entry_price: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    quantity: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    stop_loss: Mapped[Decimal | None] = mapped_column(Numeric)
+    take_profit: Mapped[Decimal | None] = mapped_column(Numeric)
+    exit_time: Mapped[datetime | None] = _ts()
+    exit_price: Mapped[Decimal | None] = mapped_column(Numeric)
+    fees: Mapped[Decimal] = mapped_column(Numeric, nullable=False, server_default=text("0"))
+    realized_pnl: Mapped[Decimal | None] = mapped_column(Numeric)
+    notes: Mapped[str | None] = mapped_column(Text)
+    tags: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint("quantity > 0 AND entry_price > 0", name="positive"),
+        CheckConstraint("exit_time IS NULL OR exit_time >= entry_time", name="exit_after_entry"),
+        Index("ix_trading_journal_entry_time", text("entry_time DESC")),
+        Index("ix_trading_journal_asset", "asset_id"),
+    )
+
+
+class RiskSettings(Base):
+    __tablename__ = "risk_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    profile: Mapped[str] = mapped_column(String(40), nullable=False, unique=True)
+    trading_capital: Mapped[Decimal] = mapped_column(Numeric(20, 2), nullable=False)
+    risk_per_trade_pct: Mapped[Decimal] = mapped_column(Numeric(6, 3), nullable=False)
+    max_open_positions: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    daily_loss_limit_pct: Mapped[Decimal] = mapped_column(Numeric(6, 3), nullable=False)
+    min_risk_reward: Mapped[Decimal] = mapped_column(Numeric(6, 3), nullable=False)
+    max_portfolio_exposure_pct: Mapped[Decimal] = mapped_column(Numeric(6, 3), nullable=False)
+    consecutive_loss_warning: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    fee_rate_pct: Mapped[Decimal] = mapped_column(Numeric(6, 4), nullable=False)
+    slippage_bps: Mapped[Decimal] = mapped_column(Numeric(8, 3), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint("trading_capital >= 0", name="capital"),
+        CheckConstraint("risk_per_trade_pct > 0 AND risk_per_trade_pct <= 100", name="risk_pct"),
+        CheckConstraint("max_open_positions >= 1", name="positions"),
+        CheckConstraint("daily_loss_limit_pct > 0 AND daily_loss_limit_pct <= 100", name="daily_loss"),
+        CheckConstraint("min_risk_reward > 0", name="min_rr"),
+        CheckConstraint(
+            "max_portfolio_exposure_pct > 0 AND max_portfolio_exposure_pct <= 100", name="exposure"
+        ),
+        CheckConstraint("consecutive_loss_warning >= 1", name="loss_warning"),
+        CheckConstraint("fee_rate_pct >= 0 AND slippage_bps >= 0", name="costs"),
+        Index("uq_risk_settings_single_active", "is_active", unique=True, postgresql_where=text("is_active")),
+    )
