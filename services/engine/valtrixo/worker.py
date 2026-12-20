@@ -1,4 +1,4 @@
-"""Always-on worker process: supervises the market-data engine and scanner.
+"""Always-on worker process: supervises the market-data engine and scanner, and runs queued backtests.
 
 The worker runs independently of the dashboard. Control is database-mediated: the API writes the
 desired state (``scanner_state.desired_state``); the worker polls it, starts or stops the engine, and
@@ -15,12 +15,16 @@ import logging
 import os
 import signal
 import socket
+from datetime import UTC, datetime
 from typing import Any
 
+from valtrixo.ai.service import score_pending
+from valtrixo.backtest.jobs import BacktestJobs
 from valtrixo.core.config import Settings, get_settings
 from valtrixo.core.logging import configure_logging, ctx
 from valtrixo.core.timeframes import MINUTE_MS, ms_to_datetime, now_ms
 from valtrixo.db import repositories as repo
+from valtrixo.db import trading_repo as trepo
 from valtrixo.db.session import create_engine, session_factory
 from valtrixo.market.binance_rest import BinanceBannedError, BinanceRestClient, BinanceRestrictedLocationError
 from valtrixo.market.rate_limit import WeightLimiter
@@ -43,6 +47,7 @@ class Supervisor:
         self._retry_at_ms = 0
         self._failures = 0
         self._stop = asyncio.Event()
+        self.jobs = BacktestJobs(settings, self.sessions)
 
     def request_shutdown(self) -> None:
         self._stop.set()
@@ -127,14 +132,34 @@ class Supervisor:
             self.observed = "stopped"
             self._retry_at_ms = 0
 
+    async def _score_ai(self) -> None:
+        """Forward-score AI predictions against the candles that closed after them."""
+        try:
+            async with self.sessions() as session, session.begin():
+                risk = await trepo.active_risk_settings(session)
+                cost = float(risk.fee_rate_pct) / 100 + float(risk.slippage_bps) / 10_000
+                n = await score_pending(session, datetime.now(UTC), cost)
+            if n:
+                log.info("worker.ai_scored", extra=ctx(resolved=n))
+        except Exception:
+            log.exception("worker.ai_scoring_failed")
+
     async def run(self) -> None:
         log.info("worker.boot", extra=ctx(worker_id=self.worker_id, env=self.settings.env))
         last_beat = 0.0
+        last_ai_score = 0.0
         loop = asyncio.get_running_loop()
         try:
             while not self._stop.is_set():
                 try:
                     await self._tick()
+                    try:
+                        await self.jobs.tick()  # backtests run whether or not the scanner is on
+                    except Exception:
+                        log.exception("worker.backtest_tick_failed")
+                    if loop.time() - last_ai_score >= 300:
+                        last_ai_score = loop.time()
+                        await self._score_ai()
                     if loop.time() - last_beat >= self.settings.scanner_heartbeat_seconds:
                         await self._heartbeat()
                         last_beat = loop.time()

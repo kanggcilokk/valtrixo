@@ -1,8 +1,8 @@
 # Database schema
 
-PostgreSQL 16 (Supabase in production). The schema is owned by Alembic: `services/engine/valtrixo/db/migrations`.
-Revision `0001` creates every table below; `alembic check` reports no drift between the ORM models and the
-migration.
+PostgreSQL 16 (on the VPS, or Supabase). The schema is owned by Alembic: `services/engine/valtrixo/db/migrations`.
+Revision `0001` creates every table below; `0002` adds the journal's `setup` label, its integrity checks and an
+`exit_time` index. `alembic check` reports no drift between the ORM models and the migrations.
 
 Conventions:
 - Every timestamp is `timestamptz`, written in UTC (sessions run with `timezone=UTC`).
@@ -22,7 +22,7 @@ Conventions:
 | `market_snapshots` | Per-asset scan output: price, 24h stats, bid/ask, spread, rank, per-timeframe health | `id`; FK `scanner_run_id` (cascade) | index `(asset_id, captured_at DESC)` and `(scanner_run_id)` |
 | `scanner_state` | Singleton (`id = 1`): desired state from the API, observed state and heartbeat from the worker | `id` | `CHECK id = 1` |
 
-### Analysis (created now, populated from Phase 2 onwards)
+### Analysis and trading (journal and risk settings since phase 2; strategies and backtests since phase 3; signals from phase 4)
 
 | Table | Purpose | Key | Notable constraints and indexes |
 | --- | --- | --- | --- |
@@ -30,10 +30,18 @@ Conventions:
 | `indicator_values` | Indicator snapshot per closed candle and indicator-set version | PK `(asset_id, timeframe, open_time, indicator_set)` | — |
 | `signals` | One row per signal with every field the brief requires (score, breakdown, entry zone, stop, TP1–3, R:R, timeframe confirmation, indicator snapshot, explanation, invalidation, creation, expiry) | `id`; FKs to `assets`, `strategies`, `scanner_runs` | direction `BUY/SELL/WAIT`; state machine values; `score` 0–100; `expires_at > created_at`; **unique partial index** on `(asset_id, strategy_id, setup_key)` while the state is not terminal, which prevents duplicate open signals for one setup |
 | `signal_events` | Every state transition with a full signal snapshot | `id`; FK `signal_id` | **Append-only**: triggers reject `UPDATE`, `DELETE` and `TRUNCATE` |
-| `backtest_runs` | Strategy, mode (historical / walk-forward / out-of-sample), symbols, period, parameters, cost model, data fingerprint, metrics, equity curve | `id` | `period_end > period_start` |
-| `backtest_trades` | Simulated fills per run | `id`; FK run (cascade) | `side IN ('LONG')` (Spot: no shorts); `quantity > 0` |
-| `trading_journal` | Manual (and later paper) trades, linked to signal and strategy | `id` | positive quantity and price; exit not before entry |
+| `backtest_runs` | One backtest job: strategy, mode (historical / grid / out_of_sample / walk_forward), symbols, period, request parameters, cost model, data fingerprint, metrics, report (grid rows, folds, notes, data quality), equity curve, progress, error, created/started/finished times | `id` | status `queued/running/completed/failed`; `period_end > period_start`; index `(status, created_at)` for the worker's queue |
+| `backtest_trades` | One row per simulated position, with the symbol, average exit, P/L, R, fees, slippage, exit reason and every fill in `details` | `id`; FK run (cascade); optional FK asset (set null) | `side IN ('LONG')` (Spot: no shorts); `quantity > 0` |
+| `trading_journal` | Your manual trades (live or paper), with a free `setup` label and optional links to signal and strategy | `id` | positive quantity and price; stop below entry (long only); exit price and time together; exit not before entry; fees ≥ 0; indexes on `entry_time`, `exit_time`, `asset_id` |
 | `risk_settings` | Risk profiles | `id`; unique `profile` | range checks on every limit; at most one active profile. Migration seeds `default` with the brief's test defaults (1% risk, 3 positions, 3% daily loss, 1:2 R:R, 50% exposure, warning after 3 losses; 0.1% fee and 5 bps slippage as configurable starting assumptions) |
+
+### AI analyst (phase 3)
+
+| Table | Purpose | Key | Notable constraints |
+| --- | --- | --- | --- |
+| `ai_provider_keys` | Your OpenAI / Anthropic key, AES-256-GCM encrypted, with the last four characters and the chosen model | PK `provider` | `provider IN ('openai','anthropic')` |
+| `ai_settings` | Default provider, answer language, daily request limit, answer length limit | PK `id = 1` (single row, seeded) | language `id`/`en`; limit 1–1000; tokens 256–32000 |
+| `ai_predictions` | Every AI request: model, pair, time of the newest candle sent, price, answer, rule checks, sizing, tokens, latency, error, hash of the data sent, and the forward outcome | `id`; optional FK asset (set null) | status `accepted/rejected/wait/error`; action `BUY/WAIT`; indexes on `created_at DESC` and `(outcome, status)` |
 
 Signal states: `WAIT → CANDIDATE → ACTIVE → TRIGGERED → TP1 → TP2 → TP3 → COMPLETED`, with terminal
 alternatives `STOPPED` and `EXPIRED`.
@@ -51,7 +59,7 @@ Run by the worker shortly after start and then every 6 hours (`repositories.appl
 
 | Data | Default | Setting |
 | --- | --- | --- |
-| 1m candles | 7 days | `RETENTION_DAYS` |
+| 1m candles | 2 days (base stream only) | `RETENTION_DAYS` |
 | 5m | 30 days | 〃 |
 | 15m | 90 days | 〃 |
 | 30m | 180 days | 〃 |
@@ -67,28 +75,18 @@ Measured on PostgreSQL 16 with realistic BTC values (`tests/integration/test_rep
 **186 bytes per `market_candles` row including the primary-key and BRIN indexes.** Snapshot rows average
 about 926 bytes before indexes, mostly the per-timeframe health JSON.
 
-For 100 assets and the default retention:
+With the personal defaults (30 assets; 1m, 1H, 4H, 1D, 1W; snapshots every 5 minutes):
 
 | Data | Rows | Size |
 | --- | --- | --- |
-| 1m, 7 days | 1,008,000 | ≈ 187 MB |
-| 5m, 30 days | 864,000 | ≈ 161 MB |
-| 15m, 90 days | 864,000 | ≈ 161 MB |
-| 30m, 180 days | 864,000 | ≈ 161 MB |
-| 1h, 730 days | 1,752,000 | ≈ 326 MB (reached after two years; the initial backfill is 1000 h) |
-| 4h + 1d + 1w | +261,000 a year | ≈ +49 MB a year |
-| Snapshots, 1 day | 144,000 | ≈ 140 MB |
-| **Steady state** | | **≈ 1.1 GB**, plus ≈ 49 MB a year |
+| 1m, 2 days | 86,400 | ≈ 16 MB |
+| 1h, 730 days | 525,600 | ≈ 98 MB (reached after two years; the initial backfill is 1000 h) |
+| 4h + 1d + 1w | +78,000 a year | ≈ +15 MB a year |
+| Snapshots, 1 day | 8,640 | ≈ 8 MB |
+| **Steady state** | | **≈ 125 MB**, plus ≈ 15 MB a year |
 
-On a small database plan (for example Supabase's Free plan, whose size limit was 500 MB at the time of
-writing), use a tighter preset and fewer assets:
-
-```
-UNIVERSE_SIZE=50
-RETENTION_DAYS=1m=2,5m=7,15m=30,30m=60,1h=180
-SNAPSHOT_RETENTION_DAYS=1
-```
-That keeps about 140 MB of candles (growing about 25 MB a year) and 70 MB of snapshots for 50 assets.
+The original brief's scale (100 assets, all eight timeframes, 1m kept 7 days, snapshots every minute) settles
+around 1.1 GB, which still fits a small VPS disk but not a 500 MB hosted free tier.
 
 ## Migrations
 
@@ -99,4 +97,5 @@ alembic downgrade -1          # roll back one revision
 alembic check                 # fail if models and migrations differ
 alembic revision --autogenerate -m "describe change"   # then review the generated file by hand
 ```
-Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible.
+Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0004`
+(`0002` journal checks, `0003` backtest jobs, `0004` AI analyst).

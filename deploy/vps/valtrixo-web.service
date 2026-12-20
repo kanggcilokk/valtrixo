@@ -1,0 +1,21 @@
+# /etc/systemd/system/valtrixo-web.service — Next.js reads apps/web/.env.local at start.
+[Unit]
+Description=Valtrixo dashboard
+After=network-online.target valtrixo-api.service
+Wants=network-online.target
+
+[Service]
+User=valtrixo
+WorkingDirectory=/opt/valtrixo/apps/web
+Environment=NODE_ENV=production
+Environment=NEXT_TELEMETRY_DISABLED=1
+Environment=HOME=/var/lib/valtrixo
+# Started with node directly so the service does not depend on corepack/pnpm at runtime.
+ExecStart=/usr/bin/node node_modules/next/dist/bin/next start -p 3000 -H 127.0.0.1
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

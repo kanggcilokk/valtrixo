@@ -1,0 +1,19 @@
+# /etc/systemd/system/valtrixo-api.service — the API listens on localhost only; Caddy exposes /ws/* to browsers.
+[Unit]
+Description=Valtrixo API
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=valtrixo
+WorkingDirectory=/opt/valtrixo/services/engine
+EnvironmentFile=/opt/valtrixo/services/engine/.env
+ExecStart=/opt/valtrixo/services/engine/.venv/bin/uvicorn valtrixo.api.main:app_factory --factory --host 127.0.0.1 --port 8000
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

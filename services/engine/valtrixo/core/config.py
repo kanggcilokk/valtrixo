@@ -59,10 +59,20 @@ DEFAULT_EXCLUDED_BASE_ASSETS: tuple[str, ...] = (
     "CZK",
 )
 
+# Short-term defaults (trades held up to about two days): 1D context, 4H trend, 1H setup, 15m entry. 1m is the
+# base stream every higher timeframe is built from, so it is always collected but kept only briefly.
+DEFAULT_TIMEFRAMES: tuple[Timeframe, ...] = (
+    Timeframe.M1,
+    Timeframe.M15,
+    Timeframe.H1,
+    Timeframe.H4,
+    Timeframe.D1,
+)
+
 DEFAULT_RETENTION_DAYS: dict[str, int] = {
-    "1m": 7,
+    "1m": 2,
     "5m": 30,
-    "15m": 90,
+    "15m": 60,
     "30m": 180,
     "1h": 730,
     "4h": 0,  # 0 = keep forever
@@ -104,6 +114,19 @@ class Settings(BaseSettings):
     binance_request_timeout_seconds: float = Field(
         default=10.0, gt=0, alias="BINANCE_REQUEST_TIMEOUT_SECONDS"
     )
+    # Public historical archive (monthly/daily zip files) used by the backtester, and where files are cached.
+    binance_archive_base_url: str = Field(
+        default="https://data.binance.vision", alias="BINANCE_ARCHIVE_BASE_URL"
+    )
+    data_dir: str = Field(default="data", alias="VALTRIXO_DATA_DIR")
+
+    # --- AI analyst (the user's own OpenAI / Anthropic keys) -----------------------------------
+    # Secret used to encrypt stored API keys. Without it, AI keys cannot be saved.
+    ai_key_encryption_secret: str = Field(default="", alias="AI_KEY_ENCRYPTION_SECRET")
+    openai_base_url: str = Field(default="https://api.openai.com/v1", alias="OPENAI_BASE_URL")
+    anthropic_base_url: str = Field(default="https://api.anthropic.com/v1", alias="ANTHROPIC_BASE_URL")
+    anthropic_api_version: str = Field(default="2023-06-01", alias="ANTHROPIC_API_VERSION")
+    ai_request_timeout_seconds: float = Field(default=120.0, gt=0, le=600, alias="AI_REQUEST_TIMEOUT_SECONDS")
     # Fallback per-minute request-weight limit, used until /api/v3/exchangeInfo reports the real one.
     binance_weight_limit_per_minute: int = Field(default=6000, gt=0, alias="BINANCE_WEIGHT_LIMIT_PER_MINUTE")
     # Fraction of the limit this process may use; leaves headroom for other clients on the same IP.
@@ -114,7 +137,7 @@ class Settings(BaseSettings):
 
     # --- universe ----------------------------------------------------------------------------
     universe_quote_asset: str = Field(default="USDT", alias="UNIVERSE_QUOTE_ASSET")
-    universe_size: int = Field(default=100, ge=1, le=400, alias="UNIVERSE_SIZE")
+    universe_size: int = Field(default=30, ge=1, le=400, alias="UNIVERSE_SIZE")
     universe_min_quote_volume: float = Field(default=5_000_000.0, ge=0, alias="UNIVERSE_MIN_QUOTE_VOLUME")
     universe_max_spread_bps: float = Field(default=20.0, gt=0, alias="UNIVERSE_MAX_SPREAD_BPS")
     universe_min_history_days: int = Field(default=200, ge=1, alias="UNIVERSE_MIN_HISTORY_DAYS")
@@ -128,7 +151,7 @@ class Settings(BaseSettings):
 
     # --- market data -------------------------------------------------------------------------
     timeframes: Annotated[list[Timeframe], NoDecode] = Field(
-        default_factory=lambda: list(Timeframe), alias="TIMEFRAMES"
+        default_factory=lambda: list(DEFAULT_TIMEFRAMES), alias="TIMEFRAMES"
     )
     backfill_candles: int = Field(default=1000, ge=50, le=5000, alias="BACKFILL_CANDLES")
     ws_max_streams_per_connection: int = Field(
@@ -152,6 +175,8 @@ class Settings(BaseSettings):
     )
 
     # --- scanner -----------------------------------------------------------------------------
+    # Market snapshot cadence for the dashboard (prices, spreads, data health). Must divide 60.
+    scanner_interval_minutes: int = Field(default=5, ge=1, le=60, alias="SCANNER_INTERVAL_MINUTES")
     scanner_control_poll_seconds: float = Field(default=5.0, ge=1, alias="SCANNER_CONTROL_POLL_SECONDS")
     scanner_heartbeat_seconds: float = Field(default=10.0, ge=1, alias="SCANNER_HEARTBEAT_SECONDS")
 
@@ -162,6 +187,7 @@ class Settings(BaseSettings):
         default_factory=lambda: ["http://localhost:3000"], alias="API_CORS_ORIGINS"
     )
     api_read_token: str = Field(default="", alias="API_READ_TOKEN")
+    api_write_token: str = Field(default="", alias="API_WRITE_TOKEN")  # journal + risk settings
     api_admin_token: str = Field(default="", alias="API_ADMIN_TOKEN")
     api_ws_ticket_secret: str = Field(default="", alias="API_WS_TICKET_SECRET")
     api_ws_ticket_ttl_seconds: int = Field(default=60, ge=10, le=600, alias="API_WS_TICKET_TTL_SECONDS")
@@ -219,6 +245,20 @@ class Settings(BaseSettings):
             raise ValueError("TIMEFRAMES must include 1m: higher timeframes are built from closed 1m candles")
         return sorted(set(value), key=lambda tf: tf.milliseconds)
 
+    @field_validator("scanner_interval_minutes")
+    @classmethod
+    def _interval_divides_hour(cls, value: int) -> int:
+        if 60 % value:
+            raise ValueError(
+                "SCANNER_INTERVAL_MINUTES must divide 60 (1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60)"
+            )
+        return value
+
+    @property
+    def scan_stale_after_seconds(self) -> float:
+        """A scan older than two intervals plus a minute means the scanner has stopped producing."""
+        return 2 * self.scanner_interval_minutes * 60 + 60
+
     @model_validator(mode="after")
     def _production_requirements(self) -> Settings:
         if self.env == "production":
@@ -231,6 +271,10 @@ class Settings(BaseSettings):
                 )
                 if len(val) < 32
             ]
+            if self.api_write_token and len(self.api_write_token) < 32:
+                missing.append("API_WRITE_TOKEN")
+            if self.ai_key_encryption_secret and len(self.ai_key_encryption_secret) < 32:
+                missing.append("AI_KEY_ENCRYPTION_SECRET")
             if missing:
                 raise ValueError(
                     "In production these secrets must be set to at least 32 characters: " + ", ".join(missing)

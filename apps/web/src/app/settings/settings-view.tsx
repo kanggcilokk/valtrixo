@@ -73,8 +73,8 @@ export function SettingsView() {
       <section>
         <h2 className="heading border-b border-rule pb-2">Risk settings</h2>
         <p className="mt-3 text-muted">
-          Editable risk limits arrive with the risk engine in phase 3. The database already holds the default
-          profile from the brief.
+          Capital, risk per trade and every other limit are edited on the{" "}
+          <a href="/risk" className="text-paper underline decoration-faint underline-offset-4">Risk management</a> page.
         </p>
       </section>
     </div>

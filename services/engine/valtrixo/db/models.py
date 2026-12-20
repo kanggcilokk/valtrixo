@@ -335,12 +335,17 @@ class BacktestRun(Base):
     data_fingerprint: Mapped[str | None] = mapped_column(String(64))  # hash of the candles used
     metrics: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     equity_curve: Mapped[list[Any] | None] = mapped_column(JSONB)
+    # Mode-specific output: grid rows, walk-forward folds, chosen exit plan, notes, data quality.
+    report: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    progress: Mapped[str | None] = mapped_column(String(200))
     error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _created()
+    started_at: Mapped[datetime | None] = _ts()
     finished_at: Mapped[datetime | None] = _ts()
 
     __table_args__ = (
         CheckConstraint("status IN ('queued','running','completed','failed')", name="status"),
+        Index("ix_backtest_runs_status_created", "status", "created_at"),
         CheckConstraint("period_end > period_start", name="period"),
         Index("ix_backtest_runs_strategy_created", "strategy_id", text("created_at DESC")),
     )
@@ -353,7 +358,10 @@ class BacktestTrade(Base):
     backtest_run_id: Mapped[int] = mapped_column(
         ForeignKey("backtest_runs.id", ondelete="CASCADE"), nullable=False
     )
-    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id", ondelete="RESTRICT"), nullable=False)
+    # Backtests can include symbols that are not (or no longer) in the scanner universe, so the symbol is
+    # stored directly and the asset link is optional.
+    symbol: Mapped[str] = mapped_column(String(20), nullable=False)
+    asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id", ondelete="SET NULL"))
     side: Mapped[str] = mapped_column(String(4), nullable=False)
     entry_time: Mapped[datetime] = _ts(nullable=False)
     entry_price: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
@@ -391,6 +399,7 @@ class TradingJournal(Base):
     exit_price: Mapped[Decimal | None] = mapped_column(Numeric)
     fees: Mapped[Decimal] = mapped_column(Numeric, nullable=False, server_default=text("0"))
     realized_pnl: Mapped[Decimal | None] = mapped_column(Numeric)
+    setup: Mapped[str | None] = mapped_column(String(80))  # free label, e.g. "4H breakout retest"
     notes: Mapped[str | None] = mapped_column(Text)
     tags: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
     created_at: Mapped[datetime] = _created()
@@ -401,8 +410,12 @@ class TradingJournal(Base):
     __table_args__ = (
         CheckConstraint("quantity > 0 AND entry_price > 0", name="positive"),
         CheckConstraint("exit_time IS NULL OR exit_time >= entry_time", name="exit_after_entry"),
+        CheckConstraint("(exit_time IS NULL) = (exit_price IS NULL)", name="exit_complete"),
+        CheckConstraint("stop_loss IS NULL OR stop_loss < entry_price", name="stop_below_entry"),
+        CheckConstraint("fees >= 0", name="fees"),
         Index("ix_trading_journal_entry_time", text("entry_time DESC")),
         Index("ix_trading_journal_asset", "asset_id"),
+        Index("ix_trading_journal_exit_time", "exit_time"),
     )
 
 
@@ -437,4 +450,94 @@ class RiskSettings(Base):
         CheckConstraint("consecutive_loss_warning >= 1", name="loss_warning"),
         CheckConstraint("fee_rate_pct >= 0 AND slippage_bps >= 0", name="costs"),
         Index("uq_risk_settings_single_active", "is_active", unique=True, postgresql_where=text("is_active")),
+    )
+
+
+# ------------------------------------------------------------------------------------------- AI analyst
+class AIProviderKey(Base):
+    """The user's OpenAI / Anthropic API key, encrypted (see valtrixo.ai.crypto). Never sent to clients."""
+
+    __tablename__ = "ai_provider_keys"
+
+    provider: Mapped[str] = mapped_column(String(20), primary_key=True)
+    encrypted_key: Mapped[str] = mapped_column(Text, nullable=False)
+    key_hint: Mapped[str] = mapped_column(String(8), nullable=False)  # last four characters
+    model: Mapped[str] = mapped_column(String(100), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (CheckConstraint("provider IN ('openai','anthropic')", name="provider"),)
+
+
+class AISettings(Base):
+    __tablename__ = "ai_settings"
+
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    active_provider: Mapped[str | None] = mapped_column(String(20))
+    language: Mapped[str] = mapped_column(String(5), nullable=False, server_default=text("'id'"))
+    daily_request_limit: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("30"))
+    max_output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("4000"))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint("id = 1", name="singleton"),
+        CheckConstraint(
+            "active_provider IS NULL OR active_provider IN ('openai','anthropic')", name="provider"
+        ),
+        CheckConstraint("language IN ('id','en')", name="language"),
+        CheckConstraint("daily_request_limit BETWEEN 1 AND 1000", name="daily_limit"),
+        CheckConstraint("max_output_tokens BETWEEN 256 AND 32000", name="max_tokens"),
+    )
+
+
+class AIPrediction(Base):
+    """Every AI request: the answer, the rule checks it went through, and later its forward outcome."""
+
+    __tablename__ = "ai_predictions"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    created_at: Mapped[datetime] = _created()
+    provider: Mapped[str] = mapped_column(String(20), nullable=False)
+    model: Mapped[str] = mapped_column(String(100), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(20), nullable=False)
+    asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id", ondelete="SET NULL"))
+    data_as_of: Mapped[datetime | None] = _ts()  # close time of the newest 15m candle sent
+    price_at_request: Mapped[Decimal | None] = mapped_column(Numeric)
+    status: Mapped[str] = mapped_column(String(10), nullable=False)
+    action: Mapped[str | None] = mapped_column(String(4))
+    confidence: Mapped[int | None] = mapped_column(SmallInteger)
+    entry: Mapped[Decimal | None] = mapped_column(Numeric)
+    stop_loss: Mapped[Decimal | None] = mapped_column(Numeric)
+    take_profits: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    max_hold_hours: Mapped[Decimal | None] = mapped_column(Numeric(8, 2))
+    summary: Mapped[str | None] = mapped_column(Text)
+    reasons: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    risks: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    invalidation: Mapped[str | None] = mapped_column(Text)
+    check_reasons: Mapped[list[Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    check_warnings: Mapped[list[Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    sizing: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
+    error: Mapped[str | None] = mapped_column(Text)
+    context_digest: Mapped[str | None] = mapped_column(String(64))
+    outcome: Mapped[str | None] = mapped_column(String(15))
+    outcome_at: Mapped[datetime | None] = _ts()
+    outcome_return_pct: Mapped[Decimal | None] = mapped_column(Numeric(10, 3))
+    mfe_pct: Mapped[Decimal | None] = mapped_column(Numeric(10, 3))
+    mae_pct: Mapped[Decimal | None] = mapped_column(Numeric(10, 3))
+
+    __table_args__ = (
+        CheckConstraint("status IN ('accepted','rejected','wait','error')", name="status"),
+        CheckConstraint("action IS NULL OR action IN ('BUY','WAIT')", name="action"),
+        Index("ix_ai_predictions_created", text("created_at DESC")),
+        Index("ix_ai_predictions_outcome_status", "outcome", "status"),
     )

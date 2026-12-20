@@ -26,9 +26,13 @@ services:
         sync: false
       - key: API_READ_TOKEN
         sync: false
+      - key: API_WRITE_TOKEN
+        sync: false
       - key: API_ADMIN_TOKEN
         sync: false
       - key: API_WS_TICKET_SECRET
+        sync: false
+      - key: AI_KEY_ENCRYPTION_SECRET   # encrypts saved OpenAI/Anthropic keys (32+ chars)
         sync: false
 
   - type: worker
@@ -52,3 +56,5 @@ services:
         sync: false
       - key: API_WS_TICKET_SECRET
         sync: false
+      - key: VALTRIXO_DATA_DIR          # backtest history cache; Render disks are ephemeral, files are re-downloaded
+        value: /tmp/valtrixo-data

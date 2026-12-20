@@ -7,7 +7,7 @@ import { useLiveData } from "@/components/LiveData";
 import { PageHeader } from "@/components/PageHeader";
 import { Empty, ErrorNote, Loading } from "@/components/States";
 import { ago, bps, compactNumber, direction, percent, price, secondsSince } from "@/lib/format";
-import { TIMEFRAMES, type Ticker } from "@/lib/types";
+import type { Ticker } from "@/lib/types";
 import { useNow } from "@/lib/useApi";
 
 type SortKey = "rank" | "symbol" | "change" | "volume" | "spread";
@@ -37,7 +37,7 @@ function sortValue(t: Ticker, key: SortKey): number | string {
 }
 
 export function ScannerView() {
-  const { tickers } = useLiveData();
+  const { tickers, timeframes } = useLiveData();
   const router = useRouter();
   const now = useNow(5000);
   const [query, setQuery] = useState("");
@@ -90,7 +90,7 @@ export function ScannerView() {
           />
         </label>
         <p className="text-muted">
-          Trend, score and signal fill in once the signal engine runs (phase 2). Until then they stay empty.
+          Trend, score and signal fill in once a backtested strategy runs (phases 3 and 4). Until then they stay empty.
         </p>
       </div>
 
@@ -112,7 +112,7 @@ export function ScannerView() {
                 {header("volume", "Volume (USDT)", true)}
                 {header("spread", "Spread", true)}
                 <th>Data</th>
-                <th title={TIMEFRAMES.join(" ")}>Timeframes</th>
+                <th title={timeframes.join(" ")}>Timeframes</th>
                 <th>Trend</th>
                 <th className="r">Score</th>
                 <th>Signal</th>
@@ -147,8 +147,8 @@ export function ScannerView() {
                     <td className="r num text-muted">{bps(t.spread_bps)}</td>
                     <td className={st.tone}>{st.label}</td>
                     <td>
-                      <span className="flex gap-[3px]" aria-label={TIMEFRAMES.map((tf) => `${tf} ${t.timeframe_health[tf]?.status ?? "not tracked"}`).join(", ")}>
-                        {TIMEFRAMES.map((tf) => {
+                      <span className="flex gap-[3px]" aria-label={timeframes.map((tf) => `${tf} ${t.timeframe_health[tf]?.status ?? "not tracked"}`).join(", ")}>
+                        {timeframes.map((tf) => {
                           const h = t.timeframe_health[tf];
                           return (
                             <span

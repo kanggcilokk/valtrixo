@@ -1,42 +1,81 @@
-# Backtesting methodology (Phase 4 design)
+# Backtesting methodology
 
-**Status: designed, not implemented.** No backtest has been run and no performance figure exists. The platform
-will never show a profitability claim that is not backed by a stored `backtest_runs` row.
+**Status:** implemented in phase 3 (`valtrixo/backtest/`). Run it from the Backtesting page (the worker executes
+the job) or from the command line on the server.
 
 ## Data
 
-- Closed native candles only. For long histories, Binance's public bulk kline archives are preferable to REST
-  paging; each run stores a `data_fingerprint` (hash of the candles used) so results can be reproduced.
-- Universe per day comes from `scanner_runs.universe` once enough history has accumulated. For earlier periods
-  the run must use symbols' listing and delisting dates, and the report states that survivorship bias may remain.
+- 15m Spot klines from Binance's public archive, data.binance.vision: monthly files for complete months, daily
+  files for the current and previous month (monthly files appear a few days after a month ends).
+- Every zip is checked against its published SHA-256 `.CHECKSUM` before use. A mismatch stops the run.
+- Spot archive timestamps are in microseconds from 2025-01-01 and milliseconds before; both are normalised.
+  Files with and without a header row are accepted. Rows with misaligned times or impossible prices are rejected
+  and counted.
+- Files are cached under `VALTRIXO_DATA_DIR/archive` (not in the database), with a `.sha256` sidecar.
+- 1H, 4H and 1D candles are built from the 15m data; a bucket with any missing 15m candle is dropped.
+- Each run loads 70 extra days before the start so the daily EMA50 is ready on the first day.
+- Gaps are reported per symbol; an entry whose next candle is missing is skipped.
+- The run stores a fingerprint (hash of every verified file's checksum), so a result can be tied to its data.
 
 ## Simulation rules
 
-- **Event order:** at each closed candle of the entry timeframe, the strategy sees only candles whose close time is
-  ≤ that moment, on every timeframe. Higher-timeframe values come from the last *closed* higher candle, never the
-  forming one.
-- **Fills:** an order decided at the close of candle t fills at the open of candle t+1, plus slippage and half the
-  spread. Limit entries fill only if price trades through the level, not just touches it.
-- **Stops and targets:** checked on 1m candles inside each entry-timeframe candle; if one candle hits both, the
-  stop wins.
-- **Costs:** fee per side, slippage per fill, spread, applied to every fill, and reported separately.
-- **Sizing:** the Phase 3 risk engine, including step size, minimum notional and exposure caps.
-- **Duplicates:** one open position per asset and setup; re-entry only after the previous trade is closed.
+1. Decisions use closed candles only. A higher-timeframe candle is visible only after it has closed.
+2. A signal on a closed 15m candle is filled at the **next** candle's open plus slippage and half the spread.
+3. The size comes from `risk/sizing.py`, the same code as the dashboard calculator: risk percent of current
+   equity, fees, slippage and spread included, exchange minimum order value, exposure and open-position limits.
+4. Stops are stop-market orders, filled at the stop, or at the open if the candle gaps below it, minus slippage and
+   half the spread. Take-profits are limit orders, filled at the target only when the candle trades at least
+   1 basis point above it.
+5. **If one candle touches both the stop and a target, the stop is assumed to have filled first.**
+6. Stop moves (to the entry after TP1, trailing) take effect from the next candle, because the order of prices
+   inside a candle is unknown.
+7. Anything still open after the maximum holding time exits at that candle's close; anything open at the end of
+   the test exits at the last close.
+8. After the daily loss limit is hit, no new entries until 00:00 UTC. After an exit, a pair waits 4 candles
+   (1 hour) before it can be entered again. When more signals arrive than free slots, the one with the higher
+   volume ratio goes first.
+9. Fees are charged on every fill (0.1% per side by default); slippage 5 bps per side and spread 2 bps by
+   default, all editable per run.
 
-## Validation modes
+The rules are tested trade by trade on hand-made candles (`tests/unit/test_backtest_engine.py`), including a
+check that trades closed before a cut-off are identical whether or not later data exists.
 
-1. **Historical:** one pass over the period.
-2. **Chronological validation:** the period split into consecutive folds, reported separately to show stability.
-3. **Walk-forward:** parameters chosen on a training window, applied unchanged to the next window, then rolled.
-4. **Out-of-sample:** a final period held back and evaluated once.
-5. **Paper trading (Phase 5):** the same engine on live closed candles with virtual capital; no exchange orders.
+## Choosing the stop and target percentages
 
-Overfitting guards: parameters are never chosen on the period they are judged on; the number of parameter
-combinations tried is recorded with the result.
+| Method | What it does | How far to trust it |
+| --- | --- | --- |
+| Single test | One run with one exit plan | As a description of the past |
+| Grid | Every combination of the given stops, TP1 levels (TP2 = 2 × TP1), trailing and holding times | Optimistic: the winner is chosen on the data it is measured on |
+| Out-of-sample | Picks the best combination on the first 70% of the period, reports only the last 30% | Better; one split can be lucky |
+| Walk-forward | Splits the period into slices; for each test slice, chooses on the two slices before it; chains the test slices | The most honest: every reported trade used settings chosen before it |
+
+The ranking objective is average R per trade, and only combinations with at least 10 trades in the selection
+window qualify. At most 300 combinations per run.
 
 ## Reported metrics
 
-Total trades, win rate, gross profit, gross loss, net P/L, profit factor (gross profit ÷ |gross loss|), maximum
-drawdown (peak-to-trough on the equity curve), average R, expectancy (mean P/L per trade in R and in USDT), Sharpe
-ratio (daily returns, annualised with √365, risk-free rate 0 unless configured), average holding time, and the
-total cost of fees and slippage. Each formula gets a unit test on a hand-built trade list.
+Net result, trades, win rate, profit factor, average R, average result per trade in percent, maximum drawdown
+(and its length), CAGR (periods of 30 days or more), Sharpe and Sortino (daily returns, √365), average and
+longest hold, average win and loss, best and worst trade, longest losing streak, time in the market, trades per
+week, fees and slippage paid and their share of gross profit, how often each take-profit was reached, how trades
+ended, skipped signals and why, and results per pair.
+
+Warnings are shown when there are fewer than 30 trades, the profit factor is below 1, the drawdown exceeds 20%,
+costs took more than half of the gross profit, or there were six or more losses in a row.
+
+## Command line
+
+```bash
+cd services/engine
+.venv/bin/python -m valtrixo.backtest download --symbols BTCUSDT,ETHUSDT --start 2024-01-01 --end 2025-11-30
+.venv/bin/python -m valtrixo.backtest run --strategy pullback --mode walk_forward \
+    --symbols ETHUSDT,SOLUSDT,BNBUSDT --start 2024-06-01 --end 2025-11-30 --json result.json
+```
+
+## Limits to keep in mind
+
+- **Survivorship bias:** if you test today's most liquid pairs, the coins that collapsed are missing. Include
+  some that fell out of favour, or treat the result as an upper bound.
+- Candles say nothing about the order book; fast moves can fill worse than the slippage setting.
+- Past results do not guarantee future ones. Use the paper-trading criteria in IMPLEMENTATION_PLAN.md before
+  trusting a strategy with money.

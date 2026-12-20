@@ -1,0 +1,15 @@
+# /etc/caddy/Caddyfile — replace app.example.com with your domain (an A record pointing at the VPS).
+# Caddy obtains and renews the HTTPS certificate automatically.
+app.example.com {
+	encode zstd gzip
+
+	# Live chart and scanner status: browsers connect straight to the API's WebSocket endpoints.
+	handle /ws/* {
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	# Everything else is the dashboard. The API's REST endpoints are not exposed publicly.
+	handle {
+		reverse_proxy 127.0.0.1:3000
+	}
+}

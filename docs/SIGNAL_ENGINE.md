@@ -1,7 +1,9 @@
-# Signal engine (Phase 2 design)
+# Signal engine (strategies implemented in phase 3; live signals in phase 4)
 
-**Status: designed, not implemented.** Nothing in the running system generates signals yet, and the dashboard
-shows no signal data. This document fixes the rules so Phase 2 can be built and tested against them.
+**Status:** indicators, the two strategies and their exit plans are implemented and backtestable
+(`valtrixo/signals/`). Nothing yet evaluates them on live candles or shows live signals; that is phase 4. A
+strategy's signals are treated as actionable only after it passes walk-forward backtesting and the paper-trading
+criteria in IMPLEMENTATION_PLAN.md.
 
 ## Inputs and preconditions
 
@@ -14,31 +16,57 @@ shows no signal data. This document fixes the rules so Phase 2 can be built and 
 
 ## Indicators
 
-Implemented in NumPy under `valtrixo/signals/indicators.py`, each with unit tests against hand-computed or
-published reference values:
+Implemented in NumPy in `valtrixo/signals/indicators.py`. Each has unit tests against hand-computed values and a
+no-look-ahead test (the value at bar t is identical whether or not later bars exist).
 
 | Indicator | Definition |
 | --- | --- |
-| EMA 20 / 50 / 200 | α = 2 / (n + 1), seeded with the SMA of the first n closes |
-| RSI 14 | Wilder smoothing of gains and losses |
+| SMA n | Simple mean of the last n values |
+| EMA n | α = 2 / (n + 1), seeded with the SMA of the first n values |
+| RSI 14 | Wilder smoothing (α = 1/n) of gains and losses, seeded with simple means |
 | MACD 12, 26, 9 | EMA12 − EMA26; signal = EMA9 of MACD; histogram = MACD − signal |
-| ATR 14 | Wilder smoothing of true range |
-| ADX 14 | Wilder +DI / −DI and DX smoothing |
-| VWAP | Session VWAP reset at 00:00 UTC, typical price × volume |
-| Volume SMA 20 | Simple mean of the last 20 volumes |
-| Bollinger Bands 20, 2 | SMA20 ± 2 × population standard deviation |
-| Swing high / low | Fractal pivot with k candles each side; confirmed only k candles after the pivot (no look-ahead) |
-| BOS / CHoCH | Break of the last confirmed swing in the trend direction (BOS) or against it (CHoCH), on a close beyond the level |
+| ATR 14 | Wilder smoothing of the true range |
+| Bollinger 20, 2 | SMA20 ± 2 × population standard deviation |
+| Highest / lowest n | Rolling maximum of highs / minimum of lows |
+| Swing low / high (k = 3) | Fractal pivot with k bars each side; reported only k bars later, once confirmed |
+| Volume ratio | Volume ÷ its 20-bar SMA |
 
-Warm-up: an indicator value exists only after enough candles (for example EMA200 needs 200); before that the
-value is null, never extrapolated.
+Warm-up values are NaN, never extrapolated. ADX, VWAP and BOS/CHoCH from the original brief are not implemented;
+neither strategy needs them.
 
 ## Timeframe roles
 
-1D macro trend · 4H primary trend · 1H setup confirmation · 15m entry confirmation · 5m entry refinement · 1m
-optional execution timing.
+Short-term defaults (`TIMEFRAMES=1m,15m,1h,4h,1d`): **1D** decides whether the pair is in an uptrend at all,
+**4H** is the primary trend, **1H** confirms, **15m** times the entry. 1m is the base stream every higher
+timeframe is built from. Higher-timeframe values are read from the newest candle that had **closed** at the 15m
+decision time (`signals/bars.align`), never from a forming candle.
 
-## Scoring (maximum 100)
+## Strategies (versioned)
+
+Both are long-only and share a trend filter: 1D close above EMA50; 4H EMA20 above EMA50 and 4H close above EMA50;
+1H close above EMA50; BTC 4H close above its EMA50 (no new longs while BTC is falling).
+
+**Trend pullback 1.0.0** adds: a 15m low within 0.3% of the 15m EMA20 in the last 6 bars; 15m close back above
+EMA20; 15m RSI dipped below 45 in the last 6 bars and now crosses back above 50; volume at least its 20-bar
+average; close no more than 1 ATR above EMA20.
+
+**Range breakout 1.0.0** adds: 15m close above the highest high of the previous 48 bars (12 hours); volume at
+least 1.5× its average; close in the top 30% of the bar's range; close no more than 2.5 ATR above EMA20.
+
+Every signal carries the reasons behind it (the actual indicator values). Changing any rule or number makes a
+new version; the `strategies` table stores name, version, rules and parameters.
+
+## Exit plans
+
+Percent of the entry price (`signals/exits.py`): a stop, up to five take-profits each selling a share of the
+position, the stop moved to the entry after TP1, an optional trailing stop for the remainder, and a maximum
+holding time. Presets: *quick* (stop 3%, +3% / +6%, trail 2.5%, 48 h), *standard* (stop 5%, +5% / +10%, trail 4%,
+48 h), *patient* (stop 10%, +5% / +12%, trail 6%, 168 h). The size always follows from the risk per trade, so the
+patient preset trades a smaller position. The backtester's walk-forward mode is the intended way to choose the
+percentages.
+
+## Scoring (phase 4 design)
+
 
 | Component | Points |
 | --- | --- |
@@ -55,7 +83,7 @@ not a probability of winning,** and the UI will say so wherever a score appears.
 ## Signal types
 
 - **BUY:** bullish trend and structure, positive momentum, acceptable volume, a valid entry zone, risk/reward at
-  or above the configured minimum, and approval from the risk engine (Phase 3).
+  or above the configured minimum, and approval from the risk engine (`risk/sizing.py`, already implemented).
 - **SELL:** in Spot mode, exit or reduce an existing holding, triggered by explicit exit or invalidation rules.
   Never presented as opening a short.
 - **WAIT:** insufficient confirmation, conflicting timeframes, poor entry, unacceptable risk/reward, or stale or
@@ -80,7 +108,7 @@ WAIT → CANDIDATE → ACTIVE → TRIGGERED → TP1 → TP2 → TP3 → COMPLETE
 - Price-driven transitions (TRIGGERED, TP1–3, STOPPED) use closed 1m candles; when one candle touches both stop and
   target, the stop is assumed first (conservative).
 
-## Tests required before Phase 2 is called complete
+## Tests required before this work is called complete
 
 - Indicator reference tests, including warm-up behaviour.
 - Scoring tests with fixed candle sets for each band boundary.

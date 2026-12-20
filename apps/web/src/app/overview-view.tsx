@@ -6,8 +6,8 @@ import { IntegrityMatrix } from "@/components/IntegrityMatrix";
 import { useLiveData } from "@/components/LiveData";
 import { PageHeader } from "@/components/PageHeader";
 import { Empty, ErrorNote, Loading } from "@/components/States";
-import { ago, compactNumber, direction, percent, price, secondsSince } from "@/lib/format";
-import type { ScannerRun, Ticker } from "@/lib/types";
+import { ago, compactNumber, direction, percent, price, secondsSince, usdt } from "@/lib/format";
+import type { RiskStatus, ScannerRun, Ticker } from "@/lib/types";
 import { useApi, useNow } from "@/lib/useApi";
 
 function Movers({ title, rows }: { title: string; rows: Ticker[] }) {
@@ -37,14 +37,48 @@ function Movers({ title, rows }: { title: string; rows: Ticker[] }) {
 }
 
 const LATER = [
-  { what: "Active signals and recent signals", phase: 2 },
-  { what: "Watchlist", phase: 2 },
-  { what: "Signal performance", phase: 4 },
-  { what: "Risk status", phase: 3 },
+  { what: "Active and recent signals, with Telegram alerts", phase: 4 },
+  { what: "Watchlist", phase: 4 },
+  { what: "Signal performance from paper trading", phase: 4 },
 ];
 
+function RiskSummary() {
+  const risk = useApi<RiskStatus>("risk/status", 30_000);
+  const r = risk.data;
+  if (risk.error) return <p className="mt-3 text-muted">{risk.error}</p>;
+  if (!r) return null;
+  const pnl = Number(r.realized_pnl_today);
+  return (
+    <div className="mt-3 grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <dl className="grid grid-cols-3 gap-x-6 gap-y-2">
+        <div>
+          <dt className="text-muted">Open positions</dt>
+          <dd className="num">{r.open_positions} of {r.settings.max_open_positions}</dd>
+        </div>
+        <div>
+          <dt className="text-muted">Exposure</dt>
+          <dd className="num">{r.exposure_pct ? `${r.exposure_pct}%` : "—"}</dd>
+        </div>
+        <div>
+          <dt className="text-muted">Today (UTC)</dt>
+          <dd className={`num ${pnl > 0 ? "text-up" : pnl < 0 ? "text-down" : ""}`}>{usdt(r.realized_pnl_today)} USDT</dd>
+        </div>
+      </dl>
+      <ul className="space-y-1">
+        {r.alerts.length === 0 ? (
+          <li className="text-muted">No risk alerts.</li>
+        ) : (
+          r.alerts.map((a) => (
+            <li key={a.message} className={a.level === "danger" ? "text-down" : "text-brass"}>{a.message}</li>
+          ))
+        )}
+      </ul>
+    </div>
+  );
+}
+
 export function OverviewView() {
-  const { status, tickers } = useLiveData();
+  const { status, tickers, timeframes } = useLiveData();
   const runs = useApi<ScannerRun[]>("scanner/runs?limit=8", 30_000);
   const now = useNow(5000);
   const list = tickers.data?.tickers ?? [];
@@ -102,7 +136,7 @@ export function OverviewView() {
         </Empty>
       ) : (
         <>
-          <IntegrityMatrix tickers={list} />
+          <IntegrityMatrix tickers={list} timeframes={timeframes} />
           <section aria-labelledby="movers-heading">
             <h2 id="movers-heading" className="heading border-b border-rule pb-2">
               Largest 24-hour moves
@@ -114,6 +148,14 @@ export function OverviewView() {
           </section>
         </>
       )}
+
+      <section aria-labelledby="risk-heading">
+        <div className="flex items-baseline justify-between border-b border-rule pb-2">
+          <h2 id="risk-heading" className="heading">Risk</h2>
+          <Link href="/risk" className="text-muted hover:text-paper">Position size and limits</Link>
+        </div>
+        <RiskSummary />
+      </section>
 
       <section aria-labelledby="runs-heading">
         <h2 id="runs-heading" className="heading border-b border-rule pb-2">

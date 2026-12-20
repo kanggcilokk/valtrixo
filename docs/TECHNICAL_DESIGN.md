@@ -89,7 +89,7 @@ every `FORMING_FLUSH_SECONDS` and never used for confirmed signals.
    base asset (`stablecoin_pair`); manual list (`manual_exclusion`); no 24h ticker; 24h quote volume below
    `UNIVERSE_MIN_QUOTE_VOLUME` (`insufficient_liquidity`); empty or crossed book (`no_order_book`); spread
    above `UNIVERSE_MAX_SPREAD_BPS` (`spread_too_wide`).
-3. Ranked by 24h quote volume. Walking down the ranking, symbols whose first daily kline is younger than
+3. Ranked by 24h quote volume (default universe: 30). Walking down the ranking, symbols whose first daily kline is younger than
    `UNIVERSE_MIN_HISTORY_DAYS` are excluded (`insufficient_history`) until `UNIVERSE_SIZE` are selected;
    the rest are `below_rank_cutoff`.
 4. Listing dates are cached in `assets.listed_at`, so the history check costs one request per symbol, once.
@@ -100,13 +100,13 @@ Spread (bps) = (ask − bid) / ((ask + bid) / 2) × 10,000.
 
 ## 6. Scanner and freshness (`scanner/engine.py`, `scanner/health.py`)
 
-Every minute, 5 seconds after the close, the scanner records a `scanner_runs` row and one `market_snapshots`
-row per universe asset: last price, 24h statistics, bid/ask, spread, rank, and per-timeframe health.
+Every `SCANNER_INTERVAL_MINUTES` (default 5), 5 seconds after the boundary, the scanner records a
+`scanner_runs` row and one `market_snapshots` row per universe asset: last price, 24h statistics, bid/ask, spread, rank, and per-timeframe health.
 
 A timeframe is **stale** when `now − (last_closed_open + interval) > interval × (DATA_STALE_FACTOR − 1) +
 DATA_STALE_GRACE_SECONDS`, and **missing** when no closed candle is stored. An asset is `ok` only when every
 timeframe is ok; `incomplete` if any is missing; `stale` if any is stale; `unavailable` without a ticker.
-Phase 2 will refuse to publish a signal for any asset that is not `ok` (brief: never publish signals based on
+The signal engine (phases 3–4) will refuse to publish a signal for any asset that is not `ok` (brief: never publish signals based on
 stale data).
 
 ## 7. Worker supervision (`worker.py`)
@@ -124,9 +124,10 @@ stale data).
 
 | Mechanism | Detail |
 | --- | --- |
-| Roles | `read` (`API_READ_TOKEN`) and `admin` (`API_ADMIN_TOKEN`), bearer tokens compared in constant time. Admin implies read. |
-| Production guard | Startup fails unless all three secrets are at least 32 characters. |
-| Development | An empty read token opens read endpoints; an empty admin token disables admin endpoints (503). |
+| Roles | `read` (`API_READ_TOKEN`), `write` (`API_WRITE_TOKEN`: journal and risk limits) and `admin` (`API_ADMIN_TOKEN`: scanner control). Bearer tokens compared in constant time; each role includes the ones before it. |
+| Production guard | Startup fails unless the read, admin and ticket secrets are at least 32 characters (and the write token too, when set). |
+| Development | With no tokens at all, read and write endpoints are open; admin endpoints stay disabled (503) without an admin token. |
+| Dashboard edits | The Next.js server holds the write token and forwards journal and risk edits only when `DASHBOARD_BASIC_AUTH` protects the dashboard (or in local development). |
 | WebSockets | `?ticket=` from `POST /api/auth/ws-ticket`: HMAC-SHA256 over `{exp, role}`, default lifetime 60 s. The dashboard server requests it with the read token, so long-lived tokens never reach the browser. |
 | Rate limiting | Sliding 60-second window per client IP (`X-Forwarded-For` only when `API_TRUST_PROXY_HEADERS=true`). In memory, per instance. `/api/health` is exempt. |
 | Input | Symbols must match `^[A-Z0-9]{2,30}$`; timeframes are an enum; limits are bounded. |
