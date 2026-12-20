@@ -25,7 +25,7 @@ from valtrixo.api.schemas import (
     TargetOut,
 )
 from valtrixo.db import trading_repo as trepo
-from valtrixo.db.models import TradingJournal
+from valtrixo.db.models import Signal, TradingJournal
 from valtrixo.risk.journal import compute_stats, initial_risk, r_multiple
 from valtrixo.risk.sizing import CostModel, SymbolRules, plan_long_position
 
@@ -183,6 +183,7 @@ def _entry_out(e: TradingJournal, symbol: str) -> JournalEntryOut:
         symbol=symbol,
         status="closed" if e.exit_time is not None else "open",
         is_paper=e.is_paper,
+        signal_id=e.signal_id,
         entry_time=e.entry_time,
         entry_price=e.entry_price,
         quantity=e.quantity,
@@ -252,7 +253,15 @@ async def create_journal_entry(body: JournalEntryIn, session: SessionDep, _: Wri
     asset = await trepo.asset_by_symbol(session, body.symbol)
     if asset is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"unknown symbol {body.symbol}")
-    values = _check_trade(body.model_dump(exclude={"symbol"}))
+    if body.signal_id is not None:
+        signal = await session.get(Signal, body.signal_id)
+        if signal is None or signal.asset_id != asset.id:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, "signal_id does not match a signal for this pair"
+            )
+        values = _check_trade(body.model_dump(exclude={"symbol"}) | {"strategy_id": signal.strategy_id})
+    else:
+        values = _check_trade(body.model_dump(exclude={"symbol"}))
     entry = await trepo.create_entry(session, {**values, "asset_id": asset.id})
     await session.commit()
     return _entry_out(entry, body.symbol)

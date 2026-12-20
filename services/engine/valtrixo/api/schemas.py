@@ -263,6 +263,7 @@ class JournalEntryIn(BaseModel):
 
     symbol: Annotated[str, Field(pattern=r"^[A-Z0-9]{2,30}$")]
     is_paper: bool = False
+    signal_id: Annotated[int | None, Field(ge=1)] = None  # the Valtrixo signal this trade followed, if any
     entry_time: AwareDatetime
     entry_price: PositiveDecimal
     quantity: PositiveDecimal
@@ -303,6 +304,7 @@ class JournalEntryOut(BaseModel):
     symbol: str
     status: Literal["open", "closed"]
     is_paper: bool
+    signal_id: int | None = None
     entry_time: datetime
     entry_price: DecimalStr
     quantity: DecimalStr

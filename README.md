@@ -1,8 +1,9 @@
 # Valtrixo Trading Intelligence
 
 A personal short-term crypto trading assistant for Binance Spot USDT pairs: clean market data, position sizing,
-a trading journal, strategies with an honest backtester, and an AI analyst that uses your own OpenAI or Claude
-key. Every idea, rule-based or AI, has to prove itself before it is trusted.
+a trading journal, strategies with an honest backtester, live signals followed as paper trades with Telegram
+alerts, and an AI analyst that uses your own OpenAI or Claude key. Every idea, rule-based or AI, has to prove
+itself before it is trusted.
 
 **Manual execution only.** Valtrixo reads public market data. It holds no exchange keys, never places orders
 and never requests withdrawal permissions. A signal score or an AI confidence is never a probability of winning.
@@ -14,12 +15,13 @@ and never requests withdrawal permissions. A signal score or an AI confidence is
 | 1 | Market data foundation: Binance REST + WebSocket ingestion, validation, multi-timeframe candles, dynamic universe, always-on scanner, schema, API, dashboard | **Complete** |
 | 2 | Position sizing (fees, slippage, spread, exchange rules, exposure and daily-loss limits) and trading journal (P/L, R, win rate, expectancy) | **Complete** |
 | 3 | Indicators, two short-term strategies with percent-based exits, backtester with grid / out-of-sample / walk-forward, AI analyst (OpenAI or Claude, your key) with rule checks and a track record | **Complete** ([SIGNAL_ENGINE.md](docs/SIGNAL_ENGINE.md), [BACKTESTING_METHODOLOGY.md](docs/BACKTESTING_METHODOLOGY.md), [AI_ANALYST.md](docs/AI_ANALYST.md)) |
-| 4 | Live signals, paper trading, Telegram alerts, signals page | Next |
+| 3b | Strategy v2: ATR and structure stops, targets in R, results before costs, holdout, four new strategies (1H pullback, mean reversion, candle patterns), candle pattern report | **Complete** |
+| 4 | Live signals on closed candles, paper trades with the backtester's rules, Telegram alerts, AI second opinion, Trading signals page | **Complete** ([SIGNAL_ENGINE.md](docs/SIGNAL_ENGINE.md)) |
 | 5 | One app with the Porto portfolio dashboard | Planned |
 
 Why this order, and the verification for each phase: [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md).
 
-The system has not yet run against live Binance, data.binance.vision, OpenAI or Anthropic: the build
+The system has not yet run against live Binance, data.binance.vision, OpenAI, Anthropic or Telegram: the build
 environment had no network access to them. Run the live test suite (below) from a permitted location first,
 and your first real backtest and AI request from the server.
 
@@ -31,7 +33,8 @@ Binance (read-only) ──▶ worker ──▶ PostgreSQL ◀── API ◀─�
                          └─ scan every 5 min      └─ WebSocket (signed ticket) from the browser
 ```
 Only the worker talks to Binance, so scanning continues when nobody has the dashboard open. The worker also runs
-queued backtests and scores AI predictions; the API calls the AI provider when you ask. Defaults: 30 most liquid
+queued backtests, turns each closed 15m candle into live signals and paper trades, sends Telegram alerts and
+scores AI predictions; the API calls the AI provider when you ask. Defaults: 30 most liquid
 USDT pairs; 15m, 1H, 4H and 1D candles (1m is the base stream, kept two days).
 
 ## Quick start (local)
@@ -84,7 +87,7 @@ localhost); they are skipped if it is unreachable.
 - [RISK_MANAGEMENT.md](docs/RISK_MANAGEMENT.md): position sizing and journal formulas with worked examples
 - [DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md): tables, constraints, retention, capacity
 - [API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md): endpoints, roles, errors, WebSocket protocol
-- [SIGNAL_ENGINE.md](docs/SIGNAL_ENGINE.md): indicators, strategies, exit plans, phase 4 signal design
+- [SIGNAL_ENGINE.md](docs/SIGNAL_ENGINE.md): indicators, strategies, exit plans, live signals, paper trading, alerts
 - [BACKTESTING_METHODOLOGY.md](docs/BACKTESTING_METHODOLOGY.md): data, fill rules, choosing percentages, metrics
 - [AI_ANALYST.md](docs/AI_ANALYST.md): connecting OpenAI or Claude, what is sent, checks, scoring, security
 - [DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md): single VPS (recommended) or Render + Supabase + Vercel

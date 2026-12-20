@@ -276,6 +276,19 @@ class Signal(Base):
     data_as_of: Mapped[datetime] = _ts(nullable=False)  # close time of the newest candle used
     created_at: Mapped[datetime] = _created()
     expires_at: Mapped[datetime] = _ts(nullable=False)
+    # Phase 4: every live signal is followed like a paper trade, with the backtester's fill and exit rules.
+    exit_plan: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    position: Mapped[dict[str, Any] | None] = mapped_column(JSONB)  # serialised backtest.positions.Position
+    sizing: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    paper_journal_id: Mapped[int | None] = mapped_column(
+        ForeignKey("trading_journal.id", ondelete="SET NULL")
+    )
+    ai_prediction_id: Mapped[int | None] = mapped_column(ForeignKey("ai_predictions.id", ondelete="SET NULL"))
+    result_r: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
+    result_pct: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
+    closed_at: Mapped[datetime | None] = _ts()
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
@@ -541,3 +554,51 @@ class AIPrediction(Base):
         Index("ix_ai_predictions_created", text("created_at DESC")),
         Index("ix_ai_predictions_outcome_status", "outcome", "status"),
     )
+
+
+# ---------------------------------------------------------------------------------- live signals (phase 4)
+class LiveStrategy(Base):
+    """Which strategies run on live candles, with which exit plan, and what happens on a signal."""
+
+    __tablename__ = "live_strategies"
+
+    strategy_key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    exit_plan: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    paper_trading: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    ai_second_opinion: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    alerts: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class AlertSettings(Base):
+    """Telegram alerts. The bot token is encrypted like the AI keys and never returned by the API."""
+
+    __tablename__ = "alert_settings"
+
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    telegram_token_encrypted: Mapped[str | None] = mapped_column(Text)
+    telegram_token_hint: Mapped[str | None] = mapped_column(String(8))
+    telegram_chat_id: Mapped[str | None] = mapped_column(String(40))
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    notify_signals: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    notify_exits: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (CheckConstraint("id = 1", name="singleton"),)
+
+
+class SignalEngineState(Base):
+    __tablename__ = "signal_engine_state"
+
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    last_bar_open: Mapped[datetime | None] = _ts()  # newest 15m bar fully processed
+    last_run_at: Mapped[datetime | None] = _ts()
+    last_error: Mapped[str | None] = mapped_column(Text)
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+
+    __table_args__ = (CheckConstraint("id = 1", name="singleton"),)

@@ -1,4 +1,5 @@
-"""Always-on worker process: supervises the market-data engine and scanner, and runs queued backtests.
+"""Always-on worker process: supervises the market-data engine and scanner, runs queued backtests, turns
+closed candles into live signals and paper trades, and scores AI predictions.
 
 The worker runs independently of the dashboard. Control is database-mediated: the API writes the
 desired state (``scanner_state.desired_state``); the worker polls it, starts or stops the engine, and
@@ -18,7 +19,8 @@ import socket
 from datetime import UTC, datetime
 from typing import Any
 
-from valtrixo.ai.service import score_pending
+from valtrixo.ai.providers import AIClient
+from valtrixo.ai.service import provider_config, score_pending
 from valtrixo.backtest.jobs import BacktestJobs
 from valtrixo.core.config import Settings, get_settings
 from valtrixo.core.logging import configure_logging, ctx
@@ -28,6 +30,7 @@ from valtrixo.db import trading_repo as trepo
 from valtrixo.db.session import create_engine, session_factory
 from valtrixo.market.binance_rest import BinanceBannedError, BinanceRestClient, BinanceRestrictedLocationError
 from valtrixo.market.rate_limit import WeightLimiter
+from valtrixo.paper.live import SignalEngine
 from valtrixo.scanner.engine import MarketDataEngine
 
 log = logging.getLogger("valtrixo.worker")
@@ -48,6 +51,9 @@ class Supervisor:
         self._failures = 0
         self._stop = asyncio.Event()
         self.jobs = BacktestJobs(settings, self.sessions)
+        self.signals = SignalEngine(
+            settings, self.sessions, ai_client_factory=lambda: AIClient(provider_config(settings))
+        )
 
     def request_shutdown(self) -> None:
         self._stop.set()
@@ -157,6 +163,10 @@ class Supervisor:
                         await self.jobs.tick()  # backtests run whether or not the scanner is on
                     except Exception:
                         log.exception("worker.backtest_tick_failed")
+                    try:
+                        await self.signals.tick()  # live signals and paper trades on each closed 15m candle
+                    except Exception:
+                        log.exception("worker.signals_tick_failed")
                     if loop.time() - last_ai_score >= 300:
                         last_ai_score = loop.time()
                         await self._score_ai()

@@ -12,8 +12,11 @@ import type {
   Asset,
   BacktestDetail,
   BacktestMetrics,
+  BacktestReport,
   BacktestRunSummary,
   ExitPlan,
+  PatternRow,
+  StopMode,
   StrategiesResponse,
 } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
@@ -32,7 +35,17 @@ const MODES: Record<string, { label: string; help: string }> = {
     label: "Walk-forward (most honest)",
     help: "Repeatedly chooses on past slices and trades the next one. Every reported trade used settings picked before it.",
   },
+  pattern_report: {
+    label: "Candle pattern report",
+    help: "No trading. Counts every 1H candle pattern and checks how often the price rose by the target before it fell by the same amount, compared with entering at any hour.",
+  },
 };
+const STOP_MODES: Record<StopMode, string> = {
+  pct: "Fixed %",
+  atr: "ATR multiple",
+  structure: "Below the setup's low",
+};
+const HOLDOUT_DAYS = 182;
 const EXIT_LABELS: Record<string, string> = {
   stop: "Stop loss",
   breakeven: "Stop at entry after TP1",
@@ -87,6 +100,9 @@ interface Draft {
   end: string;
   mode: string;
   preset: string;
+  stopMode: StopMode;
+  atr: string;
+  inR: boolean;
   stop: string;
   tp1: string;
   tp1Sell: string;
@@ -104,33 +120,74 @@ interface Draft {
   gridTp1: string;
   gridTrail: string;
   gridHold: string;
+  gridStopMode: StopMode;
+  gridAtr: string;
+  gridTp1R: string;
+  holdout: boolean;
+  barrier: string;
+  horizon: string;
 }
 
-function planToDraft(p: ExitPlan): Partial<Draft> {
+type PlanFields = Pick<Draft, "stopMode" | "atr" | "inR" | "stop" | "tp1" | "tp1Sell" | "tp2" | "tp2Sell" | "trail" | "hold">;
+
+function planToDraft(p: ExitPlan): PlanFields {
   const pc = (x: number) => String(+(x * 100).toFixed(4));
+  const target = (x: number) => (p.targets_in_r ? String(+x.toFixed(4)) : pc(x));
   return {
+    stopMode: p.stop_mode ?? "pct",
+    atr: String(p.atr_mult ?? 2),
+    inR: Boolean(p.targets_in_r),
     stop: pc(p.stop_pct),
-    tp1: p.take_profits[0] ? pc(p.take_profits[0].pct) : "",
+    tp1: p.take_profits[0] ? target(p.take_profits[0].pct) : "",
     tp1Sell: p.take_profits[0] ? pc(p.take_profits[0].fraction) : "",
-    tp2: p.take_profits[1] ? pc(p.take_profits[1].pct) : "",
+    tp2: p.take_profits[1] ? target(p.take_profits[1].pct) : "",
     tp2Sell: p.take_profits[1] ? pc(p.take_profits[1].fraction) : "",
     trail: p.trail_pct ? pc(p.trail_pct) : "",
     hold: String(p.max_hold_hours),
   };
 }
 
+/** Switch targets between % and R, converting with the % stop (1R = the stop distance). */
+function toUnit<T extends PlanFields>(x: T, inR: boolean): T {
+  if (inR === x.inR) return x;
+  const stop = Number(x.stop.replace(",", ".")) || 5;
+  const conv = (v: string) => {
+    const n = Number(v.replace(",", "."));
+    if (!v.trim() || !Number.isFinite(n)) return v;
+    return String(+(inR ? n / stop : n * stop).toFixed(2));
+  };
+  return { ...x, inR, tp1: conv(x.tp1), tp2: conv(x.tp2) };
+}
+
+/** Readable exit plan, matching the engine's own label. */
+function planLabel(p: ExitPlan): string {
+  const pc = (x: number) => `${+(x * 100).toFixed(2)}%`;
+  const stop =
+    p.stop_mode === "atr"
+      ? `stop ${p.atr_mult ?? 2}× ATR`
+      : p.stop_mode === "structure"
+        ? "stop below the setup's low"
+        : `stop −${pc(p.stop_pct)}`;
+  const tps = p.take_profits
+    .map((t) => `${p.targets_in_r ? `+${+t.pct.toFixed(2)}R` : `+${pc(t.pct)}`} sell ${pc(t.fraction)}`)
+    .join(", ");
+  return `${stop}${tps ? `, ${tps}` : ""}${p.trail_pct ? `, trail ${pc(p.trail_pct)}` : ""}, max ${p.max_hold_hours} h`;
+}
+
 function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: number) => void }) {
   const params = useSearchParams();
   const assets = useApi<Asset[]>("market/assets?universe_only=true");
   const today = new Date();
+  const defaultPreset = (key: string) => meta.strategies.find((s) => s.key === key)?.default_preset ?? "standard";
+  const firstStrategy = params.get("strategy") ?? meta.strategies[0]?.key ?? "pullback";
   const [d, setD] = useState<Draft>(() => ({
-    strategy: params.get("strategy") ?? meta.strategies[0]?.key ?? "pullback",
+    strategy: firstStrategy,
     symbols: "BTCUSDT, ETHUSDT, SOLUSDT, BNBUSDT, XRPUSDT",
     start: isoDay(new Date(today.getTime() - 365 * 86_400_000)),
     end: isoDay(new Date(today.getTime() - 86_400_000)),
     mode: "historical",
-    preset: "standard",
-    ...(planToDraft(meta.presets.standard) as Required<Pick<Draft, "stop" | "tp1" | "tp1Sell" | "tp2" | "tp2Sell" | "trail" | "hold">>),
+    preset: "default",
+    ...planToDraft(meta.presets[defaultPreset(firstStrategy)] ?? meta.presets.standard),
     equity: "1000",
     risk: "1",
     positions: "3",
@@ -141,15 +198,32 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
     gridTp1: (meta.default_grid.tp1_pcts ?? []).map((x) => (x === null ? "none" : +(x * 100).toFixed(2))).join(", "),
     gridTrail: (meta.default_grid.trail_pcts ?? []).map((x) => (x === null ? "none" : +(x * 100).toFixed(2))).join(", "),
     gridHold: (meta.default_grid.max_hold_hours ?? []).join(", "),
+    gridStopMode: "pct",
+    gridAtr: (meta.default_grid.atr_mults ?? [1.5, 2, 3]).join(", "),
+    gridTp1R: (meta.default_grid.tp1_rs ?? [1, 1.5, 2]).join(", "),
+    holdout: true,
+    barrier: "2",
+    horizon: "48",
   }));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const set = (k: keyof Draft) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setD((x) => ({ ...x, [k]: e.target.value }));
 
+  const resolved = (preset: string, strategy: string) => (preset === "default" ? defaultPreset(strategy) : preset);
   const choosePreset = (key: string) => {
-    setD((x) => ({ ...x, preset: key, ...(key !== "custom" && meta.presets[key] ? planToDraft(meta.presets[key]) : {}) }));
+    setD((x) => {
+      const plan = meta.presets[resolved(key, x.strategy)];
+      return { ...x, preset: key, ...(key !== "custom" && plan ? planToDraft(plan) : {}) };
+    });
   };
+  const chooseStrategy = (key: string) => {
+    setD((x) => {
+      const plan = x.preset === "default" ? meta.presets[defaultPreset(key)] : undefined;
+      return { ...x, strategy: key, ...(plan ? planToDraft(plan) : {}) };
+    });
+  };
+  const presetLabel = d.preset === "custom" ? null : (meta.preset_labels?.[resolved(d.preset, d.strategy)] ?? null);
 
   const submit = async () => {
     setError(null);
@@ -159,7 +233,7 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
       [d.tp2, d.tp2Sell],
     ]
       .filter(([p]) => p.trim())
-      .map(([p, f]) => ({ pct: num(p) / 100, fraction: num(f) / 100 }));
+      .map(([p, f]) => ({ pct: d.inR ? num(p) : num(p) / 100, fraction: num(f) / 100 }));
     const body: Record<string, unknown> = {
       strategy: d.strategy,
       symbols,
@@ -178,20 +252,29 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
     if (d.preset === "custom") {
       body.preset = null;
       body.exit_plan = {
-        stop_pct: num(d.stop) / 100,
+        stop_pct: d.stopMode === "pct" ? num(d.stop) / 100 : 0.05,
         take_profits: tps,
         trail_pct: d.trail.trim() ? num(d.trail) / 100 : null,
         breakeven_after_tp1: true,
         max_hold_hours: num(d.hold),
+        stop_mode: d.stopMode,
+        atr_mult: num(d.atr) || 2,
+        targets_in_r: d.inR,
       };
     } else body.preset = d.preset;
-    if (d.mode !== "historical") {
+    if (d.mode === "pattern_report") {
+      body.options = { barrier_pct: num(d.barrier), horizon_hours: num(d.horizon) };
+    } else if (d.mode !== "historical") {
+      const pcts = (v: string) => list(v).map((x) => (x === null ? null : x / 100));
       body.grid = {
-        stop_pcts: list(d.gridStops).map((x) => (x === null ? null : x / 100)),
-        tp1_pcts: list(d.gridTp1).map((x) => (x === null ? null : x / 100)),
-        trail_pcts: list(d.gridTrail).map((x) => (x === null ? null : x / 100)),
+        stop_mode: d.gridStopMode,
+        trail_pcts: pcts(d.gridTrail),
         max_hold_hours: list(d.gridHold),
+        ...(d.gridStopMode === "pct"
+          ? { stop_pcts: pcts(d.gridStops), tp1_pcts: pcts(d.gridTp1) }
+          : { atr_mults: list(d.gridAtr), tp1_rs: list(d.gridTp1R) }),
       };
+      if (d.holdout) body.options = { holdout_days: HOLDOUT_DAYS };
     }
     setBusy(true);
     try {
@@ -214,9 +297,14 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
       }}
     >
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="block">
+        <label className={`block ${d.mode === "pattern_report" ? "opacity-50" : ""}`}>
           <span className="block text-muted">Strategy</span>
-          <select value={d.strategy} onChange={set("strategy")} className={select}>
+          <select
+            value={d.strategy}
+            onChange={(e) => chooseStrategy(e.target.value)}
+            className={select}
+            disabled={d.mode === "pattern_report"}
+          >
             {meta.strategies.map((s) => (
               <option key={s.key} value={s.key}>
                 {s.name} v{s.version}
@@ -253,42 +341,132 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
         <Field label="To" type="date" value={d.end} onChange={set("end")} />
       </div>
 
-      <fieldset className="space-y-3">
-        <legend className="font-semibold">{d.mode === "historical" ? "Exit plan" : "Exit plan if no combination qualifies"}</legend>
-        <div className="flex flex-wrap gap-2">
-          {[...Object.keys(meta.presets), "custom"].map((k) => (
-            <button
-              key={k}
-              type="button"
-              aria-pressed={d.preset === k}
-              onClick={() => choosePreset(k)}
-              className={`rounded-sm border px-2.5 py-1 capitalize ${d.preset === k ? "border-paper text-paper" : "border-rule-strong text-muted hover:text-paper"}`}
-            >
-              {k}
-            </button>
-          ))}
-        </div>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Field label="Stop" suffix="%" value={d.stop} onChange={set("stop")} disabled={d.preset !== "custom"} />
-          <Field label="TP1" suffix="%" value={d.tp1} onChange={set("tp1")} disabled={d.preset !== "custom"} />
-          <Field label="Sell at TP1" suffix="%" value={d.tp1Sell} onChange={set("tp1Sell")} disabled={d.preset !== "custom"} />
-          <Field label="TP2" suffix="%" value={d.tp2} onChange={set("tp2")} disabled={d.preset !== "custom"} />
-          <Field label="Sell at TP2" suffix="%" value={d.tp2Sell} onChange={set("tp2Sell")} disabled={d.preset !== "custom"} />
-          <Field label="Trail the rest" suffix="%" value={d.trail} onChange={set("trail")} disabled={d.preset !== "custom"} placeholder="off" />
-          <Field label="Hold at most" suffix="h" value={d.hold} onChange={set("hold")} disabled={d.preset !== "custom"} />
-        </div>
-        <p className="text-xs text-faint">After TP1 fills, the stop moves to the entry price.</p>
-      </fieldset>
-
-      {d.mode !== "historical" ? (
+      {d.mode === "pattern_report" ? (
         <fieldset className="space-y-3">
-          <legend className="font-semibold">Percentages to try</legend>
+          <legend className="font-semibold">What counts as a win</legend>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Up or down by" suffix="%" value={d.barrier} onChange={set("barrier")} hint="Whichever comes first." />
+            <Field label="Within" suffix="h" value={d.horizon} onChange={set("horizon")} />
+          </div>
+          <p className="text-xs text-faint">Fees, slippage and spread below are taken off every result.</p>
+        </fieldset>
+      ) : (
+        <fieldset className="space-y-3">
+          <legend className="font-semibold">{d.mode === "historical" ? "Exit plan" : "Exit plan if no combination qualifies"}</legend>
+          <div className="flex flex-wrap gap-2">
+            {["default", ...Object.keys(meta.presets), "custom"].map((k) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={d.preset === k}
+                onClick={() => choosePreset(k)}
+                className={`rounded-sm border px-2.5 py-1 capitalize ${d.preset === k ? "border-paper text-paper" : "border-rule-strong text-muted hover:text-paper"}`}
+              >
+                {k === "default" ? "Strategy's own" : k === "atr" ? "ATR" : k}
+              </button>
+            ))}
+          </div>
+          {presetLabel ? <p className="text-muted">{presetLabel}</p> : null}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <label className="col-span-2 block">
+              <span className="block text-muted">Stop placed by</span>
+              <select
+                value={d.stopMode}
+                onChange={(e) => {
+                  const mode = e.target.value as StopMode;
+                  setD((x) => ({ ...toUnit(x, mode !== "pct" || x.inR), stopMode: mode }));
+                }}
+                className={select}
+                disabled={d.preset !== "custom"}
+              >
+                {Object.entries(STOP_MODES).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {d.stopMode === "pct" ? (
+              <Field label="Stop" suffix="%" value={d.stop} onChange={set("stop")} disabled={d.preset !== "custom"} />
+            ) : d.stopMode === "atr" ? (
+              <Field label="ATR multiple" suffix="×" value={d.atr} onChange={set("atr")} disabled={d.preset !== "custom"} />
+            ) : (
+              <div />
+            )}
+            <label className="block">
+              <span className="block text-muted">Targets in</span>
+              <select
+                value={d.inR ? "r" : "pct"}
+                onChange={(e) => setD((x) => toUnit(x, e.target.value === "r"))}
+                className={select}
+                disabled={d.preset !== "custom"}
+              >
+                <option value="pct">Percent</option>
+                <option value="r">R</option>
+              </select>
+            </label>
+            <Field label="TP1" suffix={d.inR ? "R" : "%"} value={d.tp1} onChange={set("tp1")} disabled={d.preset !== "custom"} />
+            <Field label="Sell at TP1" suffix="%" value={d.tp1Sell} onChange={set("tp1Sell")} disabled={d.preset !== "custom"} />
+            <Field label="TP2" suffix={d.inR ? "R" : "%"} value={d.tp2} onChange={set("tp2")} disabled={d.preset !== "custom"} />
+            <Field label="Sell at TP2" suffix="%" value={d.tp2Sell} onChange={set("tp2Sell")} disabled={d.preset !== "custom"} />
+            <Field label="Trail the rest" suffix="%" value={d.trail} onChange={set("trail")} disabled={d.preset !== "custom"} placeholder="off" />
+            <Field label="Hold at most" suffix="h" value={d.hold} onChange={set("hold")} disabled={d.preset !== "custom"} />
+          </div>
+          <p className="text-xs text-faint">
+            ATR is the average candle range on the strategy&apos;s timeframe, so an ATR stop widens in wild markets. 1R
+            is the distance from entry to stop. After TP1 fills, the stop moves to the entry price.
+          </p>
+        </fieldset>
+      )}
+
+      {d.mode !== "historical" && d.mode !== "pattern_report" ? (
+        <fieldset className="space-y-3">
+          <legend className="font-semibold">Combinations to try</legend>
+          <label className="block">
+            <span className="block text-muted">Stop placed by</span>
+            <select
+              value={d.gridStopMode}
+              onChange={(e) => setD((x) => ({ ...x, gridStopMode: e.target.value as StopMode }))}
+              className={select}
+            >
+              {Object.entries(STOP_MODES).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Stops" suffix="%" value={d.gridStops} onChange={set("gridStops")} />
-            <Field label="TP1" suffix="%" value={d.gridTp1} onChange={set("gridTp1")} hint="TP2 is set to twice TP1." />
+            {d.gridStopMode === "pct" ? (
+              <>
+                <Field label="Stops" suffix="%" value={d.gridStops} onChange={set("gridStops")} />
+                <Field label="TP1" suffix="%" value={d.gridTp1} onChange={set("gridTp1")} hint="TP2 is set to twice TP1." />
+              </>
+            ) : (
+              <>
+                {d.gridStopMode === "atr" ? (
+                  <Field label="ATR multiples" suffix="×" value={d.gridAtr} onChange={set("gridAtr")} />
+                ) : null}
+                <Field label="TP1" suffix="R" value={d.gridTp1R} onChange={set("gridTp1R")} hint="TP2 is set to twice TP1." />
+              </>
+            )}
             <Field label="Trailing" suffix="%" value={d.gridTrail} onChange={set("gridTrail")} hint="'none' for no trailing stop." />
             <Field label="Hold at most" suffix="h" value={d.gridHold} onChange={set("gridHold")} />
           </div>
+          <label className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={d.holdout}
+              onChange={(e) => setD((x) => ({ ...x, holdout: e.target.checked }))}
+            />
+            <span>
+              Keep the last 6 months unseen
+              <span className="block text-xs text-faint">
+                Nothing is chosen on them; the winning plan is tested there once at the end. That is the honest number.
+              </span>
+            </span>
+          </label>
         </fieldset>
       ) : null}
 
@@ -335,8 +513,8 @@ function Headline({ m }: { m: BacktestMetrics }) {
     ["Average hold", fmt(m.avg_hold_hours, " h", 1)],
     ["Avg win / loss", `${signed(m.avg_win_pct).text} / ${signed(m.avg_loss_pct).text}`],
     ["Losses in a row", String(m.max_consecutive_losses)],
-    ["Fees + slippage", `${fmt((m.total_fees ?? 0) + (m.total_slippage ?? 0))} USDT`],
-    ["Sharpe", fmt(m.sharpe)],
+    ["Avg R before costs", fmt(m.expectancy_r_gross), signed(m.expectancy_r_gross, "").cls],
+    ["Costs per trade", m.cost_per_trade_r != null ? `${fmt(m.cost_per_trade_r)} R` : "—"],
   ];
   return (
     <dl className="grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-4">
@@ -350,10 +528,111 @@ function Headline({ m }: { m: BacktestMetrics }) {
   );
 }
 
-function planLabel(p: ExitPlan): string {
-  const pc = (x: number) => `${+(x * 100).toFixed(2)}%`;
-  const tps = p.take_profits.map((t) => `+${pc(t.pct)} sell ${pc(t.fraction)}`).join(", ");
-  return `stop −${pc(p.stop_pct)}${tps ? `, ${tps}` : ""}${p.trail_pct ? `, trail ${pc(p.trail_pct)}` : ""}, max ${p.max_hold_hours} h`;
+function Holdout({ h }: { h: NonNullable<BacktestReport["holdout"]> }) {
+  const m = h.metrics;
+  const ret = signed(m.total_return_pct);
+  const avg = signed(m.expectancy_r, "");
+  return (
+    <div className="border-l-2 border-brass pl-4">
+      <h4 className="font-semibold">Holdout: the last stretch, never used for choosing</h4>
+      <p className="mt-1 text-muted">
+        {day(h.start_ms)} to {day(h.end_ms - 1)} · {h.plan_label}
+      </p>
+      <dl className="num mt-3 grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-5">
+        <div>
+          <dt className="text-muted">Trades</dt>
+          <dd className="text-md">{m.trades ?? "—"}</dd>
+        </div>
+        <div>
+          <dt className="text-muted">Win rate</dt>
+          <dd className="text-md">{fmt(m.win_rate_pct, "%", 1)}</dd>
+        </div>
+        <div>
+          <dt className="text-muted">Average R</dt>
+          <dd className={`text-md ${avg.cls}`}>{fmt(m.expectancy_r)}</dd>
+        </div>
+        <div>
+          <dt className="text-muted">Before costs</dt>
+          <dd className="text-md">{fmt(m.expectancy_r_gross)}</dd>
+        </div>
+        <div>
+          <dt className="text-muted">Result</dt>
+          <dd className={`text-md ${ret.cls}`}>{ret.text}</dd>
+        </div>
+      </dl>
+      {(m.warnings ?? []).map((w) => (
+        <p key={w} className="mt-2 text-brass">
+          {w}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+function PatternReport({ r }: { r: NonNullable<BacktestReport["pattern_report"]> }) {
+  const [context, setContext] = useState<"all" | "uptrend">("all");
+  const rows: PatternRow[] = r.rows.filter((x) => x.context === context);
+  return (
+    <div className="space-y-3">
+      <p className="max-w-prose">{r.how_to_read}</p>
+      <p className="text-muted">
+        Win = +{r.barrier_pct}% before −{r.barrier_pct}% within {r.horizon_hours} h. Costs taken off each result:{" "}
+        {r.round_trip_cost_pct}% per round trip. {r.patterns_found} patterns found.
+      </p>
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Market context">
+        {(["all", "uptrend"] as const).map((c) => (
+          <button
+            key={c}
+            type="button"
+            aria-pressed={context === c}
+            onClick={() => setContext(c)}
+            className={`rounded-sm border px-2.5 py-1 ${context === c ? "border-paper text-paper" : "border-rule-strong text-muted hover:text-paper"}`}
+          >
+            {c === "all" ? "Any market" : "Only in an uptrend (1D and 4H)"}
+          </button>
+        ))}
+      </div>
+      <div className="overflow-x-auto">
+        <table className="grid-table">
+          <thead>
+            <tr>
+              <th>Pattern</th>
+              <th className="r">Seen</th>
+              <th className="r">Up first</th>
+              <th className="r">Down first</th>
+              <th className="r">Neither</th>
+              <th className="r">vs any hour</th>
+              <th className="r">Avg after costs</th>
+              <th className="r">Avg 24h move</th>
+            </tr>
+          </thead>
+          <tbody className="num">
+            {rows.map((x) => {
+              const edge = signed(x.edge_vs_baseline_pp, " pp");
+              const net = signed(x.avg_result_after_costs_pct);
+              const baseline = x.pattern.includes("baseline");
+              return (
+                <tr key={`${x.pattern}-${x.context}`} className={baseline ? "text-muted" : ""}>
+                  <td>{x.pattern}</td>
+                  <td className="r">{x.count}</td>
+                  <td className="r">{fmt(x.up_first_pct, "%", 1)}</td>
+                  <td className="r">{fmt(x.down_first_pct, "%", 1)}</td>
+                  <td className="r">{fmt(x.timeout_pct, "%", 1)}</td>
+                  <td className={`r ${baseline ? "" : edge.cls}`}>{baseline ? "—" : edge.text}</td>
+                  <td className={`r ${net.cls}`}>{net.text}</td>
+                  <td className="r">{signed(x.avg_24h_move_pct).text}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-xs text-faint">
+        Fewer than about 100 sightings is too few to judge. A few points above &ldquo;any hour&rdquo; can still lose
+        money once costs are taken off; the &ldquo;avg after costs&rdquo; column is the one that pays.
+      </p>
+    </div>
+  );
 }
 
 function SettingsUsed({ c }: { c: NonNullable<BacktestDetail["report"]>["config"] }) {
@@ -417,6 +696,7 @@ function Detail({ id }: { id: number }) {
   const rep = r.report ?? {};
   const equity = Number((r.parameters.risk as Record<string, number> | undefined)?.initial_equity ?? 1000);
   const trades = allTrades ? r.trades : r.trades.slice(-50).reverse();
+  const warnings = m.warnings ?? []; // a pattern report has no trade metrics
 
   return (
     <div className="space-y-8">
@@ -429,9 +709,9 @@ function Detail({ id }: { id: number }) {
           {rep.chosen_label ? ` · chosen: ${rep.chosen_label}` : ""}
         </p>
       </div>
-      {[...m.warnings, ...(rep.notes ?? [])].length ? (
+      {[...warnings, ...(rep.notes ?? [])].length ? (
         <div className="space-y-1">
-          {m.warnings.map((w) => (
+          {warnings.map((w) => (
             <Message key={w} tone="warn">
               {w}
             </Message>
@@ -443,6 +723,37 @@ function Detail({ id }: { id: number }) {
           ))}
         </div>
       ) : null}
+      {rep.pattern_report ? <PatternReport r={rep.pattern_report} /> : null}
+      {r.mode !== "pattern_report" ? (
+        <TradeResults
+          r={r}
+          m={m}
+          equity={equity}
+          trades={trades}
+          allTrades={allTrades}
+          onToggle={() => setAllTrades((x) => !x)}
+        />
+      ) : null}
+      <p className="text-xs text-faint">
+        Data fingerprint {r.data_fingerprint?.slice(0, 16)}… · fills at the next 15m open with slippage and half
+        the spread; if a candle touches both the stop and a target, the stop is assumed first.
+      </p>
+    </div>
+  );
+}
+
+function TradeResults({ r, m, equity, trades, allTrades, onToggle }: {
+  r: BacktestDetail;
+  m: BacktestMetrics;
+  equity: number;
+  trades: BacktestDetail["trades"];
+  allTrades: boolean;
+  onToggle: () => void;
+}) {
+  const rep = r.report ?? {};
+  return (
+    <>
+      {rep.holdout ? <Holdout h={rep.holdout} /> : null}
       <SettingsUsed c={rep.config} />
       <Headline m={m} />
       {m.trades > 0 && r.equity_curve.length ? <EquityChart points={r.equity_curve} start={equity} /> : null}
@@ -568,7 +879,7 @@ function Detail({ id }: { id: number }) {
             Trades {allTrades ? `(first ${r.trades.length} of ${r.trades_total})` : `(latest ${trades.length} of ${r.trades_total})`}
           </h4>
           {r.trades.length > 50 ? (
-            <button type="button" className="text-muted underline underline-offset-4 hover:text-paper" onClick={() => setAllTrades((x) => !x)}>
+            <button type="button" className="text-muted underline underline-offset-4 hover:text-paper" onClick={onToggle}>
               {allTrades ? "Show latest 50" : "Show more"}
             </button>
           ) : null}
@@ -612,11 +923,7 @@ function Detail({ id }: { id: number }) {
           </table>
         </div>
       </div>
-      <p className="text-xs text-faint">
-        Data fingerprint {r.data_fingerprint?.slice(0, 16)}… · fills at the next 15m open with slippage and half
-        the spread; if a candle touches both the stop and a target, the stop is assumed first.
-      </p>
-    </div>
+    </>
   );
 }
 
@@ -664,7 +971,7 @@ function Runs({ runs, selected, onSelect, onDeleted }: {
                 <td className={r.status === "failed" ? "text-down" : r.status === "completed" ? "" : "text-brass"}>
                   {r.status === "running" ? r.progress ?? "Running" : r.status}
                 </td>
-                <td className="r">{r.headline?.trades ?? "—"}</td>
+                <td className="r">{r.mode === "pattern_report" ? "—" : (r.headline?.trades ?? "—")}</td>
                 <td className={`r ${ret.cls}`}>{ret.text}</td>
                 <td className="r">{fmt(r.headline?.expectancy_r)}</td>
                 <td className="r">

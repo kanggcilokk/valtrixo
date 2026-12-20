@@ -262,12 +262,18 @@ export interface JournalList {
 }
 
 // ------------------------------------------------------------------------------------ backtesting
+export type StopMode = "pct" | "atr" | "structure";
+
 export interface ExitPlan {
   stop_pct: number;
+  /** pct targets above the entry, or R multiples when targets_in_r */
   take_profits: { pct: number; fraction: number }[];
   trail_pct: number | null;
   breakeven_after_tp1: boolean;
   max_hold_hours: number;
+  stop_mode?: StopMode;
+  atr_mult?: number;
+  targets_in_r?: boolean;
 }
 
 export interface StrategyInfo {
@@ -278,12 +284,13 @@ export interface StrategyInfo {
   rules: string[];
   params: Record<string, number>;
   entry_timeframe: string;
-  context_timeframes: string[];
+  default_preset: string;
 }
 
 export interface StrategiesResponse {
   strategies: StrategyInfo[];
   presets: Record<string, ExitPlan>;
+  preset_labels: Record<string, string>;
   default_grid: Record<string, (number | null)[]>;
   modes: string[];
   warmup_days: number;
@@ -339,6 +346,11 @@ export type BacktestMetrics = BacktestHeadline & {
   total_fees: number | null;
   total_slippage: number | null;
   costs_pct_of_gross_profit: number | null;
+  expectancy_r_gross?: number | null;
+  profit_factor_gross?: number | null;
+  cost_per_trade_r?: number | null;
+  net_profit_gross_approx?: number | null;
+  patterns_found?: number;
   target_hit_rate_pct: Record<string, number | null>;
   exit_reasons: Record<string, number>;
   skipped_signals: Record<string, number>;
@@ -369,8 +381,34 @@ export interface BacktestTradeRow {
   };
 }
 
+export interface PatternRow {
+  pattern: string;
+  context: "all" | "uptrend";
+  count: number;
+  up_first_pct: number | null;
+  down_first_pct: number | null;
+  timeout_pct: number | null;
+  avg_result_after_costs_pct: number | null;
+  avg_24h_move_pct: number | null;
+  edge_vs_baseline_pp: number | null;
+}
+
 export interface BacktestReport {
   notes?: string[];
+  pattern_report?: {
+    barrier_pct: number;
+    horizon_hours: number;
+    round_trip_cost_pct: number;
+    patterns_found: number;
+    rows: PatternRow[];
+    how_to_read: string;
+  };
+  holdout?: {
+    start_ms: number;
+    end_ms: number;
+    plan_label: string;
+    metrics: Partial<BacktestMetrics>;
+  };
   chosen_label?: string;
   grid?: { label: string; score: number | null; metrics: Partial<BacktestMetrics> }[];
   folds?: {
@@ -492,4 +530,102 @@ export interface AIModelStats {
 export interface AIPredictionList {
   predictions: AIPrediction[];
   stats: Record<string, AIModelStats>;
+}
+
+// ---------------------------------------------------------------------------------- live signals
+export type SignalState = "ACTIVE" | "TRIGGERED" | "TP1" | "TP2" | "TP3" | "COMPLETED" | "STOPPED" | "EXPIRED" | "CANDIDATE";
+
+export interface SignalSizing {
+  status: "ok" | "blocked";
+  quantity: string;
+  notional: string;
+  risk_amount: string;
+  nominal_capital: boolean;
+  reasons: string[];
+  warnings: string[];
+  targets: { price: string; risk_reward: string }[];
+}
+
+export interface LiveSignal {
+  id: number;
+  symbol: string;
+  strategy: string;
+  strategy_name: string;
+  strategy_version: string;
+  state: SignalState;
+  created_at: string;
+  data_as_of: string;
+  expires_at: string | null;
+  closed_at: string | null;
+  price_at_signal: string | null;
+  entry_price: number | null;
+  stop_loss: string | null;
+  current_stop: number | null;
+  take_profits: string[];
+  risk_reward: string | null;
+  exit_plan: ExitPlan;
+  exit_plan_label: string | null;
+  sizing: SignalSizing | null;
+  explanation: string;
+  timeframe_confirmation: Record<string, boolean | string>;
+  targets_hit: string[];
+  result_r: string | null;
+  result_pct: string | null;
+  paper_journal_id: number | null;
+  ai: { id: number; action: string; status: string; confidence: number | null; summary: string | null; model: string } | null;
+}
+
+export interface SignalStats {
+  signals: number;
+  open: number;
+  closed: number;
+  wins: number;
+  total_r: number;
+  win_rate_pct: number | null;
+  avg_r: number | null;
+}
+
+export interface SignalList {
+  signals: LiveSignal[];
+  stats: Record<string, SignalStats>;
+}
+
+export interface SignalDetail extends LiveSignal {
+  events: { from_state: string | null; to_state: string; occurred_at: string; price: string | null; reason: string }[];
+  indicator_snapshot: Record<string, number | null>;
+}
+
+export interface LiveStrategy {
+  key: string;
+  name: string;
+  version: string;
+  entry_timeframe: string;
+  enabled: boolean;
+  exit_plan: ExitPlan;
+  exit_plan_label: string;
+  paper_trading: boolean;
+  ai_second_opinion: boolean;
+  alerts: boolean;
+}
+
+export interface LiveStrategiesResponse {
+  strategies: LiveStrategy[];
+  presets: Record<string, string>;
+  engine: {
+    last_bar_open: string | null;
+    last_run_at: string | null;
+    last_error: string | null;
+    details: { updated?: number; closed?: number; new_signals?: number; stale?: string[] };
+  };
+}
+
+export interface AlertSettings {
+  telegram_configured: boolean;
+  token_hint: string | null;
+  chat_id: string | null;
+  enabled: boolean;
+  notify_signals: boolean;
+  notify_exits: boolean;
+  encryption_ready: boolean;
+  chat_name?: string;
 }

@@ -20,7 +20,7 @@ log = logging.getLogger("valtrixo.backtest")
 
 WARMUP_DAYS = 70  # the daily EMA50 needs 50 closed days before the first decision
 REGIME_SYMBOL = "BTCUSDT"
-MODES = ("historical", "grid", "out_of_sample", "walk_forward")
+MODES = ("historical", "grid", "out_of_sample", "walk_forward", "pattern_report")
 
 
 @dataclass
@@ -50,13 +50,19 @@ class BacktestRequest:
             raise ValueError("the end date must not be before the start date")
         if (self.end - self.start).days > 3 * 366:
             raise ValueError("a backtest can cover at most three years")
-        if self.exit_plan is None and self.preset not in PRESETS:
-            raise ValueError(f"unknown preset; use one of {', '.join(PRESETS)} or give a custom exit plan")
+        if self.exit_plan is None and self.preset not in (*PRESETS, "default"):
+            raise ValueError(
+                f"unknown preset; use one of {', '.join(PRESETS)}, default or a custom exit plan"
+            )
         self.plan()
         self.config()
 
     def plan(self) -> ExitPlan:
-        return ExitPlan.from_dict(self.exit_plan) if self.exit_plan else PRESETS[self.preset or "standard"]
+        if self.exit_plan:
+            return ExitPlan.from_dict(self.exit_plan)
+        if self.preset == "default":
+            return PRESETS[get_strategy(self.strategy).spec.default_preset]
+        return PRESETS[self.preset or "standard"]
 
     def config(self) -> BacktestConfig:
         start_ms = int(

@@ -151,3 +151,48 @@ def test_cli_run_writes_json(
     data = json.loads(out_file.read_text())
     assert "metrics" in data and "trades" in data
     assert "Win rate" in capsys.readouterr().out
+
+
+def test_new_strategies_holdout_and_pattern_report(archive: BinanceArchive) -> None:
+    for key in ("pullback_1h", "mean_reversion", "candle_trend"):
+        out = execute(req(strategy=key, preset="default"), archive, today=date(2025, 1, 1))
+        assert out["metrics"]["expectancy_r_gross"] is not None or out["metrics"]["trades"] == 0, key
+        assert out["result"].config.exit_plan.stop_mode in ("atr", "structure")
+    grid_atr = {
+        "stop_mode": "atr",
+        "atr_mults": [1.5, 2.5],
+        "tp1_rs": [1.0, 2.0],
+        "trail_pcts": [None],
+        "max_hold_hours": [48],
+    }
+    wf = execute(
+        req(
+            strategy="pullback_1h",
+            preset="default",
+            mode="walk_forward",
+            grid=grid_atr,
+            options={"folds": 2, "train_folds": 1, "holdout_days": 30},
+        ),
+        archive,
+        today=date(2025, 1, 1),
+    )
+    hold = wf["holdout"]
+    assert hold["end_ms"] - hold["start_ms"] == 30 * 86_400_000
+    assert all(t.entry_time < hold["start_ms"] for t in wf["result"].trades)
+    assert "ATR" in hold["plan_label"] and any("kept out" in n for n in wf["notes"])
+    rep = execute(
+        req(strategy="candle", mode="pattern_report", options={"barrier_pct": 2, "horizon_hours": 24}),
+        archive,
+        today=date(2025, 1, 1),
+    )
+    rows = rep["pattern_report"]["rows"]
+    assert rows[0]["pattern"] == "every hour (baseline)" and rows[0]["count"] > 1000
+    assert any(r["pattern"] == "bullish engulfing" for r in rows)
+    assert (
+        rep["result"].trades == []
+        and rep["metrics"]["patterns_found"] == rep["pattern_report"]["patterns_found"]
+    )
+    with pytest.raises(ValueError, match="60 days"):
+        execute(
+            req(mode="grid", grid=SMALL_GRID, options={"holdout_days": 150}), archive, today=date(2025, 1, 1)
+        )

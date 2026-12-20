@@ -56,7 +56,25 @@ def migrated_db() -> str:
 async def sessions(migrated_db: str) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     engine = create_engine(Settings(DATABASE_URL=migrated_db))
     async with engine.begin() as conn:
-        # signal_events is append-only (TRUNCATE is blocked by trigger); market tests never write to it.
+        # signal_events is append-only: its triggers are switched off only for this cleanup.
+        await conn.execute(text("ALTER TABLE signal_events DISABLE TRIGGER USER"))
+        await conn.execute(text("DELETE FROM signal_events"))
+        await conn.execute(text("ALTER TABLE signal_events ENABLE TRIGGER USER"))
+        await conn.execute(text("DELETE FROM trading_journal"))
+        await conn.execute(text("DELETE FROM signals"))
+        await conn.execute(text("DELETE FROM live_strategies"))
+        await conn.execute(
+            text(
+                "UPDATE alert_settings SET telegram_token_encrypted=NULL, telegram_token_hint=NULL, "
+                "telegram_chat_id=NULL, enabled=false, notify_signals=true, notify_exits=true"
+            )
+        )
+        await conn.execute(
+            text(
+                "UPDATE signal_engine_state SET last_bar_open=NULL, last_run_at=NULL, last_error=NULL, "
+                "details='{}'::jsonb"
+            )
+        )
         await conn.execute(text("DELETE FROM market_snapshots"))
         await conn.execute(text("DELETE FROM scanner_runs"))
         await conn.execute(text("DELETE FROM market_candles_forming"))

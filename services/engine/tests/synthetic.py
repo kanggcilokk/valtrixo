@@ -18,11 +18,12 @@ def trending_15m(
     noise: float = 0.004,
     seed: int = 1,
     start: int = T0,
+    period: int = 64,
 ) -> Bars:
-    """A trend with regular pullbacks (a 64-bar wave), bar noise and occasional volume spikes."""
+    """A trend with regular pullbacks (a wave of ``period`` bars), bar noise and occasional volume spikes."""
     rng = np.random.default_rng(seed)
     t = np.arange(n)
-    base = 100 * np.exp(drift * t) * (1 + wave * np.sin(2 * np.pi * t / 64))
+    base = 100 * np.exp(drift * t) * (1 + wave * np.sin(2 * np.pi * t / period))
     close = base * (1 + rng.normal(0, noise, n))
     open_ = np.concatenate(([close[0]], close[:-1]))
     high = np.maximum(open_, close) * (1 + rng.uniform(0, noise * 1.5, n))
