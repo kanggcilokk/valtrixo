@@ -53,6 +53,26 @@ subdomain whose DNS **A record** points to the server's IP. No domain? Use `--do
 4. **Open the dashboard**, log in, set your capital on Risk management, and add your AI key on AI analyst. The
    worker starts collecting data straight away; the Overview fills in within a few minutes.
 
+### Install from GitHub instead of a zip
+
+With the code in a GitHub repository, the server pulls updates itself. For a **private** repository, give the
+server a read-only deploy key first:
+```bash
+ssh root@<server-ip>
+apt-get update && apt-get install -y git
+ssh-keygen -t ed25519 -N "" -f /root/.ssh/valtrixo_deploy -C "valtrixo-vps"
+cat /root/.ssh/valtrixo_deploy.pub
+```
+Copy the printed line into GitHub: repository → Settings → Deploy keys → Add deploy key (leave "Allow write
+access" off). Then:
+```bash
+printf 'Host github.com\n  IdentityFile /root/.ssh/valtrixo_deploy\n  IdentitiesOnly yes\n' >> /root/.ssh/config
+git clone git@github.com:<owner>/<repo>.git /root/valtrixo
+bash /root/valtrixo/deploy/vps/install.sh --domain trade.yourdomain.com     # or: --domain auto
+```
+For a public repository, skip the key and clone with `git clone https://github.com/<owner>/<repo>.git
+/root/valtrixo`. Keep the clone in `/root/valtrixo`; the installer copies the code to `/opt/valtrixo`.
+
 ### What the installer does
 
 `deploy/vps/install.sh` is plain bash; read it to see every step. In order:
@@ -81,9 +101,13 @@ Upload the new zip, then on the server:
 rm -rf valtrixo && unzip -o valtrixo-phaseN.zip
 bash valtrixo/deploy/vps/install.sh            # the domain is remembered
 ```
-Secrets, the database, AI keys and downloaded history are kept; code is replaced, migrations run, the
-dashboard is rebuilt and the services restart. With a git checkout in `/opt/valtrixo`, run
-`bash /opt/valtrixo/deploy/vps/update.sh` instead.
+With a GitHub clone, one command pulls and re-runs the installer:
+```bash
+bash /root/valtrixo/deploy/vps/update.sh
+```
+Either way, secrets, the database, AI keys and downloaded history are kept; code is replaced, migrations run,
+the dashboard is rebuilt and the services restart. Take a backup first if you like:
+`/etc/cron.daily/valtrixo-backup`.
 
 ### Backups
 
