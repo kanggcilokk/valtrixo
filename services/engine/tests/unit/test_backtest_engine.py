@@ -216,3 +216,41 @@ def test_config_validation() -> None:
         cfg(risk_per_trade_pct=25)
     assert replace(cfg(), max_open_positions=2).max_open_positions == 2
     assert HOUR_MS == 4 * M15
+
+
+def test_zero_trades_are_explained() -> None:
+    rows = [FLAT] * 8
+    wide = ExitPlan(0.30, (TakeProfit(0.10, 1.0),), max_hold_hours=48)
+    # 1% of 10 USDT with a 30% stop is a 0.33 USDT order: below Binance's 5 USDT minimum, so nothing trades.
+    res = run(rows, [0, 3], cfg(initial_equity=10.0, exit_plan=wide))
+    m = compute_metrics(res)
+    assert m["trades"] == 0 and m["signals_found"] == 2
+    assert m["skipped_signals"] == {"order below Binance's minimum order value": 2}
+    assert m["warnings"][0].startswith("2 entry signals were found but none was traded")
+    assert m["warnings"][0].endswith("Raise the starting balance or the risk per trade.")
+    none = compute_metrics(run(rows, [], cfg()))
+    assert none["signals_found"] == 0 and "found no entry signal" in none["warnings"][0]
+
+
+def test_small_orders_are_flagged_when_some_trades_happen() -> None:
+    from valtrixo.backtest.metrics import warnings_for
+
+    base = {
+        "trades": 40,
+        "profit_factor": 1.2,
+        "max_drawdown_pct": 5,
+        "costs_pct_of_gross_profit": 10,
+        "max_consecutive_losses": 2,
+        "signals_found": 60,
+    }
+    small = "order below Binance's minimum order value"
+    w = warnings_for(base | {"skipped_signals": {small: 12, "position limit reached": 8}})
+    assert w == [
+        "12 signals were skipped because the order would be below Binance's minimum order value. "
+        "Raise the starting balance or the risk per trade."
+    ]
+
+
+def test_starting_balance_typed_with_a_thousands_dot_is_rejected() -> None:
+    with pytest.raises(ValueError, match=r"1000, not 1\.000"):
+        cfg(initial_equity=1.0)

@@ -123,7 +123,8 @@ def compute_metrics(result: BacktestResult) -> dict[str, Any]:
             for label in tp_labels
         },
         "exit_reasons": dict(Counter(t.exit_reason for t in trades)),
-        "skipped_signals": dict(result.skipped),
+        "signals_found": result.signals_found,
+        "skipped_signals": dict(sorted(result.skipped.items(), key=lambda kv: -kv[1])),
         "by_symbol": dict(sorted(by_symbol.items(), key=lambda kv: -(kv[1]["pnl"] or 0))),
         "period_days": _r(days, 1),
     }
@@ -133,8 +134,31 @@ def compute_metrics(result: BacktestResult) -> dict[str, Any]:
 
 def warnings_for(m: dict[str, Any]) -> list[str]:
     w: list[str] = []
-    if m["trades"] < MIN_TRADES:
+    skipped: dict[str, int] = m.get("skipped_signals") or {}
+    found = m.get("signals_found") or 0
+    if m["trades"] == 0:
+        if found == 0:
+            w.append(
+                "The strategy found no entry signal in this period: its conditions never all lined up on "
+                "these pairs. Try more pairs, a longer period or another strategy."
+            )
+        else:
+            top, count = next(iter(skipped.items()), ("unknown", found))
+            hint = (
+                " Raise the starting balance or the risk per trade." if top.startswith("order below") else ""
+            )
+            w.append(
+                f"{found} entry signals were found but none was traded. "
+                f"Most common reason: {top} ({count}x).{hint}"
+            )
+    elif m["trades"] < MIN_TRADES:
         w.append(f"Only {m['trades']} trades. Below {MIN_TRADES} the results say little about the future.")
+    small = sum(v for k, v in skipped.items() if k.startswith("order below"))
+    if m["trades"] > 0 and small:
+        w.append(
+            f"{small} signals were skipped because the order would be below Binance's minimum order value. "
+            "Raise the starting balance or the risk per trade."
+        )
     if m["profit_factor"] is not None and m["profit_factor"] < 1:
         w.append("Profit factor is below 1 after costs: this setup lost money in the test.")
     if (m["max_drawdown_pct"] or 0) > 20:

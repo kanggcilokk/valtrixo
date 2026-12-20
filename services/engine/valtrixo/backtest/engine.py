@@ -35,6 +35,25 @@ from valtrixo.signals.exits import ExitPlan
 from valtrixo.signals.strategies import ENTRY_TF, SignalSet, Strategy
 
 BPS = 10_000.0
+MIN_EQUITY = 10.0
+
+# Sizing refusals carry exact amounts ("Order value 3.30 is below ..."); group them so the report says why
+# signals were skipped in a few lines instead of one line per amount.
+_REASON_GROUPS = (
+    ("below the exchange minimum", "order below Binance's minimum order value"),
+    ("rounds down to zero", "position size rounds down to zero"),
+    ("Daily loss limit", "daily loss limit reached"),
+    ("positions are open", "position limit reached"),
+    ("exposure", "maximum exposure reached"),
+    ("Risk/reward", "risk/reward below the minimum"),
+)
+
+
+def reason_group(text: str) -> str:
+    for needle, label in _REASON_GROUPS:
+        if needle in text:
+            return label
+    return text
 
 
 @dataclass(frozen=True)
@@ -57,8 +76,11 @@ class BacktestConfig:
     def __post_init__(self) -> None:
         if self.end_ms <= self.start_ms:
             raise ValueError("the end of the test period must be after its start")
-        if self.initial_equity <= 0:
-            raise ValueError("initial equity must be greater than zero")
+        if self.initial_equity < MIN_EQUITY:
+            raise ValueError(
+                f"the starting balance must be at least {MIN_EQUITY:g} USDT "
+                "(write one thousand as 1000, not 1.000)"
+            )
         if not 0 < self.risk_per_trade_pct <= 10:
             raise ValueError("risk per trade must be between 0 and 10%")
         if self.max_open_positions < 1:
@@ -154,6 +176,7 @@ class BacktestResult:
     exposure: np.ndarray  # number of open positions per bar
     skipped: dict[str, int]
     symbols: list[str]
+    signals_found: int = 0  # entry signals inside the test window, traded or not
 
 
 class _Timeline:
@@ -327,7 +350,7 @@ def run_backtest(
                 skip("invalid plan")
                 continue
             if sized.status != "ok":
-                skip(sized.reasons[0] if sized.reasons else "blocked by risk limits")
+                skip(reason_group(sized.reasons[0]) if sized.reasons else "blocked by risk limits")
                 continue
             qty = float(sized.quantity)
             if entry * qty * (1 + config.fee) > cash:
@@ -438,4 +461,5 @@ def run_backtest(
         equity[k] = mark(k)
         exposure[k] = len(positions)
 
-    return BacktestResult(config, trades, tl.times.copy(), equity, exposure, skipped, sorted(data))
+    found = sum(len(v) for v in events.values())
+    return BacktestResult(config, trades, tl.times.copy(), equity, exposure, skipped, sorted(data), found)
