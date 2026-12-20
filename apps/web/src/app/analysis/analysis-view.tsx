@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 
@@ -182,8 +183,11 @@ export function AnalysisView() {
           </div>
 
           <p className="border-t border-rule pt-4 text-muted">
-            EMA, RSI, MACD, support and resistance and market structure are added with the strategy work in
-            phase 3; signal history follows in phase 4.
+            Strategy signals for this pair, with their full history, are on{" "}
+            <Link href="/signals" className="underline decoration-faint underline-offset-4 hover:decoration-paper">
+              Trading signals
+            </Link>
+            .
           </p>
         </aside>
       </div>

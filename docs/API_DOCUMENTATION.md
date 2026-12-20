@@ -9,7 +9,7 @@ Base URL: the `valtrixo-api` service (locally `http://localhost:8000`). Interact
 - **Decimals are strings** (`"64123.45"`) so no precision is lost. Candle times are UTC milliseconds; other
   timestamps are ISO 8601 UTC.
 - **Authentication:** `Authorization: Bearer <token>`. Three roles, each including the ones before it:
-  `read` (`API_READ_TOKEN`), `write` (`API_WRITE_TOKEN`: journal, risk settings, backtests, AI keys and AI requests) and `admin`
+  `read` (`API_READ_TOKEN`), `write` (`API_WRITE_TOKEN`: journal, risk settings, backtests, AI keys and AI requests, live strategies, Telegram) and `admin`
   (`API_ADMIN_TOKEN`: scanner control). In development with no tokens configured, read and write endpoints are open.
 - **Errors** use one shape:
   ```json
@@ -56,6 +56,15 @@ Base URL: the `valtrixo-api` service (locally `http://localhost:8000`). Interact
 | POST | `/api/ai/analyze` | write | Ask the AI about one pair; returns the checked prediction |
 | GET | `/api/ai/predictions` | read | Prediction log and per-model track record |
 | GET | `/api/ai/predictions/{id}` | read | One prediction |
+| GET | `/api/signals` | read | Live signals (`status=open|closed|all`, `limit` ≤ 500) and results per strategy |
+| GET | `/api/signals/{id}` | read | One signal with its event history and indicator snapshot |
+| GET | `/api/live/strategies` | read | Which strategies run live, their exit plans, presets, engine status |
+| PUT | `/api/live/strategies/{key}` | write | Switch a strategy on or off; exit plan; paper trading, AI, alerts |
+| GET | `/api/alerts/settings` | read | Telegram status (token hint only), chat, switches |
+| PUT | `/api/alerts/telegram` | write | Save the bot token (checked with Telegram first), chat id, switches |
+| DELETE | `/api/alerts/telegram` | write | Remove the token and turn alerts off |
+| POST | `/api/alerts/telegram/detect-chat` | write | Take the chat from the bot's latest message |
+| POST | `/api/alerts/telegram/test` | write | Send a test message |
 | WS | `/ws/market` | ticket | Closed and forming candles for one symbol/timeframe |
 | WS | `/ws/scanner-status` | ticket | Scanner status changes |
 
@@ -210,10 +219,16 @@ reopen it with `{ "exit_time": null, "exit_price": null }`. The same rules apply
   "grid": { "stop_pcts": [0.03, 0.05], "tp1_pcts": [0.03, 0.05], "trail_pcts": [null, 0.04], "max_hold_hours": [48] },
   "options": { "folds": 4, "train_folds": 2 } }
 ```
-`mode`: `historical`, `grid`, `out_of_sample` (option `in_sample_fraction`, default 0.7) or `walk_forward`.
-Give a `preset` (`quick`, `standard`, `patient`) or a custom `exit_plan`
+`mode`: `historical`, `grid`, `out_of_sample` (option `in_sample_fraction`, default 0.7), `walk_forward`, or
+`pattern_report` (options `barrier_pct`, default 2, and `horizon_hours`, default 48; no trades). Option
+`holdout_days` keeps the last days out of all choosing (not for `historical`; at least 60 days must remain).
+Give a `preset` (`quick`, `standard`, `patient`, `atr`, `structure`, `reversion`, or `default` for the
+strategy's own) or a custom `exit_plan`
 (`{ "stop_pct": 0.05, "take_profits": [{ "pct": 0.05, "fraction": 0.5 }], "trail_pct": 0.04,
-"breakeven_after_tp1": true, "max_hold_hours": 48 }`). Percentages are fractions (0.05 = 5%). Other `risk` keys:
+"breakeven_after_tp1": true, "max_hold_hours": 48, "stop_mode": "pct", "atr_mult": 2, "targets_in_r": false }`).
+`stop_mode` is `pct`, `atr` or `structure`; with `targets_in_r` each `pct` is a multiple of the risk (1.5 = 1.5R).
+Percentages are fractions (0.05 = 5%). Grid keys for ATR or structure stops: `"stop_mode": "atr"`,
+`atr_mults` and `tp1_rs` instead of `stop_pcts` and `tp1_pcts`. Other `risk` keys:
 `max_exposure_pct`, `daily_loss_limit_pct`, `trade_through_bps`, `cooldown_bars`, `min_notional`. Returns 202 with
 the run (`status: "queued"`); 409 when three runs are already queued or running; 422 for invalid input. At most
 60 symbols, three years and 300 grid combinations.
@@ -248,13 +263,38 @@ Query `limit` (≤ 500) and `symbol`. Returns `{ "predictions": [...], "stats": 
 with requests, BUYs passed and blocked, WAITs, errors, outcome counts, TP1 rate, average and total result, and
 the average confidence of winners and losers.
 
-## Planned (not yet implemented)
+### GET /api/signals
+Each signal: `id`, `symbol`, `strategy` (key), `strategy_name`, `strategy_version`, `state` (`ACTIVE`,
+`TRIGGERED`, `TP1`–`TP3`, `COMPLETED`, `STOPPED`, `EXPIRED`), `created_at`, `data_as_of` (close of the candle that
+produced it), `expires_at` (time limit), `closed_at`, `price_at_signal`, `entry_price` (paper fill), `stop_loss`
+(initial), `current_stop` (after break-even or trailing), `take_profits`, `exit_plan` and its label, `sizing` (at
+your risk settings, with `status` and the reasons your limits would block it), `explanation`, `targets_hit`,
+`result_r`, `result_pct`, `paper_journal_id` and `ai` (the linked second opinion, if any). `stats` per strategy:
+signals, open, closed, wins, win rate, average and total R.
 
-These endpoints arrive with their phase. They are not stubbed: calling them today returns 404.
+### PUT /api/live/strategies/{key}
+```json
+{ "enabled": true, "preset": "default", "exit_plan": null, "paper_trading": true, "ai_second_opinion": false,
+  "alerts": true }
+```
+Give a `preset` or an `exit_plan` (same shape as for backtests) to change the plan; omit both to keep it.
+Returns the same body as `GET /api/live/strategies`, which also carries `engine`: the last processed candle,
+the last run time, the last error and that run's counts (signals updated, closed, new, pairs skipped as stale).
+
+### PUT /api/alerts/telegram
+```json
+{ "token": "123456789:AA…", "chat_id": "518204417", "enabled": true, "notify_signals": true, "notify_exits": true }
+```
+`token` and `chat_id` are optional. A new token is checked with Telegram's `getMe` before it is stored
+(AES-256-GCM with `AI_KEY_ENCRYPTION_SECRET`; 503 when that is not set) and is never returned. 422 when the token
+is malformed or rejected, or when alerts are switched on with no token saved. `detect-chat` returns 404 until
+the bot has received a message.
+
+## Planned (not yet implemented)
 
 | Endpoint | Phase |
 | --- | --- |
-| `GET /api/signals`, `GET /api/signals/{id}`, `WS /ws/signals` | 4 |
+| `WS /ws/signals` (live push; the dashboard polls every 15 s meanwhile) | 5 |
 
 Backward compatibility: response fields are only ever added; removing or renaming a field requires a new
 versioned path.

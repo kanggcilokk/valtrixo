@@ -17,9 +17,11 @@ from typing import Any
 
 import numpy as np
 
-from valtrixo.backtest.engine import BacktestConfig, BacktestResult, Trade, run_backtest
+from valtrixo.backtest.engine import BacktestConfig, BacktestResult, run_backtest
 from valtrixo.backtest.metrics import compute_metrics
-from valtrixo.core.timeframes import Timeframe
+from valtrixo.backtest.patterns import pattern_report
+from valtrixo.backtest.positions import Trade
+from valtrixo.core.timeframes import DAY_MS, Timeframe
 from valtrixo.signals.bars import Bars
 from valtrixo.signals.exits import ExitPlan, TakeProfit
 from valtrixo.signals.strategies import SignalSet, Strategy
@@ -30,20 +32,49 @@ MIN_TRADES_TO_RANK = 10
 
 @dataclass(frozen=True)
 class GridSpec:
+    """Exit plans to try. With ``stop_mode`` "pct" the stops and TP1 are percentages; with "atr" the stop is
+    each of ``atr_mults`` x ATR and TP1 each of ``tp1_rs`` (R multiples); with "structure" the stop sits below
+    the setup's low and TP1 is each of ``tp1_rs``. TP2 is TP1 x each of ``tp2_multiples``."""
+
     stop_pcts: tuple[float, ...] = (0.03, 0.05, 0.08)
     tp1_pcts: tuple[float, ...] = (0.03, 0.05, 0.08)
     tp2_multiples: tuple[float, ...] = (2.0,)  # TP2 = TP1 x this
     trail_pcts: tuple[float | None, ...] = (None, 0.04)
     max_hold_hours: tuple[float, ...] = (48.0, 168.0)
     fractions: tuple[float, float] = (0.5, 0.3)  # sold at TP1, TP2; the rest trails (or exits on time)
+    stop_mode: str = "pct"
+    atr_mults: tuple[float, ...] = (1.5, 2.0, 3.0)
+    tp1_rs: tuple[float, ...] = (1.0, 1.5, 2.0)
 
     def plans(self) -> list[ExitPlan]:
         out: list[ExitPlan] = []
-        for stop, tp1, mult, trail, hold in itertools.product(
-            self.stop_pcts, self.tp1_pcts, self.tp2_multiples, self.trail_pcts, self.max_hold_hours
+        if self.stop_mode == "pct":
+            stops: list[tuple[float, float]] = [(sp, 2.0) for sp in self.stop_pcts]
+            tp1s = self.tp1_pcts
+        elif self.stop_mode == "atr":
+            stops = [(0.05, m) for m in self.atr_mults]
+            tp1s = self.tp1_rs
+        elif self.stop_mode == "structure":
+            stops = [(0.05, 2.0)]
+            tp1s = self.tp1_rs
+        else:
+            raise ValueError("grid stop_mode must be pct, atr or structure")
+        in_r = self.stop_mode != "pct"
+        for (stop, mult_atr), tp1, mult, trail, hold in itertools.product(
+            stops, tp1s, self.tp2_multiples, self.trail_pcts, self.max_hold_hours
         ):
             tps = (TakeProfit(tp1, self.fractions[0]), TakeProfit(round(tp1 * mult, 6), self.fractions[1]))
-            out.append(ExitPlan(stop, tps, trail_pct=trail, max_hold_hours=hold))
+            out.append(
+                ExitPlan(
+                    stop,
+                    tps,
+                    trail_pct=trail,
+                    max_hold_hours=hold,
+                    stop_mode=self.stop_mode,  # type: ignore[arg-type]
+                    atr_mult=mult_atr,
+                    targets_in_r=in_r,
+                )
+            )
         if len(out) > MAX_COMBINATIONS:
             raise ValueError(f"{len(out)} combinations; the limit is {MAX_COMBINATIONS}. Narrow the grid.")
         return out
@@ -65,6 +96,9 @@ class GridSpec:
             trail_pcts=floats("trail_pcts", base.trail_pcts),
             max_hold_hours=floats("max_hold_hours", base.max_hold_hours),
             fractions=(float(fr[0]), float(fr[1])) if fr else base.fractions,
+            stop_mode=str(d.get("stop_mode") or "pct"),
+            atr_mults=floats("atr_mults", base.atr_mults),
+            tp1_rs=floats("tp1_rs", base.tp1_rs),
         )
 
 
@@ -76,9 +110,7 @@ def score(m: Mapping[str, Any]) -> float:
 
 
 def summarize_plan(plan: ExitPlan) -> str:
-    tps = ", ".join(f"+{tp.pct * 100:g}% sell {tp.fraction * 100:g}%" for tp in plan.take_profits)
-    trail = f", trail {plan.trail_pct * 100:g}%" if plan.trail_pct else ""
-    return f"stop -{plan.stop_pct * 100:g}%, {tps}{trail}, max {plan.max_hold_hours:g}h"
+    return plan.label()
 
 
 def grid(
@@ -236,11 +268,74 @@ def run_mode(
     spec: GridSpec | None = None,
     options: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Run one of: historical, grid, out_of_sample, walk_forward. Returns a JSON-ready summary plus the
-    BacktestResult whose trades and equity curve should be stored (under ``result``)."""
+    """Run one of: historical, grid, out_of_sample, walk_forward, pattern_report. Returns a JSON-ready
+    summary plus the BacktestResult whose trades and equity curve should be stored (under ``result``).
+
+    With ``options["holdout_days"]`` the last days of the period are kept out of every choice; the chosen exit
+    plan is then run once on them and reported under ``holdout``."""
+    opts = options or {}
+    if mode == "pattern_report":
+        report = pattern_report(
+            data,
+            btc,
+            config.start_ms,
+            config.end_ms,
+            barrier=float(opts.get("barrier_pct", 2.0)) / 100,
+            horizon_hours=float(opts.get("horizon_hours", 48)),
+            round_trip_cost=2 * (config.fee + config.market_cost),
+        )
+        empty = BacktestResult(
+            config, [], np.array([], np.int64), np.array([]), np.array([], np.int32), {}, sorted(data)
+        )
+        return {
+            "metrics": {"trades": 0, "patterns_found": report["patterns_found"]},
+            "pattern_report": report,
+            "result": empty,
+        }
     signals = {sym: strategy.evaluate(frames, btc) for sym, frames in data.items()}
     spec = spec or GridSpec()
-    opts = options or {}
+    holdout_days = int(opts.get("holdout_days", 0) or 0)
+    final_end = config.end_ms
+    if holdout_days and mode != "historical":
+        cut = config.end_ms - holdout_days * DAY_MS
+        cut -= cut % Timeframe.M15.milliseconds
+        if cut - config.start_ms < 60 * DAY_MS:
+            raise ValueError(
+                "with the holdout, at least 60 days must remain for choosing; use a longer period"
+            )
+        config = replace(config, end_ms=cut)
+    out = _run_selection(mode, signals, data, config, spec, opts)
+    if holdout_days and mode != "historical":
+        plan = ExitPlan.from_dict(out["chosen_plan"]) if out.get("chosen_plan") else config.exit_plan
+        hold = run_backtest(
+            None,
+            data,
+            replace(config, start_ms=config.end_ms, end_ms=final_end, exit_plan=plan),
+            signals=signals,
+        )
+        hm = compute_metrics(hold)
+        out["holdout"] = {
+            "start_ms": config.end_ms,
+            "end_ms": final_end,
+            "plan_label": plan.label(),
+            "metrics": _brief(hm)
+            | {"expectancy_r_gross": hm["expectancy_r_gross"], "warnings": hm["warnings"]},
+        }
+        out.setdefault("notes", []).append(
+            f"The last {holdout_days} days were kept out of every choice and tested once at the end (see "
+            "Holdout). Trust that result more than the rest."
+        )
+    return out
+
+
+def _run_selection(
+    mode: str,
+    signals: Mapping[str, SignalSet],
+    data: Mapping[str, Mapping[Timeframe, Bars]],
+    config: BacktestConfig,
+    spec: GridSpec,
+    opts: Mapping[str, Any],
+) -> dict[str, Any]:
     if mode == "historical":
         res = run_backtest(None, data, config, signals=signals)
         return {"metrics": compute_metrics(res), "result": res}
@@ -269,13 +364,23 @@ def run_mode(
         out = walk_forward(
             signals, data, config, spec, int(opts.get("folds", 4)), int(opts.get("train_folds", 2))
         )
-        return {"metrics": out["combined"], "folds": out["folds"], "result": out["result"]}
-    raise ValueError(f"unknown mode {mode!r}; use historical, grid, out_of_sample or walk_forward")
+        last = out["folds"][-1]
+        return {
+            "metrics": out["combined"],
+            "folds": out["folds"],
+            "result": out["result"],
+            "chosen_plan": last["chosen_plan"],
+            "chosen_label": last["chosen_label"],
+        }
+    raise ValueError(
+        f"unknown mode {mode!r}; use historical, grid, out_of_sample, walk_forward or pattern_report"
+    )
 
 
 def _brief(m: Mapping[str, Any]) -> dict[str, Any]:
     keys = (
         "trades",
+        "expectancy_r_gross",
         "win_rate_pct",
         "total_return_pct",
         "expectancy_r",

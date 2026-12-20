@@ -4,29 +4,18 @@ import Link from "next/link";
 
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorNote, Loading } from "@/components/States";
-import type { ExitPlan, StrategiesResponse } from "@/lib/types";
+import type { StrategiesResponse } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 
 const PRESET_NOTES: Record<string, string> = {
   quick: "Small, frequent profits. Tight stop, everything closed within two days.",
   standard: "First target equal to the risk, second at twice the risk, the rest trails.",
   patient: "Wider stop with a smaller position, so a dip has room to recover. Held up to a week.",
+  atr: "Stop at twice the average candle range, so it adapts to how wild the pair is. Targets at 1R and 2R.",
+  structure: "Stop just below the low of the setup itself; if that low breaks, the idea is wrong.",
+  reversion: "For bounces: quick exits at 1R and 2R, closed within a day.",
 };
-
-const pc = (x: number) => `${+(x * 100).toFixed(2)}%`;
-
-function PlanRow({ name, p }: { name: string; p: ExitPlan }) {
-  return (
-    <tr>
-      <td className="capitalize">{name}</td>
-      <td className="r text-down">−{pc(p.stop_pct)}</td>
-      <td className="r">{p.take_profits.map((t) => `+${pc(t.pct)} (sell ${pc(t.fraction)})`).join(", ")}</td>
-      <td className="r">{p.trail_pct ? pc(p.trail_pct) : "off"}</td>
-      <td className="r">{p.max_hold_hours} h</td>
-      <td className="whitespace-normal text-muted">{PRESET_NOTES[name] ?? ""}</td>
-    </tr>
-  );
-}
+const TF_WORDS: Record<string, string> = { "15m": "15-minute", "1h": "1-hour" };
 
 export function StrategyLabView() {
   const meta = useApi<StrategiesResponse>("strategies");
@@ -50,8 +39,9 @@ export function StrategyLabView() {
               and a higher-timeframe candle counts only after it has closed.
             </p>
             <p className="text-muted">
-              A signal appears when every rule below is true on a closed 15-minute candle. Changing a rule or a
-              number creates a new version, so old backtests stay comparable.
+              A signal appears when every rule below is true on a closed candle of the strategy&apos;s entry
+              timeframe; the trade starts at the open of the next 15-minute candle. Changing a rule or a number
+              creates a new version, so old backtests stay comparable.
             </p>
           </section>
 
@@ -66,6 +56,11 @@ export function StrategyLabView() {
                 </Link>
               </div>
               <p className="max-w-prose">{s.description}</p>
+              <p className="text-muted">
+                Entries on the {TF_WORDS[s.entry_timeframe] ?? s.entry_timeframe} chart · default exit plan:{" "}
+                <span className="capitalize">{s.default_preset}</span>{" "}
+                ({meta.data?.preset_labels?.[s.default_preset]})
+              </p>
               <ol className="list-decimal space-y-1 pl-6">
                 {s.rules.map((r) => (
                   <li key={r}>{r}</li>
@@ -79,26 +74,28 @@ export function StrategyLabView() {
               Exit plans
             </h2>
             <p className="max-w-prose text-muted">
-              Stops and targets are percentages from your entry price. Position size follows from your risk per
-              trade, so a wider stop means a smaller position, not a bigger loss. After the first target fills, the
-              stop moves to the entry price. Which percentages work best is a question for the backtester:
-              walk-forward testing picks them on past data and checks them on the period that follows.
+              A stop is a fixed percentage, a multiple of the average candle range (ATR), or the low of the setup.
+              Targets are percentages or multiples of the risk (R: 1R is the distance from entry to stop). Position
+              size follows from your risk per trade, so a wider stop means a smaller position, not a bigger loss.
+              After the first target fills, the stop moves to the entry price. Which plan works best is a question
+              for the backtester: walk-forward testing picks it on past data and checks it on the period after.
             </p>
             <div className="overflow-x-auto">
               <table className="grid-table">
                 <thead>
                   <tr>
                     <th>Preset</th>
-                    <th className="r">Stop</th>
-                    <th className="r">Take-profits</th>
-                    <th className="r">Trailing</th>
-                    <th className="r">Hold at most</th>
+                    <th>Plan</th>
                     <th>Meant for</th>
                   </tr>
                 </thead>
                 <tbody className="num">
-                  {Object.entries(meta.data.presets).map(([k, p]) => (
-                    <PlanRow key={k} name={k} p={p} />
+                  {Object.keys(meta.data.presets).map((k) => (
+                    <tr key={k}>
+                      <td className="capitalize">{k}</td>
+                      <td>{meta.data?.preset_labels?.[k] ?? ""}</td>
+                      <td className="whitespace-normal text-muted">{PRESET_NOTES[k] ?? ""}</td>
+                    </tr>
                   ))}
                 </tbody>
               </table>

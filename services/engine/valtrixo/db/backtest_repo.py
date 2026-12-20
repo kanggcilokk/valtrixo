@@ -11,7 +11,7 @@ from sqlalchemy import delete, desc, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from valtrixo.backtest.engine import Trade
+from valtrixo.backtest.positions import Trade
 from valtrixo.backtest.runner import BacktestRequest
 from valtrixo.core.timeframes import ms_to_datetime
 from valtrixo.db.models import Asset, BacktestRun, BacktestTrade, Strategy
@@ -141,6 +141,7 @@ async def complete_run(
             "details": {
                 "signal_time": t.signal_time,
                 "pnl_pct": round(t.pnl_pct, 4),
+                "gross_r": round(t.gross_r, 4),
                 "hold_hours": round(t.hold_hours, 3),
                 "targets_hit": t.targets_hit,
                 "mfe_pct": round(t.mfe_pct, 3),

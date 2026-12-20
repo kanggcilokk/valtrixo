@@ -49,6 +49,9 @@ def compute_metrics(result: BacktestResult) -> dict[str, Any]:
     pnl = np.array([t.pnl for t in trades])
     pct = np.array([t.pnl_pct for t in trades])
     r = np.array([t.r_multiple for t in trades])
+    gross_r = np.array([t.gross_r for t in trades])
+    gross_pnl = np.array([t.gross_pnl for t in trades])
+    gross_wins, gross_losses = float(gross_pnl[gross_pnl > 0].sum()), float(-gross_pnl[gross_pnl <= 0].sum())
     wins, losses = pnl[pnl > 0], pnl[pnl <= 0]
     gross_win, gross_loss = float(wins.sum()), float(-losses.sum())
     fees = sum(t.fees for t in trades)
@@ -102,6 +105,10 @@ def compute_metrics(result: BacktestResult) -> dict[str, Any]:
         "expectancy": _r(float(pnl.mean()), 4) if n else None,
         "expectancy_pct": _r(float(pct.mean()), 3) if n else None,
         "expectancy_r": _r(float(r.mean()), 3) if n else None,
+        "expectancy_r_gross": _r(float(gross_r.mean()), 3) if n else None,
+        "profit_factor_gross": _r(gross_wins / gross_losses, 3) if gross_losses > 0 else None,
+        "cost_per_trade_r": _r(float((gross_r - r).mean()), 3) if n else None,
+        "net_profit_gross_approx": _r(float(gross_pnl.sum()), 2) if n else None,
         "avg_win_pct": _r(float(pct[pnl > 0].mean()), 3) if len(wins) else None,
         "avg_loss_pct": _r(float(pct[pnl <= 0].mean()), 3) if len(losses) else None,
         "best_trade_pct": _r(float(pct.max()), 3) if n else None,
@@ -153,6 +160,18 @@ def warnings_for(m: dict[str, Any]) -> list[str]:
             )
     elif m["trades"] < MIN_TRADES:
         w.append(f"Only {m['trades']} trades. Below {MIN_TRADES} the results say little about the future.")
+    net_r, gross_r = m.get("expectancy_r"), m.get("expectancy_r_gross")
+    if m["trades"] >= 10 and net_r is not None and gross_r is not None and net_r < 0:
+        if gross_r > 0:
+            w.append(
+                f"Before costs the average trade made {gross_r:+.2f}R; fees, slippage and spread turned it "
+                f"into {net_r:+.2f}R. Lower costs or larger moves per trade could change the result."
+            )
+        else:
+            w.append(
+                f"Even before costs the average trade lost ({gross_r:+.2f}R): the entries themselves show no "
+                "edge in this period."
+            )
     small = sum(v for k, v in skipped.items() if k.startswith("order below"))
     if m["trades"] > 0 and small:
         w.append(

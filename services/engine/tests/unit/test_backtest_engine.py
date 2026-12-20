@@ -254,3 +254,71 @@ def test_small_orders_are_flagged_when_some_trades_happen() -> None:
 def test_starting_balance_typed_with_a_thousands_dot_is_rejected() -> None:
     with pytest.raises(ValueError, match=r"1000, not 1\.000"):
         cfg(initial_equity=1.0)
+
+
+def test_gross_versus_net_and_cost_warning() -> None:
+    # TP1 then TP2 at +5%/+10%: gross R uses reference prices with no fees, slippage or spread.
+    rows = [FLAT, FLAT, (100, 106, 100, 105), (105, 111, 104, 110), FLAT]
+    res = run(rows, [0], cfg(slippage_bps=10))
+    (t,) = res.trades
+    # targets sit +5% / +10% above the 100.1 fill (100 open + 10 bps slippage); gross uses the 100 open
+    assert t.gross_pnl == pytest.approx(
+        t.quantity * (0.5 * 100.1 * 1.05 + 0.5 * 100.1 * 1.10 - 100), rel=1e-9
+    )
+    assert t.gross_r > t.r_multiple > 0
+    m = compute_metrics(res)
+    assert m["cost_per_trade_r"] == pytest.approx(t.gross_r - t.r_multiple, abs=1e-3)
+    from valtrixo.backtest.metrics import warnings_for
+
+    base = {
+        "trades": 50,
+        "profit_factor": 0.9,
+        "max_drawdown_pct": 5,
+        "costs_pct_of_gross_profit": 60,
+        "max_consecutive_losses": 2,
+        "signals_found": 60,
+        "skipped_signals": {},
+    }
+    assert any(
+        "Before costs" in w for w in warnings_for(base | {"expectancy_r": -0.05, "expectancy_r_gross": 0.03})
+    )
+    assert any(
+        "Even before costs" in w
+        for w in warnings_for(base | {"expectancy_r": -0.1, "expectancy_r_gross": -0.04})
+    )
+
+
+def test_atr_and_structure_stops_with_targets_in_r() -> None:
+    b = manual_bars([FLAT, FLAT, (100, 104.5, 99.5, 104), FLAT, FLAT])
+    sig = np.array([True, False, False, False, False])
+    feats = {"vol_ratio": np.ones(5), "atr": np.full(5, 1.5), "structure_stop": np.full(5, 97.0)}
+    atr_plan = ExitPlan(0.05, (TakeProfit(1.0, 1.0),), stop_mode="atr", atr_mult=2.0, targets_in_r=True)
+    res = run_backtest(
+        None,
+        {"X": {Timeframe.M15: b}},
+        cfg(exit_plan=atr_plan),
+        signals={"X": SignalSet(b.open_time, sig, {}, feats)},
+    )
+    (t,) = res.trades
+    assert t.fills[0]["price"] == pytest.approx(103.0)  # entry 100, stop 100 - 2 x 1.5 = 97, TP1 = 100 + 1R
+    st_plan = ExitPlan(0.05, (TakeProfit(1.0, 1.0),), stop_mode="structure", targets_in_r=True)
+    res = run_backtest(
+        None,
+        {"X": {Timeframe.M15: b}},
+        cfg(exit_plan=st_plan),
+        signals={"X": SignalSet(b.open_time, sig, {}, feats)},
+    )
+    (t,) = res.trades
+    stop = 97.0 * 0.999
+    assert t.fills[0]["price"] == pytest.approx(100 + (100 - stop))
+    no_ref = {"vol_ratio": np.ones(5)}
+    res = run_backtest(
+        None,
+        {"X": {Timeframe.M15: b}},
+        cfg(exit_plan=atr_plan),
+        signals={"X": SignalSet(b.open_time, sig, {}, no_ref)},
+    )
+    assert res.trades == [] and list(res.skipped) == [
+        "stop could not be placed (too close, too far or no reference)"
+    ]
+    assert atr_plan.label() == "stop 2x ATR, +1R sell 100%, max 48h"

@@ -22,18 +22,26 @@ Conventions:
 | `market_snapshots` | Per-asset scan output: price, 24h stats, bid/ask, spread, rank, per-timeframe health | `id`; FK `scanner_run_id` (cascade) | index `(asset_id, captured_at DESC)` and `(scanner_run_id)` |
 | `scanner_state` | Singleton (`id = 1`): desired state from the API, observed state and heartbeat from the worker | `id` | `CHECK id = 1` |
 
-### Analysis and trading (journal and risk settings since phase 2; strategies and backtests since phase 3; signals from phase 4)
+### Analysis and trading (journal and risk settings since phase 2; strategies and backtests since phase 3; live signals since phase 4)
 
 | Table | Purpose | Key | Notable constraints and indexes |
 | --- | --- | --- | --- |
 | `strategies` | Strategy name, version, parameters | `id`; unique `(name, version)` | — |
 | `indicator_values` | Indicator snapshot per closed candle and indicator-set version | PK `(asset_id, timeframe, open_time, indicator_set)` | — |
-| `signals` | One row per signal with every field the brief requires (score, breakdown, entry zone, stop, TP1–3, R:R, timeframe confirmation, indicator snapshot, explanation, invalidation, creation, expiry) | `id`; FKs to `assets`, `strategies`, `scanner_runs` | direction `BUY/SELL/WAIT`; state machine values; `score` 0–100; `expires_at > created_at`; **unique partial index** on `(asset_id, strategy_id, setup_key)` while the state is not terminal, which prevents duplicate open signals for one setup |
+| `signals` | One row per signal with every field the brief requires (score, breakdown, entry zone, stop, TP1–3, R:R, timeframe confirmation, indicator snapshot, explanation, invalidation, creation, expiry) | `id`; FKs to `assets`, `strategies`, `scanner_runs` | direction `BUY/SELL/WAIT`; state machine values; `score` 0–100; `expires_at > created_at`; **unique partial index** on `(asset_id, strategy_id, setup_key)` while the state is not terminal, which prevents duplicate open signals for one setup. Phase 4 adds `exit_plan`, `sizing`, the paper `position` state, `paper_journal_id` and `ai_prediction_id` (both set null on delete), `result_r`, `result_pct`, `closed_at` |
 | `signal_events` | Every state transition with a full signal snapshot | `id`; FK `signal_id` | **Append-only**: triggers reject `UPDATE`, `DELETE` and `TRUNCATE` |
 | `backtest_runs` | One backtest job: strategy, mode (historical / grid / out_of_sample / walk_forward), symbols, period, request parameters, cost model, data fingerprint, metrics, report (grid rows, folds, notes, data quality), equity curve, progress, error, created/started/finished times | `id` | status `queued/running/completed/failed`; `period_end > period_start`; index `(status, created_at)` for the worker's queue |
 | `backtest_trades` | One row per simulated position, with the symbol, average exit, P/L, R, fees, slippage, exit reason and every fill in `details` | `id`; FK run (cascade); optional FK asset (set null) | `side IN ('LONG')` (Spot: no shorts); `quantity > 0` |
-| `trading_journal` | Your manual trades (live or paper), with a free `setup` label and optional links to signal and strategy | `id` | positive quantity and price; stop below entry (long only); exit price and time together; exit not before entry; fees ≥ 0; indexes on `entry_time`, `exit_time`, `asset_id` |
+| `trading_journal` | Your trades (live or paper) and the signal engine's paper trades (tag `auto-paper`), with a free `setup` label and optional links to signal and strategy | `id` | positive quantity and price; stop below entry (long only); exit price and time together; exit not before entry; fees ≥ 0; indexes on `entry_time`, `exit_time`, `asset_id` |
 | `risk_settings` | Risk profiles | `id`; unique `profile` | range checks on every limit; at most one active profile. Migration seeds `default` with the brief's test defaults (1% risk, 3 positions, 3% daily loss, 1:2 R:R, 50% exposure, warning after 3 losses; 0.1% fee and 5 bps slippage as configurable starting assumptions) |
+
+### Live signals and alerts (phase 4)
+
+| Table | Purpose | Key | Notable constraints |
+| --- | --- | --- | --- |
+| `live_strategies` | Which strategies run live, with their exit plan and switches for paper trading, AI second opinion and alerts | PK `strategy_key` | rows created on first use, all switched off |
+| `alert_settings` | Telegram bot token (AES-256-GCM encrypted, last four characters as hint), chat id, switches | PK `id = 1` (single row, seeded) | `CHECK id = 1` |
+| `signal_engine_state` | Last processed 15m candle, last run, last error and that run's counts | PK `id = 1` (single row, seeded) | `CHECK id = 1` |
 
 ### AI analyst (phase 3)
 
@@ -97,5 +105,5 @@ alembic downgrade -1          # roll back one revision
 alembic check                 # fail if models and migrations differ
 alembic revision --autogenerate -m "describe change"   # then review the generated file by hand
 ```
-Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0004`
-(`0002` journal checks, `0003` backtest jobs, `0004` AI analyst).
+Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0005`
+(`0002` journal checks, `0003` backtest jobs, `0004` AI analyst, `0005` live signals and alerts).

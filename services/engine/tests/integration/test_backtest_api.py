@@ -72,9 +72,15 @@ async def setup(
 async def test_strategies_listing(setup: tuple[httpx.AsyncClient, httpx.AsyncClient, BacktestJobs]) -> None:
     r, _, _ = setup
     data = (await r.get("/api/strategies")).json()
-    assert {s["key"] for s in data["strategies"]} == {"pullback", "breakout"}
-    assert set(data["presets"]) == {"quick", "standard", "patient"}
-    assert "walk_forward" in data["modes"]
+    keys = {s["key"] for s in data["strategies"]}
+    assert keys == {"pullback", "breakout", "pullback_1h", "mean_reversion", "candle", "candle_trend"}
+    assert {"quick", "standard", "patient", "atr", "structure", "reversion"} <= set(data["presets"])
+    assert "walk_forward" in data["modes"] and "pattern_report" in data["modes"]
+    by_key = {s["key"]: s for s in data["strategies"]}
+    assert (
+        by_key["candle_trend"]["entry_timeframe"] == "1h"
+        and by_key["candle_trend"]["default_preset"] == "structure"
+    )
 
 
 async def test_queue_run_and_read_results(

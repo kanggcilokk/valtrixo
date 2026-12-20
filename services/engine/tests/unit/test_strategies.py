@@ -3,9 +3,9 @@ import pytest
 
 from tests.synthetic import T0, frames_from_15m, manual_bars, trending_15m
 from valtrixo.core.timeframes import HOUR_MS, MINUTE_MS, Timeframe
-from valtrixo.signals.bars import aggregate, align, take
+from valtrixo.signals.bars import Bars, aggregate, align, take
 from valtrixo.signals.exits import PRESETS, ExitPlan, TakeProfit
-from valtrixo.signals.strategies import STRATEGIES, BreakoutV1, PullbackV1, get_strategy
+from valtrixo.signals.strategies import STRATEGIES, PullbackV1, get_strategy
 
 M15 = 15 * MINUTE_MS
 
@@ -52,24 +52,35 @@ def test_exit_plan_validation_and_presets() -> None:
             ExitPlan(**kwargs)  # type: ignore[arg-type]
 
 
+def series(n: int = 96 * 120) -> Bars:
+    """Uptrend with 3-day waves: deep enough pullbacks for the 1H strategies as well."""
+    return trending_15m(n, period=288, wave=0.05, noise=0.006, drift=0.0002)
+
+
 @pytest.mark.parametrize("key", sorted(STRATEGIES))
 def test_strategies_produce_signals_on_a_trending_series(key: str) -> None:
-    frames = frames_from_15m(trending_15m())
-    s = get_strategy(key).evaluate(frames, btc=frames)
+    frames = frames_from_15m(series())
+    strategy = get_strategy(key)
+    s = strategy.evaluate(frames, btc=frames)
     assert s.entry.dtype == bool and len(s.entry) == len(frames[Timeframe.M15])
-    assert s.entry.sum() > 0, "expected at least one entry on a clean uptrend"
+    assert s.entry.sum() > 0, "expected at least one entry on this series"
     first = int(np.flatnonzero(s.entry)[0])
     assert all(bool(c[first]) for c in s.conditions.values())
-    assert any("1D close" in r for r in s.reasons(first))
-    # No signal during warm-up: the daily EMA50 needs 50 closed days (4,800 bars of 15m).
-    assert not s.entry[: 50 * 96].any()
+    assert s.reasons(first), "every signal carries its reasons"
+    if "daily_uptrend" in s.conditions:
+        assert any("1D close" in r for r in s.reasons(first))
+        # No signal during warm-up: the daily EMA50 needs 50 closed days (4,800 bars of 15m).
+        assert not s.entry[: 50 * 96].any()
+    if strategy.spec.entry_timeframe is Timeframe.H1:
+        closes = frames[Timeframe.M15].close_time[s.entry]
+        assert np.all((closes + 1) % 3_600_000 == 0), "1H decisions sit on the 15m bar that closes the hour"
 
 
 @pytest.mark.parametrize("key", sorted(STRATEGIES))
 def test_no_look_ahead(key: str) -> None:
-    m15 = trending_15m()
+    m15 = series()
     full = get_strategy(key).evaluate(frames_from_15m(m15), btc=frames_from_15m(m15))
-    candidates = [*np.flatnonzero(full.entry)[:5].tolist(), 5000, 6000]
+    candidates = [*np.flatnonzero(full.entry)[:5].tolist(), 6000, 9000]
     for k in candidates:
         cut = m15.until(int(m15.close_time[k]))
         part = get_strategy(key).evaluate(frames_from_15m(cut), btc=frames_from_15m(cut))
@@ -77,9 +88,9 @@ def test_no_look_ahead(key: str) -> None:
 
 
 def test_falling_market_gives_no_longs() -> None:
-    frames = frames_from_15m(trending_15m(drift=-0.0004))
-    for strategy in (PullbackV1(), BreakoutV1()):
-        assert not strategy.evaluate(frames, btc=frames).entry.any()
+    frames = frames_from_15m(trending_15m(96 * 120, drift=-0.0004, period=288, wave=0.05, noise=0.006))
+    for key in ("pullback", "breakout", "pullback_1h", "mean_reversion", "candle_trend"):
+        assert not get_strategy(key).evaluate(frames, btc=frames).entry.any(), key
 
 
 def test_btc_regime_filter_blocks_entries() -> None:

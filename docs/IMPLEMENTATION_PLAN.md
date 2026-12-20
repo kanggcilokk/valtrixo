@@ -109,12 +109,48 @@ on walk-forward results **and** then on at least 2 months of paper trading:
 4. maximum drawdown below 15% at 1% risk per trade;
 5. paper results not worse than half of the walk-forward expectancy.
 
-## Phase 4: live signals, paper trading and alerts
+## Strategy v2 (between phases 3 and 4)
 
-Run the strategies on live closed candles; Trading signals page with the state machine in SIGNAL_ENGINE.md;
-paper trades recorded in the journal (`is_paper`); Telegram alerts with pair, entry, stop, targets and the size
-from your limits; "I entered" confirmation linking a signal to a journal trade; optional automatic AI second
-opinion on each rule signal, within the daily cap.
+Every backtest the owner ran with the phase 3 strategies lost money (pullback and breakout, 5 and 15 pairs, two
+years, single and walk-forward: average −0.03R to −0.13R per trade). Costs of about 0.3% per round trip turn
+signals with no edge into losers, so v2 adds the tools to see *why* a strategy loses and more strategies to test.
+
+| Delivered | Where |
+| --- | --- |
+| ATR and structure stops, targets in R, three presets (*atr*, *structure*, *reversion*); stop distance kept between 0.3% and 25% | `signals/exits.py` |
+| Position bookkeeping shared by the backtester and paper trading (fills, ladder, break-even, trailing, time limit, gross and net P/L) | `backtest/positions.py` |
+| Results before costs: average R and profit factor before costs, cost per trade in R, and a warning saying which kind of loss it is | `backtest/metrics.py` |
+| Holdout: the last N days kept out of all choosing and tested once | `backtest/optimize.py` |
+| Four new strategies: *Trend pullback (1H)*, *Mean reversion (1H)*, *Candle pattern (alone)*, *Candle pattern in an uptrend*; candle pattern detectors | `signals/strategies.py`, `signals/candles.py` |
+| Candle pattern report (barrier test against an every-hour baseline, after costs) | `backtest/patterns.py` |
+| Grid over ATR multiples and R targets | `backtest/optimize.py` |
+
+## Phase 4: live signals, paper trading and alerts — complete
+
+| Delivered | Where |
+| --- | --- |
+| Signal engine: on each closed 15m candle (once every pair has stored it), follows open signals and looks for new ones with the switched-on strategies, on fresh data only | `paper/live.py`, `worker.py` |
+| Paper trading: entry at the next open with costs, the backtester's exit rules, a journal paper trade per signal with its exit, fees and P/L; results in % and R | `paper/live.py`, `backtest/positions.py` |
+| Signal history in append-only `signal_events`; engine state with last processed candle and last error | migration `0005` |
+| Telegram alerts: encrypted bot token, chat detection, test message, separate switches for new signals and for entries/targets/exits | `alerts/telegram.py`, `api/routes_signals.py` |
+| Optional AI second opinion on each new signal, within the daily cap, linked to the signal and scored | `paper/live.py` |
+| Journal trades can name the signal they followed (`signal_id`) | `api/routes_trading.py` |
+| `GET /api/signals`, `GET /api/signals/{id}`, `GET/PUT /api/live/strategies`, `/api/alerts/*` | `api/routes_signals.py` |
+| Trading signals page (open signals with stop, targets, size, AI opinion and history; results per strategy; live strategy switches; history; Telegram setup); backtest form for stop types, R targets, holdout and the pattern report | `apps/web/src/app/signals`, `backtesting` |
+
+### Verification (run in the build sandbox)
+
+| Check | Result |
+| --- | --- |
+| Backend tests (`pytest`) | 234 passed; 11 live-Binance tests deselected (no network access to Binance from the sandbox) |
+| Backend lint, formatting, types | `ruff` clean; `mypy --strict` clean, 66 files |
+| Migrations | base → 0005, 0005 → 0004 → 0005; `alembic check`: no drift |
+| Dashboard | `eslint` and `tsc` clean; 5 node tests passed; `next build` succeeded |
+| Preview in headless Chrome (password-protected dashboard → API → PostgreSQL) with **synthetic candles** and a stand-in Telegram server | signals in every state (entering, TP1 with the stop at entry, completed, stopped); 11 Telegram messages with correct prices and R; the % ↔ R switch converts targets; a pattern-report job submitted from the form; walk-forward with holdout and the pattern table displayed; no console errors; works at 390 px |
+
+The sandbox cannot reach Binance or Telegram, so **no live signal has been produced on real data and no real
+Telegram message has been sent.** The Telegram client follows the Bot API's published format and is tested
+against a stand-in.
 
 ## Phase 5: one app with Porto
 
@@ -138,5 +174,11 @@ dashboard so live holdings drive exit signals and portfolio-level risk.
    runs (a 30-pair, one-year single run takes about half a second; a 36-combination grid about 15 seconds).
 9. The AI analyst cannot see news, order books or anything outside the candles it is sent. Its confidence number
    is the model's own estimate, not a measured probability; the track record on the AI page is the measurement.
-10. `AI_KEY_ENCRYPTION_SECRET` protects stored keys at rest. Anyone with shell access to the server can read both
+10. `AI_KEY_ENCRYPTION_SECRET` protects stored keys (and the Telegram bot token) at rest. Anyone with shell access to the server can read both
     the secret and the database, so keep the VPS itself locked down (SSH keys only, firewall).
+11. Paper trades ignore the portfolio limits (open positions, daily loss) so that every signal is measured; the
+    signal itself says when your limits would have blocked it.
+12. Live signals need the market-data worker to store 1H, 4H and 1D candles on time; a pair with any late
+    timeframe is skipped for that candle rather than judged on old data.
+13. A signal and its paper trade use candle prices. A real order placed by hand later than the next 15m open
+    will fill at a different price.

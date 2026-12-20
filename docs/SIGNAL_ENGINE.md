@@ -1,18 +1,22 @@
-# Signal engine (strategies implemented in phase 3; live signals in phase 4)
+# Signal engine
 
-**Status:** indicators, the two strategies and their exit plans are implemented and backtestable
-(`valtrixo/signals/`). Nothing yet evaluates them on live candles or shows live signals; that is phase 4. A
-strategy's signals are treated as actionable only after it passes walk-forward backtesting and the paper-trading
-criteria in IMPLEMENTATION_PLAN.md.
+**Status:** implemented. Six versioned strategies can be backtested (phase 3) and run live on closed candles
+(phase 4, `valtrixo/paper/live.py`). Live signals are followed as paper trades with the backtester's own fill
+and exit rules, recorded in the journal, and sent to Telegram if you set it up. A strategy's signals deserve
+money only after it passes walk-forward backtesting with a holdout and the paper-trading criteria in
+IMPLEMENTATION_PLAN.md.
 
 ## Inputs and preconditions
 
-- Only **closed** candles from `market_candles` with a native source (`rest` or `ws`). Aggregated candles awaiting
-  verification and forming candles are never used.
-- An asset is evaluated only when its latest snapshot is `data_status = ok` on every timeframe the strategy uses.
-  Otherwise the result is WAIT with reason "stale or incomplete market data".
-- Evaluation runs from `MarketDataEngine.scan_hooks` after each scanner pass.
-- Each evaluation is deterministic: the same candles and strategy version always give the same output.
+- Only **closed** candles from `market_candles`. Forming candles are never used.
+- The worker checks every 15 seconds whether a new 15m candle has closed. It processes it 30 seconds after the
+  close, once every universe pair has stored that candle and every higher-timeframe candle closing at the same
+  moment (at most 3 minutes of waiting; after that the bar is processed anyway and late pairs are skipped).
+- A pair is evaluated only if every timeframe passes the freshness check shared with the AI analyst
+  (`ai/context.check_fresh`). A pair with out-of-date data gets no signal; the dashboard lists how many were
+  skipped.
+- Evaluation is deterministic: the same candles and strategy version always give the same output, and the live
+  path calls the same `Strategy.evaluate` as the backtester.
 
 ## Indicators
 
@@ -41,76 +45,113 @@ Short-term defaults (`TIMEFRAMES=1m,15m,1h,4h,1d`): **1D** decides whether the p
 timeframe is built from. Higher-timeframe values are read from the newest candle that had **closed** at the 15m
 decision time (`signals/bars.align`), never from a forming candle.
 
+
 ## Strategies (versioned)
 
-Both are long-only and share a trend filter: 1D close above EMA50; 4H EMA20 above EMA50 and 4H close above EMA50;
-1H close above EMA50; BTC 4H close above its EMA50 (no new longs while BTC is falling).
+All are long-only Spot strategies. The shared **trend filter** is: 1D close above EMA50; 4H EMA20 above EMA50
+and 4H close above EMA50; 1H close above EMA50; BTC 4H close above its EMA50 (no new longs while BTC is falling).
 
-**Trend pullback 1.0.0** adds: a 15m low within 0.3% of the 15m EMA20 in the last 6 bars; 15m close back above
-EMA20; 15m RSI dipped below 45 in the last 6 bars and now crosses back above 50; volume at least its 20-bar
-average; close no more than 1 ATR above EMA20.
+| Key | Name | Decides on | Rules besides the trend filter | Default exit plan |
+| --- | --- | --- | --- | --- |
+| `pullback` | Trend pullback 1.0.0 | 15m | low within 0.3% of EMA20 in the last 6 bars; close back above EMA20; RSI dipped below 45 and crosses back above 50; volume ≥ its 20-bar average; close ≤ 1 ATR above EMA20 | standard |
+| `breakout` | Range breakout 1.0.0 | 15m | close above the highest high of the previous 48 bars; volume ≥ 1.5× average; close in the top 30% of the bar; close ≤ 2.5 ATR above EMA20 | standard |
+| `pullback_1h` | Trend pullback (1H) 1.0.0 | 1H | the pullback rules on 1H candles (touch within 3 bars, no extension rule) | atr |
+| `mean_reversion` | Mean reversion (1H) 1.0.0 | 1H | **its own filter:** 1D close above EMA50; 1H close above EMA200; 1H RSI(2) below 10; 1H close below the lower Bollinger band (20, 2) | reversion |
+| `candle` | Candle pattern (alone) 1.0.0 | 1H | a bullish pattern closes; no trend filter (a control, to measure what patterns are worth alone) | structure |
+| `candle_trend` | Candle pattern in an uptrend 1.0.0 | 1H | trend filter without the 1H EMA50 rule; a bullish pattern; a 1H low within 0.5% of EMA20 or EMA50 in the last 3 bars; volume ≥ average | structure |
 
-**Range breakout 1.0.0** adds: 15m close above the highest high of the previous 48 bars (12 hours); volume at
-least 1.5× its average; close in the top 30% of the bar's range; close no more than 2.5 ATR above EMA20.
+A 1H decision is placed on the 15m candle that closes with the hour, so every strategy enters at the open of the
+next 15m candle. Candle patterns (`signals/candles.py`, each detector causal):
+
+- **Bullish engulfing:** a bearish bar, then a bullish bar whose body covers the previous body.
+- **Hammer:** after a short decline (close below the close 3 bars earlier), a small body in the upper part of the
+  range with a lower wick at least twice the body.
+- **Morning star:** a long bearish bar, a small-bodied bar, then a bullish bar closing above the middle of the
+  first body.
+- **Inside-bar breakout:** a bar inside the previous bar's range, then a close above that previous bar.
 
 Every signal carries the reasons behind it (the actual indicator values). Changing any rule or number makes a
 new version; the `strategies` table stores name, version, rules and parameters.
 
 ## Exit plans
 
-Percent of the entry price (`signals/exits.py`): a stop, up to five take-profits each selling a share of the
-position, the stop moved to the entry after TP1, an optional trailing stop for the remainder, and a maximum
-holding time. Presets: *quick* (stop 3%, +3% / +6%, trail 2.5%, 48 h), *standard* (stop 5%, +5% / +10%, trail 4%,
-48 h), *patient* (stop 10%, +5% / +12%, trail 6%, 168 h). The size always follows from the risk per trade, so the
-patient preset trades a smaller position. The backtester's walk-forward mode is the intended way to choose the
-percentages.
+`signals/exits.py`: a stop, up to five take-profits each selling a share of the position, the stop moved to the
+entry after TP1, an optional trailing stop for the remainder, and a maximum holding time. The stop is placed one
+of three ways:
 
-## Scoring (phase 4 design)
+- **Fixed %** below the entry;
+- **ATR multiple:** entry minus *k* × ATR(14) on the strategy's decision timeframe at the signal, so it widens
+  in wild markets;
+- **Structure:** 0.1% below the setup's own low (the candle pattern's low, or the lowest low of the last 6 bars
+  of the decision timeframe).
 
+ATR and structure stops must end up between 0.3% and 25% below the entry, or the signal is skipped. Targets are
+percentages above the entry, or multiples of the risk (R, where 1R is the entry-to-stop distance).
 
-| Component | Points |
+| Preset | Plan |
 | --- | --- |
-| Higher-timeframe trend | 25 |
-| Market structure | 20 |
-| Momentum | 20 |
-| Volume confirmation | 15 |
-| Entry quality | 10 |
-| Risk/reward quality | 10 |
+| quick | stop −3%, +3% sell 50%, +6% sell 30%, trail 2.5%, max 48 h |
+| standard | stop −5%, +5% sell 50%, +10% sell 30%, trail 4%, max 48 h |
+| patient | stop −10%, +5% sell 40%, +12% sell 30%, trail 6%, max 168 h |
+| atr | stop 2 × ATR, +1R sell 50%, +2R sell 30%, trail 4%, max 48 h |
+| structure | stop below the setup's low, +1.5R sell 50%, +3R sell 30%, trail 4%, max 48 h |
+| reversion | stop 2 × ATR, +1R sell 60%, +2R sell 40%, max 24 h |
 
-Bands: 85–100 strong setup, 75–84 valid setup, 60–74 watchlist, below 60 no trade. **A score ranks setups; it is
-not a probability of winning,** and the UI will say so wherever a score appears.
+The size always follows from the risk per trade, so a wider stop trades a smaller position. Walk-forward
+backtesting with a holdout is the intended way to choose a plan.
 
-## Signal types
+## Live signals (phase 4)
 
-- **BUY:** bullish trend and structure, positive momentum, acceptable volume, a valid entry zone, risk/reward at
-  or above the configured minimum, and approval from the risk engine (`risk/sizing.py`, already implemented).
-- **SELL:** in Spot mode, exit or reduce an existing holding, triggered by explicit exit or invalidation rules.
-  Never presented as opening a short.
-- **WAIT:** insufficient confirmation, conflicting timeframes, poor entry, unacceptable risk/reward, or stale or
-  incomplete data. The reason is always recorded.
+On each processed 15m candle the engine first moves every open signal forward, then looks for new ones:
 
-Every signal stores: symbol, direction, score and breakdown, strategy name and version, current price, entry zone,
-stop loss, TP1–TP3, risk/reward, timeframe confirmation, indicator snapshot, explanation, invalidation
-conditions, creation and expiry time, and `data_as_of` (close time of the newest candle used). The table already
-exists (see DATABASE_SCHEMA.md).
+1. **New signal.** For each strategy switched on under *Live strategies*, every fresh universe pair is
+   evaluated on the newest closed candle. When every rule passes and the pair has no open signal for that
+   strategy, a signal is created in state ACTIVE with the reasons, the ATR and structure low at that moment,
+   the exit plan, and the size your risk settings would give (with your limits applied: if they would block the
+   trade, the signal says so). With no trading capital set, a nominal 1,000 USDT is used and labelled.
+2. **Paper entry.** The next 15m candle's open plus slippage and half the spread is the paper entry. Stop and
+   targets are recomputed from that price, exactly as in the backtester → TRIGGERED, and (if paper trading is on)
+   a paper trade is opened in the journal (`is_paper`, linked by `signal_id`, tagged `auto-paper`). Paper trades
+   are sized at your risk per trade without the portfolio limits, so every signal can be measured.
+3. **Following the trade.** Each later candle goes through `backtest/positions.step`, the same function the
+   backtester uses: stop first if a candle touches both, take-profits only when traded through, stop moves from
+   the next candle, time limit. Missed candles (worker down) are caught up in order.
+4. **End.** COMPLETED if any target filled, STOPPED if the stop hit before any target, EXPIRED on the time limit
+   without a target or when no entry was possible (missing next candle, stop impossible, size zero). The paper
+   trade gets its weighted exit price, total fees and P/L; the signal gets its result in % and R.
+
+A signal is a rule match, not a prediction: there is no partial score. `score` is stored as 100 with the list
+of rules that passed. Results per strategy (signals, closed, win rate, average and total R) are shown on the
+Trading signals page from these paper fills.
+
+**AI second opinion** (optional per strategy): after a new signal is stored, the AI analyst is asked about the
+pair with your saved key and daily cap; its answer is linked to the signal (`ai_prediction_id`), sent to
+Telegram, and scored like any other prediction. It never changes the signal.
+
+**Telegram alerts:** a bot token from @BotFather, stored encrypted with `AI_KEY_ENCRYPTION_SECRET`; the chat is
+found from the bot's latest message. Alerts: new signals (pair, strategy, stop and targets with %, size, the
+reasons), and optionally entries, targets and exits. Errors never echo the token. Valtrixo never places orders.
 
 ## State machine
 
 ```
-WAIT → CANDIDATE → ACTIVE → TRIGGERED → TP1 → TP2 → TP3 → COMPLETED
-                      │          │        │     │
-                      └──────────┴────────┴─────┴──▶ STOPPED | EXPIRED
+ACTIVE → TRIGGERED → TP1 → TP2 → TP3 → COMPLETED
+   │         │        │     │
+   └─────────┴────────┴─────┴──▶ STOPPED | EXPIRED
 ```
-- Transitions are validated in code against an allow-list and written to `signal_events` (append-only, enforced by
-  trigger) with a full snapshot, in the same transaction as the `signals` update.
-- `setup_key` identifies one setup (for example strategy version + entry timeframe + the swing that defines the
-  setup). The partial unique index rejects a second open signal for the same asset, strategy and setup.
-- Price-driven transitions (TRIGGERED, TP1–3, STOPPED) use closed 1m candles; when one candle touches both stop and
-  target, the stop is assumed first (conservative).
 
-## Tests required before this work is called complete
+- Every change is written to `signal_events` (append-only, enforced by trigger) with a snapshot, in the same
+  transaction as the `signals` update.
+- `setup_key` is `strategy:symbol:bar`; at most one open signal per pair and strategy.
+- Price-driven transitions use closed 15m candles. The worker's state (`signal_engine_state`) records the last
+  processed candle and any error, shown at the top of the Trading signals page.
 
-- Indicator reference tests, including warm-up behaviour.
-- Scoring tests with fixed candle sets for each band boundary.
-- State-machine tests: every allowed transition, every forbidden one, duplicate-setup rejection.
-- A look-ahead test: evaluating at time t must give the same result whether or not candles after t exist.
+## Tests
+
+- Indicator reference and no-look-ahead tests (`tests/unit/test_indicators.py`).
+- Strategy tests on synthetic markets, including 1H alignment and a falling market that must give no long
+  signals (`tests/unit/test_strategies.py`, `test_candles.py`).
+- Live engine against PostgreSQL (`tests/integration/test_signals.py`): signal → paper entry → TP1 (stop moved
+  to entry) → TP2 → COMPLETED with the expected R and journal exit; a stop-out; a missing entry candle; waiting
+  for candles that are not stored yet; no signal on stale data; Telegram switches; the AI second opinion; the
+  live-strategy, signals and Telegram API routes; and that the event history cannot be edited.

@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 const SECTIONS: { href: string; label: string; phase?: number }[] = [
   { href: "/", label: "Overview" },
   { href: "/scanner", label: "Market scanner" },
-  { href: "/signals", label: "Trading signals", phase: 4 },
+  { href: "/signals", label: "Trading signals" },
   { href: "/analysis", label: "Asset analysis" },
   { href: "/ai", label: "AI analyst" },
   { href: "/strategy-lab", label: "Strategy lab" },

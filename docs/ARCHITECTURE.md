@@ -90,7 +90,8 @@ valtrixo/
 │  ├─ valtrixo/signals/          indicators, multi-timeframe bars, strategies, exit plans
 │  ├─ valtrixo/backtest/         archive loader, backtester, metrics, optimisation, jobs, CLI
 │  ├─ valtrixo/ai/               AI analyst: key encryption, provider clients, context, checks, scoring
-│  ├─ valtrixo/paper/            reserved for phase 4 (empty)
+│  ├─ valtrixo/paper/            live signal engine and paper trading
+│  ├─ valtrixo/alerts/           Telegram client
 │  ├─ valtrixo/worker.py         supervisor process
 │  └─ tests/                     unit/ integration/ live/
 ├─ docs/                         this documentation set
@@ -114,8 +115,9 @@ valtrixo/
 | `signals` | Indicators, closed-candle multi-timeframe alignment, versioned strategies, exit plans; pure NumPy | `core` |
 | `backtest` | History archive (checksummed), event-driven backtester sizing every entry with `risk`, metrics, grid / out-of-sample / walk-forward, job runner | `signals`, `risk`, `db` (jobs only) |
 | `ai` | The owner's OpenAI / Anthropic key (encrypted), context from stored candles, JSON-schema requests, rule checks, prediction log, forward scoring | `signals`, `risk`, `db`, `scanner.health` |
-| `worker` | Process supervision, desired/observed state, heartbeat; runs queued backtests and AI scoring | `scanner`, `backtest`, `ai` |
-| `paper` | Phase 4: live signals and paper trades, hooked into `MarketDataEngine.scan_hooks` | `signals`, `db`, `risk` |
+| `worker` | Process supervision, desired/observed state, heartbeat; runs queued backtests, the signal engine and AI scoring | `scanner`, `backtest`, `ai`, `paper` |
+| `paper` | Live signals on each closed 15m candle and their paper trades, using `backtest.positions` for fills and exits | `signals`, `backtest`, `db`, `risk`, `alerts`, `ai` |
+| `alerts` | Telegram Bot API client; errors never contain the token | — |
 
 The dashboard depends only on the API's typed contracts (`apps/web/src/lib/types.ts` mirrors
 `valtrixo/api/schemas.py`).

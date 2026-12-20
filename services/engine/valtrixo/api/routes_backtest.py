@@ -21,16 +21,19 @@ MAX_ACTIVE_JOBS = 3
 
 
 class TakeProfitIn(BaseModel):
-    pct: float = Field(gt=0, le=5)
+    pct: float = Field(gt=0, le=20)  # fraction above entry, or R multiple when targets_in_r
     fraction: float = Field(gt=0, le=1)
 
 
 class ExitPlanIn(BaseModel):
-    stop_pct: float = Field(gt=0, lt=1)
+    stop_pct: float = Field(default=0.05, gt=0, lt=1)
     take_profits: list[TakeProfitIn] = Field(max_length=5)
     trail_pct: float | None = Field(default=None, gt=0, lt=1)
     breakeven_after_tp1: bool = True
     max_hold_hours: float = Field(default=48, gt=0, le=1440)
+    stop_mode: Literal["pct", "atr", "structure"] = "pct"
+    atr_mult: float = Field(default=2.0, ge=0.2, le=10)
+    targets_in_r: bool = False
 
 
 class BacktestRunIn(BaseModel):
@@ -38,11 +41,11 @@ class BacktestRunIn(BaseModel):
     symbols: list[str] = Field(min_length=1, max_length=60)
     start: date
     end: date
-    mode: Literal["historical", "grid", "out_of_sample", "walk_forward"] = "historical"
+    mode: Literal["historical", "grid", "out_of_sample", "walk_forward", "pattern_report"] = "historical"
     preset: str | None = "standard"
     exit_plan: ExitPlanIn | None = None
     risk: dict[str, float] = Field(default_factory=dict)
-    grid: dict[str, list[float | None]] = Field(default_factory=dict)
+    grid: dict[str, list[float | None] | str] = Field(default_factory=dict)
     options: dict[str, float] = Field(default_factory=dict)
 
 
@@ -91,20 +94,23 @@ async def list_strategies(_: ReadRole) -> dict[str, Any]:
                 "description": s.spec.description,
                 "rules": list(s.spec.rules),
                 "params": dict(s.spec.params),
-                "entry_timeframe": "15m",
-                "context_timeframes": ["1h", "4h", "1d"],
+                "entry_timeframe": s.spec.entry_timeframe.value,
+                "default_preset": s.spec.default_preset,
             }
             for s in STRATEGIES.values()
         ],
         "presets": {k: v.to_dict() for k, v in PRESETS.items()},
+        "preset_labels": {k: v.label() for k, v in PRESETS.items()},
         "default_grid": {
             "stop_pcts": list(GridSpec().stop_pcts),
             "tp1_pcts": list(GridSpec().tp1_pcts),
             "tp2_multiples": list(GridSpec().tp2_multiples),
             "trail_pcts": list(GridSpec().trail_pcts),
             "max_hold_hours": list(GridSpec().max_hold_hours),
+            "atr_mults": list(GridSpec().atr_mults),
+            "tp1_rs": list(GridSpec().tp1_rs),
         },
-        "modes": ["historical", "grid", "out_of_sample", "walk_forward"],
+        "modes": ["historical", "grid", "out_of_sample", "walk_forward", "pattern_report"],
         "warmup_days": WARMUP_DAYS,
     }
 
@@ -116,7 +122,7 @@ async def queue_backtest(body: BacktestRunIn, session: SessionDep, _: WriteRole)
     )
     try:
         req.validate()
-        if req.mode != "historical":
+        if req.mode not in ("historical", "pattern_report"):
             GridSpec.from_dict(req.grid).plans()
     except ValueError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc

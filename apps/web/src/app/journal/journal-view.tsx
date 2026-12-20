@@ -88,7 +88,7 @@ function AddTrade({ assets, isPaper, onDone }: { assets: Asset[]; isPaper: boole
     stop_loss: params.get("stop") ?? "",
     take_profit: params.get("tp") ?? "",
     fees: "0",
-    setup: "",
+    setup: params.get("setup") ?? "",
     notes: "",
     closed: false,
     exit_time: localNow(),
@@ -96,6 +96,7 @@ function AddTrade({ assets, isPaper, onDone }: { assets: Asset[]; isPaper: boole
   }));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const signalId = /^\d+$/.test(params.get("signal") ?? "") ? Number(params.get("signal")) : null;
   const set = (k: keyof Draft) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
     setDraft((d) => ({ ...d, [k]: e.target.type === "checkbox" ? (e.target as HTMLInputElement).checked : e.target.value }));
 
@@ -114,6 +115,7 @@ function AddTrade({ assets, isPaper, onDone }: { assets: Asset[]; isPaper: boole
       await apiSend("POST", "journal", {
         symbol: draft.symbol,
         is_paper: isPaper,
+        signal_id: signalId,
         entry_time: toIso(draft.entry_time),
         entry_price: draft.entry_price.trim(),
         quantity: draft.quantity.trim(),
@@ -223,7 +225,7 @@ export function JournalView() {
   const params = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const [isPaper, setIsPaper] = useState(false);
+  const [isPaper, setIsPaper] = useState(params.get("paper") === "1");
   const [adding, setAdding] = useState(params.has("entry"));
   const [closing, setClosing] = useState<number | null>(null);
   const journal = useApi<JournalList>(`journal?is_paper=${isPaper}`);

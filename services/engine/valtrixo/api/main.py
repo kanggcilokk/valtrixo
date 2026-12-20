@@ -22,6 +22,7 @@ from valtrixo.api.ratelimit import SlidingWindowLimiter
 from valtrixo.api.routes import router
 from valtrixo.api.routes_ai import router as ai_router
 from valtrixo.api.routes_backtest import router as backtest_router
+from valtrixo.api.routes_signals import router as signals_router
 from valtrixo.api.routes_trading import router as trading_router
 from valtrixo.api.security import reads_are_open, ws_open_without_ticket
 from valtrixo.api.ws import ws_router
@@ -154,6 +155,7 @@ def create_app(
     app.include_router(trading_router)
     app.include_router(backtest_router)
     app.include_router(ai_router)
+    app.include_router(signals_router)
     app.include_router(ws_router)
     return app
 

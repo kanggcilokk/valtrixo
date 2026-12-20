@@ -105,8 +105,8 @@ With a GitHub clone, one command pulls and re-runs the installer:
 ```bash
 bash /root/valtrixo/deploy/vps/update.sh
 ```
-Either way, secrets, the database, AI keys and downloaded history are kept; code is replaced, migrations run,
-the dashboard is rebuilt and the services restart. Take a backup first if you like:
+Either way, secrets, the database, AI keys, the Telegram token and downloaded history are kept; code is
+replaced, migrations run, the dashboard is rebuilt and the services restart. Take a backup first if you like:
 `/etc/cron.daily/valtrixo-backup`.
 
 ### Backups
@@ -168,6 +168,8 @@ started by hand there with the generated settings and answered correctly.
 | Roll back a migration | `alembic downgrade -1`, then deploy the previous release. |
 | Run a backtest from the shell | `cd services/engine && .venv/bin/python -m valtrixo.backtest run --strategy pullback --mode walk_forward --symbols ETHUSDT,SOLUSDT --start 2024-06-01 --end 2025-11-30` (the dashboard does the same through the worker) |
 | AI analyst | Dashboard → AI analyst: save a key, check it, ask. Failed requests show the provider's reason (invalid key, quota, timeout). Usage is billed to your provider account; the daily limit caps it. |
+| Live signals | Dashboard → Trading signals → Live strategies: switch on a strategy (it starts with the next closed 15m candle). The top of the page shows the last processed candle and any error; the worker log has `signals.processed` and `signals.process_failed`. |
+| Telegram alerts | Dashboard → Trading signals → Telegram alerts: paste the token from @BotFather, send your bot a message, press *Find my chat*, then *Send a test message*. The server must be able to reach `api.telegram.org` (outbound HTTPS). |
 | Live data check | From the server: `cd services/engine && VALTRIXO_LIVE_TESTS=1 .venv/bin/pytest tests/live -v` (needs `pip install -e ".[dev]"`). |
 
 ## Local development

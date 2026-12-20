@@ -1,7 +1,9 @@
 # Backtesting methodology
 
-**Status:** implemented in phase 3 (`valtrixo/backtest/`). Run it from the Backtesting page (the worker executes
-the job) or from the command line on the server.
+**Status:** implemented in phase 3 and extended in phase 4 (`valtrixo/backtest/`): ATR and structure stops,
+targets in R, results before and after costs, a holdout period, and a candle pattern report. Run it from the
+Backtesting page (the worker executes the job) or from the command line on the server. Live paper trading uses
+the same position code (`backtest/positions.py`), so a backtest and a paper trade fill and exit identically.
 
 ## Data
 
@@ -36,6 +38,9 @@ the job) or from the command line on the server.
    volume ratio goes first.
 9. Fees are charged on every fill (0.1% per side by default); slippage 5 bps per side and spread 2 bps by
    default, all editable per run.
+10. Stops are a fixed %, a multiple of ATR(14) on the strategy's decision timeframe, or 0.1% below the setup's
+    own low; ATR and structure stops outside 0.3%–25% below the entry skip the signal. Targets are % above the
+    entry or multiples of the risk (R). Details and presets in SIGNAL_ENGINE.md.
 
 The rules are tested trade by trade on hand-made candles (`tests/unit/test_backtest_engine.py`), including a
 check that trades closed before a cut-off are identical whether or not later data exists.
@@ -45,12 +50,28 @@ check that trades closed before a cut-off are identical whether or not later dat
 | Method | What it does | How far to trust it |
 | --- | --- | --- |
 | Single test | One run with one exit plan | As a description of the past |
-| Grid | Every combination of the given stops, TP1 levels (TP2 = 2 × TP1), trailing and holding times | Optimistic: the winner is chosen on the data it is measured on |
+| Grid | Every combination of the given stops (fixed %, ATR multiples, or structure), TP1 levels (% for fixed stops, R otherwise; TP2 = 2 × TP1), trailing and holding times | Optimistic: the winner is chosen on the data it is measured on |
 | Out-of-sample | Picks the best combination on the first 70% of the period, reports only the last 30% | Better; one split can be lucky |
 | Walk-forward | Splits the period into slices; for each test slice, chooses on the two slices before it; chains the test slices | The most honest: every reported trade used settings chosen before it |
 
 The ranking objective is average R per trade, and only combinations with at least 10 trades in the selection
 window qualify. At most 300 combinations per run.
+
+**Holdout.** With *Keep the last 6 months unseen* (on by default in the dashboard; `holdout_days` in the API),
+the last part of the period is removed before any choosing happens, at least 60 days must remain, and the plan
+the method finally picks is run once on the holdout. Its result is shown separately and is the number to trust:
+nothing about it was tuned. A plan that wins on the selection data and loses on the holdout was fitted to noise.
+
+## Candle pattern report
+
+Mode `pattern_report` places no trades. For every bullish candle pattern on closed 1H candles (definitions in
+SIGNAL_ENGINE.md), and as a baseline for **every** hour, it enters at the next 15m open and asks which comes
+first within the horizon: +barrier or −barrier (2% and 48 h by default; loss first if both fall in one 15m
+candle). It reports, for any market and for uptrends only (1D close above EMA50 and 4H EMA20 above EMA50): how
+often each pattern was seen, up-first, down-first and neither rates, the edge over the baseline in percentage
+points, the average result after the round-trip cost (2 × fee + 2 × slippage + spread), and the average 24-hour
+move. A pattern is only worth trading if it beats the baseline clearly, over hundreds of cases, **and** its
+average after costs is above zero.
 
 ## Reported metrics
 
@@ -58,10 +79,14 @@ Net result, trades, win rate, profit factor, average R, average result per trade
 (and its length), CAGR (periods of 30 days or more), Sharpe and Sortino (daily returns, √365), average and
 longest hold, average win and loss, best and worst trade, longest losing streak, time in the market, trades per
 week, fees and slippage paid and their share of gross profit, how often each take-profit was reached, how trades
-ended, skipped signals and why, and results per pair.
+ended, skipped signals and why, and results per pair. Every trade is also priced without costs, giving the
+**average R before costs**, the profit factor before costs and the **cost per trade in R**. When the net result
+is negative this tells the two failures apart: an edge that costs eat (positive before costs) or entries with no
+edge at all (negative even before costs).
 
 Warnings are shown when there are fewer than 30 trades, the profit factor is below 1, the drawdown exceeds 20%,
-costs took more than half of the gross profit, or there were six or more losses in a row.
+costs took more than half of the gross profit, there were six or more losses in a row, or the net result is
+negative (with the before-costs explanation above).
 
 ## Command line
 
