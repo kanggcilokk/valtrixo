@@ -52,6 +52,7 @@ function EngineStatus({ engine }: { engine: LiveStrategiesResponse["engine"] }) 
   if (!engine.last_run_at) return <span>Worker belum memeriksa candle apa pun.</span>;
   const secs = now ? (now - new Date(engine.last_run_at).getTime()) / 1000 : null;
   const stale = engine.details.stale ?? [];
+  const futuresStale = engine.details.futures_stale ?? [];
   const futuresError = engine.details.futures_error;
   const bar = engine.last_bar_open
     ? new Date(engine.last_bar_open).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })
@@ -60,6 +61,12 @@ function EngineStatus({ engine }: { engine: LiveStrategiesResponse["engine"] }) 
     <span>
       Candle {bar} diperiksa {ago(secs)}
       {stale.length ? <span className="text-brass"> · {stale.length} pair dilewati karena datanya telat</span> : null}
+      {futuresStale.length ? (
+        <span className="text-brass" title={futuresStale.join(", ")}>
+          {" "}
+          · {futuresStale.length} kontrak futures menunggu karena candle futures-nya telat
+        </span>
+      ) : null}
       {futuresError ? <span className="block text-down">Futures: {futuresError}</span> : null}
     </span>
   );

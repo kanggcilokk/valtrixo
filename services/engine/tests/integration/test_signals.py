@@ -14,6 +14,7 @@ from sqlalchemy import select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from tests.factories import D
 from tests.fake_futures import FakeFutures
 from tests.fake_telegram import TOKEN, FakeTelegram
 from tests.integration.test_ai_api import ETH, READ, SECRET, WRITE, FakeProvider, save_key, to_candles
@@ -23,6 +24,7 @@ from valtrixo.ai.providers import AIClient, ProviderConfig
 from valtrixo.api.main import create_app
 from valtrixo.core.config import Settings
 from valtrixo.core.timeframes import HOUR_MS, Timeframe, ms_to_datetime, now_ms
+from valtrixo.db import futures_repo as frepo
 from valtrixo.db import repositories as repo
 from valtrixo.db.models import (
     AlertSettings,
@@ -89,7 +91,18 @@ class World:
             clock=lambda: self.now,
         )
 
-    async def add_bar(self, o: float, h: float, lo: float, c: float, *, gap: int = 0) -> int:
+    async def add_bar(
+        self,
+        o: float,
+        h: float,
+        lo: float,
+        c: float,
+        *,
+        gap: int = 0,
+        spot: bool = True,
+        futures: bool = True,
+    ) -> int:
+        """A new closed 15m bar on Spot and on the perpetual (each can be left out to make it late)."""
         t = self.last + BAR * (1 + gap)
         self.futures.bars.setdefault("ETHUSDT", {})[t] = (o, h, lo, c)
         b = Bars(
@@ -102,10 +115,16 @@ class World:
             np.array([1000.0]),
         )
         async with self.sessions() as s, s.begin():
-            await repo.upsert_closed_candles(s, to_candles("ETHUSDT", b), await repo.asset_ids(s))
+            if spot:
+                await repo.upsert_closed_candles(s, to_candles("ETHUSDT", b), await repo.asset_ids(s))
+            if futures:
+                await frepo.upsert_candles(s, to_candles("ETHUSDT", b))
         self.last = t
         self.now = t + BAR + 40_000
         return t
+
+    async def bars_ready_for_futures(self, bar: int) -> bool:
+        return await self.engine.bar_ready(bar)
 
     async def signals(self) -> list[Signal]:
         async with self.sessions() as s:
@@ -135,6 +154,18 @@ async def world(
         for tf in (Timeframe.M15, Timeframe.H1, Timeframe.H4, Timeframe.D1):
             bars = m15 if tf is Timeframe.M15 else aggregate(m15, tf)
             await repo.upsert_closed_candles(s, to_candles("ETHUSDT", bars), ids)
+            await frepo.upsert_candles(s, to_candles("ETHUSDT", bars))  # the perpetual's own candles
+        s.add(  # ETHUSDT is in the futures universe, with the fake exchange's contract rules
+            FuturesSymbol(
+                symbol="ETHUSDT",
+                step_size=D("0.001"),
+                min_qty=D("0.001"),
+                min_notional=D(5),
+                tick_size=D("0.01"),
+                in_universe=True,
+                universe_rank=1,
+            )
+        )
     w = World(sessions, last, float(m15.close[-1]))
     monkeypatch.setitem(STRATEGIES, "test_live", w.strategy)
     w.strategy.target = last
@@ -522,13 +553,50 @@ async def test_futures_unreachable_is_reported_not_fatal(
         state = await s.get(SignalEngineState, 1)
         assert state is not None and state.last_error is None  # the bar itself was processed
     world.futures.refuse = None
-    world.futures.contracts = {}  # a pair without a perpetual gets no futures signal
-    world.engine._contracts_at = -(10**12)
-    assert (await world.engine.process(world.last))["new_signals"] == 0
+    async with world.sessions() as s, s.begin():  # a pair outside the futures universe gets no futures signal
+        await s.execute(update(FuturesSymbol).values(in_universe=False))
+    summary = await world.engine.process(world.last)
+    assert summary["new_signals"] == 0 and "universe" in (summary["futures_error"] or "").lower()
 
 
-async def test_futures_calculator_and_short_journal(api: dict[str, Any]) -> None:
+async def test_futures_signals_read_futures_candles_only(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    short = await _futures_short(world, monkeypatch)
+    p = world.price
+    short.target = await world.add_bar(p, p * 1.001, p * 0.999, p, spot=False)  # Spot is late, futures is not
+    summary = await world.engine.process(world.last)
+    assert summary["new_signals"] == 1 and summary["futures_stale"] == []
+    (sig,) = await world.signals()
+    assert sig.market == "futures"
+
+
+async def test_futures_signals_wait_when_futures_candles_are_late(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    short = await _futures_short(world, monkeypatch)
+    p = world.price
+    short.target = await world.add_bar(
+        p, p * 1.001, p * 0.999, p, futures=False
+    )  # fresh Spot is no substitute
+    summary = await world.engine.process(world.last)
+    assert summary["new_signals"] == 0 and summary["futures_stale"] == ["ETHUSDT"]
+    assert not await world.bars_ready_for_futures(world.last)
+
+
+async def test_futures_switch_off_stops_futures_signals(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _futures_short(world, monkeypatch)
+    world.engine.settings = Settings(AI_KEY_ENCRYPTION_SECRET=SECRET, FUTURES_ENABLED=False)
+    summary = await world.engine.process(world.last)
+    assert summary["new_signals"] == 0 and "FUTURES_ENABLED=false" in (summary["futures_error"] or "")
+
+
+async def test_futures_calculator_and_short_journal(api: dict[str, Any], world: World) -> None:
     r, w = api["r"], api["w"]
+    async with world.sessions() as s, s.begin():  # no contract rules stored: the calculator says so
+        await s.execute(FuturesSymbol.__table__.delete())
     settings = {
         "trading_capital": "1000",
         "risk_per_trade_pct": "1",

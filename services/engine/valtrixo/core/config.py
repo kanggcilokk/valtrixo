@@ -152,6 +152,23 @@ class Settings(BaseSettings):
         default_factory=list, alias="UNIVERSE_EXCLUDED_SYMBOLS"
     )
 
+    # --- USDT-M futures market data: its own universe, candles and metrics (public endpoints only) --
+    futures_enabled: bool = Field(default=True, alias="FUTURES_ENABLED")
+    futures_universe_size: int = Field(default=50, ge=1, le=200, alias="FUTURES_UNIVERSE_SIZE")
+    futures_min_quote_volume: float = Field(default=20_000_000.0, ge=0, alias="FUTURES_MIN_QUOTE_VOLUME")
+    futures_max_spread_bps: float = Field(default=10.0, gt=0, alias="FUTURES_MAX_SPREAD_BPS")
+    futures_min_history_days: int = Field(default=30, ge=0, alias="FUTURES_MIN_HISTORY_DAYS")
+    futures_universe_refresh_minutes: int = Field(default=60, ge=5, alias="FUTURES_UNIVERSE_REFRESH_MINUTES")
+    futures_metrics_interval_seconds: int = Field(
+        default=300, ge=60, le=3600, alias="FUTURES_METRICS_INTERVAL_SECONDS"
+    )
+    futures_backfill_candles: int = Field(default=1000, ge=300, le=1000, alias="FUTURES_BACKFILL_CANDLES")
+    # Binance allows 2400 request weight per minute per IP on futures endpoints; this process uses at most
+    # this much of it.
+    futures_weight_budget_per_minute: int = Field(
+        default=1200, ge=100, le=2000, alias="FUTURES_WEIGHT_BUDGET_PER_MINUTE"
+    )
+
     # --- market data -------------------------------------------------------------------------
     timeframes: Annotated[list[Timeframe], NoDecode] = Field(
         default_factory=lambda: list(DEFAULT_TIMEFRAMES), alias="TIMEFRAMES"
