@@ -43,7 +43,7 @@ Base URL: the `valtrixo-api` service (locally `http://localhost:8000`). Interact
 | POST | `/api/journal` | write | Record a trade (open or already closed) |
 | PATCH | `/api/journal/{id}` | write | Edit, close or reopen a trade (additive endpoint) |
 | DELETE | `/api/journal/{id}` | write | Delete a mistaken entry (additive endpoint) |
-| GET | `/api/strategies` | read | Strategies (with their own grid when they have one), rules, exit presets, default grid, modes |
+| GET | `/api/strategies` | read | Strategies (group `category`: `spot_short`, `futures` or `spot_long`; allowed `markets`; their own grid when they have one), rules, exit presets, default grid, modes |
 | POST | `/api/backtest/run` | write | Queue a backtest (202); the worker runs it |
 | GET | `/api/backtest/runs` | read | Recent backtests with headline metrics |
 | GET | `/api/backtest/results/{id}` | read | Metrics, report, equity curve and trades |

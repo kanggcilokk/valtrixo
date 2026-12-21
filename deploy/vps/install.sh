@@ -5,8 +5,10 @@
 #   sudo bash deploy/vps/install.sh --domain trade.example.com   # your own domain or subdomain
 #   sudo bash deploy/vps/install.sh --domain auto                # no domain: uses <server-ip>.sslip.io
 #
-# Update: upload the new version, unzip it, and run the same command again. Secrets, the database and
-# downloaded history are kept; code is replaced, migrations run, the dashboard is rebuilt, services restart.
+# Update: upload the new version, unzip it, and run the same command again (or deploy/vps/update.sh from a git
+# clone). Secrets, the database and downloaded history are kept; code is replaced, the dashboard is rebuilt,
+# services restart. If the new version brings database migrations the database has not run, the script stops
+# before changing anything; review them and apply them with deploy/vps/migrate.sh (backup, then confirmation).
 #
 # Installs: PostgreSQL, Python 3.12, Node.js 22, Caddy (automatic HTTPS), three systemd services
 # (valtrixo-api, valtrixo-worker, valtrixo-web), a daily database backup. Nothing else is exposed: the API and
@@ -28,6 +30,7 @@ DOMAIN=""
 DASH_USER=valtrixo
 SKIP_PACKAGES=0
 SKIP_SERVICES=0
+APPLY_MIGRATIONS=0
 
 log() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 ok() { printf '    \033[32mok\033[0m %s\n' "$*"; }
@@ -42,6 +45,7 @@ Options:
   --user NAME        dashboard login name (default: valtrixo)
   --skip-packages    do not install or upgrade system packages
   --skip-services    do not install systemd units, Caddy config or the backup job
+  --apply-migrations run waiting database migrations (migrate.sh passes this after a backup and your confirmation)
 EOF
 }
 
@@ -51,6 +55,7 @@ while [ $# -gt 0 ]; do
 	--user) DASH_USER=${2:-}; shift 2 ;;
 	--skip-packages) SKIP_PACKAGES=1; shift ;;
 	--skip-services) SKIP_SERVICES=1; shift ;;
+	--apply-migrations) APPLY_MIGRATIONS=1; shift ;;
 	-h | --help) usage; exit 0 ;;
 	*) die "unknown option: $1 (see --help)" ;;
 	esac
@@ -91,6 +96,36 @@ if [ "$DOMAIN" = auto ]; then
 fi
 [[ "$DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}$ ]] || die "invalid domain: $DOMAIN"
 log "Installing Valtrixo for https://$DOMAIN"
+
+# ---------------------------------------------------------------------------------- migration check
+# An existing installation never gets database migrations by surprise. When this version brings migrations the
+# database has not run, stop here, before packages, code, settings or services change. migrate.sh shows them,
+# takes a backup, asks for confirmation and runs this script again with --apply-migrations.
+# A first install (no virtualenv or no migration history yet) creates its empty database as before.
+db_revision() { # prints the database's migration revision, "-" for a database without history, "" for none
+	as_postgres psql -d "$APP_USER" -tAc "SELECT CASE WHEN to_regclass('public.alembic_version') IS NULL THEN '-'
+		ELSE (SELECT coalesce(max(version_num), '-') FROM alembic_version) END" 2>/dev/null || true
+}
+if [ $APPLY_MIGRATIONS -eq 0 ] && [ -x "$ENGINE/.venv/bin/python" ]; then
+	systemctl start postgresql >/dev/null 2>&1 || true
+	for _ in $(seq 1 30); do pg_isready -q && break; sleep 1; done
+	pg_isready -q || die "PostgreSQL is not running, so waiting migrations cannot be checked: systemctl status postgresql"
+	DB_REV=$(db_revision)
+	if [ -n "$DB_REV" ] && [ "$DB_REV" != - ]; then
+		PENDING=$("$ENGINE/.venv/bin/python" -I "$SRC_DIR/deploy/vps/migrations.py" pending \
+			"$SRC_DIR/services/engine/valtrixo/db/migrations" "$DB_REV") ||
+			die "could not compare this version's migrations with the database (revision $DB_REV); nothing was changed"
+		if [ -n "$PENDING" ]; then
+			log "Database migrations waiting for your review"
+			printf '%s\n' "$PENDING" | sed 's/^/    /'
+			warn "nothing was changed: the running version and its database are as they were"
+			printf '    Review them, then apply them (backup first, asks for confirmation):\n'
+			printf '      bash %s/deploy/vps/migrate.sh\n' "$SRC_DIR"
+			exit 2
+		fi
+		ok "no waiting database migrations (database at $DB_REV)"
+	fi
+fi
 
 # -------------------------------------------------------------------------------------------- packages
 install_packages() {
@@ -157,7 +192,7 @@ id -u "$APP_USER" >/dev/null 2>&1 || useradd --system --home-dir "$APP_HOME" --c
 mkdir -p "$APP_DIR" "$APP_HOME" "$DATA_DIR"
 if [ "$SRC_DIR" != "$APP_DIR" ]; then
 	rsync -a --delete \
-		--exclude '.git/' --exclude 'services/engine/.env' --exclude 'services/engine/.venv/' \
+		--exclude '.git' --exclude 'services/engine/.env' --exclude 'services/engine/.venv/' \
 		--exclude 'services/engine/data/' --exclude 'apps/web/.env.local' --exclude 'apps/web/node_modules/' \
 		--exclude 'apps/web/.next/' --exclude '__pycache__/' \
 		"$SRC_DIR/" "$APP_DIR/"
@@ -313,6 +348,12 @@ Backend config:  $ENV_FILE
 Dashboard config: $WEB_ENV
 Keep a private copy of AI_KEY_ENCRYPTION_SECRET from $ENV_FILE: without it, saved AI keys cannot be read.
 EOF
+# Every finished install is recorded, so migrate.sh --status can show what ran when and --rollback has a target.
+COMMIT=$(git -C "$SRC_DIR" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
+NOTE=""
+[ $APPLY_MIGRATIONS -eq 0 ] || NOTE=" migrations-applied"
+printf '%s commit=%s database=%s%s\n' "$(date -u +%FT%TZ)" "$COMMIT" "$(db_revision)" "$NOTE" >>"$APP_HOME/releases.log"
+
 log "Done"
 cat <<EOF
     Dashboard:  https://$DOMAIN
@@ -322,5 +363,6 @@ cat <<EOF
 
     Next: open the dashboard, set your capital on Risk management, then add your AI key on AI analyst.
     Logs:   journalctl -u valtrixo-worker -f     (also valtrixo-api, valtrixo-web, caddy)
-    Update: unzip the new version and run this script again with the same --domain.
+    Update: bash /root/valtrixo/deploy/vps/update.sh (git clone), or unzip and run this script again.
+            New database migrations are never applied by surprise: migrate.sh applies them after a backup.
 EOF

@@ -22,6 +22,9 @@ from valtrixo.core.timeframes import Timeframe
 from valtrixo.signals.exits import PRESETS
 from valtrixo.signals.strategies import STRATEGIES
 
+# enough history before the start for every strategy (long-term ones need the 200-day average)
+DOWNLOAD_WARMUP_DAYS = max(WARMUP_DAYS, *(s.spec.warmup_days for s in STRATEGIES.values()))
+
 
 def _symbols(s: str) -> list[str]:
     return [x.strip().upper() for x in s.split(",") if x.strip()]
@@ -77,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "download":
             for sym in args.symbols:
                 bars, rep = archive.load(
-                    sym, Timeframe.M15, args.start - timedelta(days=WARMUP_DAYS), args.end
+                    sym, Timeframe.M15, args.start - timedelta(days=DOWNLOAD_WARMUP_DAYS), args.end
                 )
                 print(
                     f"{sym}: {len(bars)} bars, {rep.files_used} files, {len(rep.files_missing)} missing, "

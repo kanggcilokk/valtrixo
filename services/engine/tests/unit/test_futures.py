@@ -314,4 +314,4 @@ def test_trend_grid_tries_no_target_and_atr_trails() -> None:
     assert len(plans) == 12 and len(set(labels)) == 12
     assert all(p.trail_atr_mult for p in plans)
     assert all(not p.take_profits for p in plans)
-    assert "stop 3x ATR, trail 4x ATR, maks 336 jam" in labels
+    assert "stop 3x ATR, trail 4x ATR, maks 14 hari" in labels

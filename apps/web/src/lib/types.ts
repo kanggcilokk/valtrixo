@@ -1,3 +1,5 @@
+import type { StrategyCategory } from "./strategies";
+
 // Mirrors services/engine/valtrixo/api/schemas.py. Decimal values arrive as strings.
 
 export type Timeframe = "1m" | "5m" | "15m" | "30m" | "1h" | "4h" | "1d" | "1w";
@@ -331,6 +333,7 @@ export interface StrategyInfo {
   markets: Market[];
   /** the strategy's own combinations to try, when it has them */
   grid?: GridSpecIn | null;
+  category?: StrategyCategory;
 }
 
 export interface StrategiesResponse {
@@ -696,6 +699,7 @@ export interface LiveStrategy {
   side: Side;
   market: Market;
   markets: Market[];
+  category?: StrategyCategory;
   enabled: boolean;
   exit_plan: ExitPlan;
   exit_plan_label: string;

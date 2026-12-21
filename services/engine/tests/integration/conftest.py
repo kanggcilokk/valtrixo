@@ -94,7 +94,7 @@ async def sessions(migrated_db: str) -> AsyncIterator[async_sessionmaker[AsyncSe
             text("UPDATE ai_settings SET active_provider=NULL, language='id', daily_request_limit=30")
         )
         await conn.execute(text("DELETE FROM strategies WHERE id NOT IN (SELECT strategy_id FROM signals)"))
-        await conn.execute(text("DELETE FROM market_candles"))
+        await conn.execute(text("TRUNCATE market_candles"))  # DELETE would leave bloat that skews size checks
         await conn.execute(text("DELETE FROM assets"))
         await conn.execute(
             text(

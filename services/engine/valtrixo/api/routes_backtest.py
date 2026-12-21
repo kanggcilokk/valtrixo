@@ -30,7 +30,7 @@ class ExitPlanIn(BaseModel):
     take_profits: list[TakeProfitIn] = Field(max_length=5)
     trail_pct: float | None = Field(default=None, gt=0, lt=1)
     breakeven_after_tp1: bool = True
-    max_hold_hours: float = Field(default=48, gt=0, le=1440)
+    max_hold_hours: float = Field(default=48, gt=0, le=24 * 365)
     stop_mode: Literal["pct", "atr", "structure"] = "pct"
     atr_mult: float = Field(default=2.0, ge=0.2, le=10)
     targets_in_r: bool = False
@@ -100,7 +100,8 @@ async def list_strategies(_: ReadRole) -> dict[str, Any]:
                 "entry_timeframe": s.spec.entry_timeframe.value,
                 "default_preset": s.spec.default_preset,
                 "side": s.spec.side,
-                "markets": ["futures"] if s.spec.side == "short" else ["spot", "futures"],
+                "markets": list(s.spec.markets),
+                "category": s.spec.category,
                 "grid": dict(s.spec.default_grid) if s.spec.default_grid else None,
             }
             for s in STRATEGIES.values()

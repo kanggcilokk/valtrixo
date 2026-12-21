@@ -45,6 +45,8 @@ class BacktestRequest:
             raise ValueError("market harus spot atau futures")
         if strategy.spec.side == "short" and self.market != "futures":
             raise ValueError(f"{strategy.spec.name} adalah strategi short; tes di market futures")
+        if self.market not in strategy.spec.markets:
+            raise ValueError(f"{strategy.spec.name} hanya untuk market {strategy.spec.markets[0]}")
         if self.mode not in MODES:
             raise ValueError(f"metode harus salah satu dari {', '.join(MODES)}")
         if not self.symbols:
@@ -173,7 +175,7 @@ def execute(
     """Load data, run the requested mode and return a JSON-ready summary plus the result (key ``result``)."""
     req.validate()
     say = progress or (lambda _m: None)
-    load_from = req.start - timedelta(days=WARMUP_DAYS)
+    load_from = req.start - timedelta(days=max(WARMUP_DAYS, get_strategy(req.strategy).spec.warmup_days))
     reports: list[LoadReport] = []
     data: dict[str, dict[Timeframe, Bars]] = {}
     futures = req.market == "futures"
