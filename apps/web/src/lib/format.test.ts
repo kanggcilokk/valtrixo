@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 import {
   ago,
+  avgPrice,
   bps,
   compactNumber,
   decimalsOf,
@@ -59,4 +60,11 @@ test("relative and UTC time", () => {
   assert.equal(secondsSince("2026-01-01T00:00:00Z", Date.parse("2026-01-01T00:01:00Z")), 60);
   assert.equal(secondsSince("2026-01-01T00:00:00Z", null), null);
   assert.equal(utcTime(1_704_067_200_000), "2024-01-01 00:00 UTC");
+});
+
+test("average price keeps a readable number of decimals", () => {
+  assert.equal(avgPrice("188.688688688689"), "188.6887");
+  assert.equal(avgPrice("94945"), "94,945");
+  assert.equal(avgPrice("0.000012345678912"), "0.00001235");
+  assert.equal(avgPrice(null), "—");
 });
