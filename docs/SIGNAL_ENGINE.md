@@ -121,7 +121,7 @@ backtesting with a holdout is the intended way to choose a plan.
 
 On each processed 15m candle the engine first moves every open signal forward, then looks for new ones:
 
-1. **New signal.** For each strategy switched on under *Live strategies*, every fresh universe pair is
+1. **New signal.** For each strategy switched on under Riset › Strategi, every fresh universe pair is
    evaluated on the newest closed candle. When every rule passes and the pair has no open signal for that
    strategy, a signal is created in state ACTIVE with the reasons, the ATR and structure low at that moment,
    the exit plan, and the size your risk settings would give (with your limits applied: if they would block the
@@ -139,7 +139,7 @@ On each processed 15m candle the engine first moves every open signal forward, t
 
 A signal is a rule match, not a prediction: there is no partial score. `score` is stored as 100 with the list
 of rules that passed. Results per strategy (signals, closed, win rate, average and total R) are shown on the
-Trading signals page from these paper fills.
+Riset › Strategi page from these paper fills.
 
 **AI second opinion** (optional per strategy): after a new signal is stored, the AI analyst is asked about the
 pair with your saved key and daily cap; its answer is linked to the signal (`ai_prediction_id`), sent to
@@ -151,7 +151,7 @@ reasons), and optionally entries, targets and exits. Errors never echo the token
 
 ## Futures signals
 
-Each live strategy runs on **Spot** or **Futures** (chosen per strategy on the Trading signals page; short
+Each live strategy runs on **Spot** or **Futures** (chosen per strategy under Riset › Strategi; short
 strategies are futures only). The decision is always made on the stored Spot candles. For a futures signal:
 
 - the worker loads the USDT-M perpetual contracts and their order rules from Binance's public futures API
@@ -178,7 +178,7 @@ ACTIVE → TRIGGERED → TP1 → TP2 → TP3 → COMPLETED
   transaction as the `signals` update.
 - `setup_key` is `strategy:symbol:bar`; at most one open signal per pair and strategy.
 - Price-driven transitions use closed 15m candles. The worker's state (`signal_engine_state`) records the last
-  processed candle and any error, shown at the top of the Trading signals page.
+  processed candle and any error, shown at the top of Trading › Sinyal.
 
 ## Tests
 

@@ -19,6 +19,7 @@ keys, never places orders and never requests withdrawal permissions. Leverage is
 | 4 | Live signals on closed candles, paper trades with the backtester's rules, Telegram alerts, AI second opinion, Trading signals page | **Complete** ([SIGNAL_ENGINE.md](docs/SIGNAL_ENGINE.md)) |
 | 4b | USDT-M futures: long and short signals with a leverage recommendation, margin and liquidation estimate, funding, futures backtests and paper trades | **Complete** ([RISK_MANAGEMENT.md](docs/RISK_MANAGEMENT.md)) |
 | 4c | Trend following on 4H and daily charts (long, and short on futures) with an ATR trailing stop; every backtest compared with buying and holding and with random entries | **Complete** ([BACKTESTING_METHODOLOGY.md](docs/BACKTESTING_METHODOLOGY.md)) |
+| 4d | Dashboard regrouped into Trading, Riset, Pasar and Pengaturan, with a phone layout; dashboard and server messages in Indonesian | **Complete** ([IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)) |
 | 5 | One app with the Porto portfolio dashboard | Planned |
 
 Why this order, and the verification for each phase: [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md).
@@ -55,7 +56,7 @@ make api                         # terminal 2: http://localhost:8000/api/docs
 make web                         # terminal 3: http://localhost:3000
 ```
 With no tokens set (local development), the dashboard can read and edit without logging in. Set your capital on
-the Risk management page before using the calculator.
+Pengaturan › Modal & risiko before using the calculator.
 
 To stop or start the scanner, set `API_ADMIN_TOKEN` in `services/engine/.env`, restart the API, then:
 ```bash

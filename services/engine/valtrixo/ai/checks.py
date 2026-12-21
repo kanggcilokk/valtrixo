@@ -49,37 +49,37 @@ def check_prediction(
         return CheckResult("wait")
     reasons: list[str] = []
     if p.entry <= 0 or p.stop_loss <= 0:
-        return CheckResult("rejected", ["BUY without a valid entry and stop."])
+        return CheckResult("rejected", ["BUY tanpa entry dan stop yang valid."])
     if p.entry > price * (1 + MAX_CHASE):
-        reasons.append(f"Entry {p.entry:g} is more than {MAX_CHASE:.0%} above the current price {price:g}.")
+        reasons.append(f"Entry {p.entry:g} lebih dari {MAX_CHASE:.0%} di atas harga sekarang {price:g}.")
     if p.entry < price * (1 - MAX_DISCOUNT):
-        reasons.append(
-            f"Entry {p.entry:g} is more than {MAX_DISCOUNT:.0%} below the current price {price:g}."
-        )
+        reasons.append(f"Entry {p.entry:g} lebih dari {MAX_DISCOUNT:.0%} di bawah harga sekarang {price:g}.")
     if p.stop_loss >= p.entry:
-        reasons.append("Stop is not below the entry (spot trades are long only).")
+        reasons.append("Stop tidak di bawah entry (trade spot hanya long).")
     else:
         dist = 1 - p.stop_loss / p.entry
         if dist < MIN_STOP:
-            reasons.append(f"Stop is only {dist:.2%} away; normal price noise would hit it.")
+            reasons.append(f"Stop cuma {dist:.2%} dari entry; gerak harga biasa saja bisa kena.")
         if dist > MAX_STOP:
-            reasons.append(f"Stop is {dist:.1%} away; the limit is {MAX_STOP:.0%}.")
+            reasons.append(f"Stop {dist:.1%} dari entry; batasnya {MAX_STOP:.0%}.")
     prices = [t.price for t in p.take_profits]
     if not prices:
-        reasons.append("BUY without a take-profit.")
+        reasons.append("BUY tanpa take profit.")
     elif prices != sorted(prices) or len(set(prices)) != len(prices) or prices[0] <= p.entry:
-        reasons.append("Take-profits must be above the entry and in ascending order.")
+        reasons.append("Take profit harus di atas entry dan urut naik.")
     if (
         any(t.sell_percent <= 0 for t in p.take_profits)
         or sum(t.sell_percent for t in p.take_profits) > 100.5
     ):
-        reasons.append("Take-profit sell percentages must be positive and add up to at most 100%.")
+        reasons.append("Persen jual di take profit harus positif dan totalnya maksimal 100%.")
     if not 0 < p.max_hold_hours <= MAX_HOLD_HOURS:
-        reasons.append(f"Holding time must be between 0 and {MAX_HOLD_HOURS} hours.")
+        reasons.append(f"Lama tahan harus antara 0 dan {MAX_HOLD_HOURS} jam.")
     if reasons:
         return CheckResult("rejected", reasons)
     if capital <= 0:
-        return CheckResult("rejected", ["Set your trading capital in Risk settings to size AI trades."])
+        return CheckResult(
+            "rejected", ["Isi modal trading di Pengaturan > Modal & risiko supaya trade AI bisa dihitung."]
+        )
     plan = plan_long_position(
         capital=capital,
         entry=_d(p.entry),

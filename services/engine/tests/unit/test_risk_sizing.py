@@ -95,35 +95,35 @@ def test_exposure_cap_shrinks_size_and_says_so() -> None:
     p = plan(portfolio=PortfolioState(open_exposure=D(4500)))  # room = 5,000 − 4,500 = 500
     assert p.quantity == D("5.00") and p.caps_applied == ["max_portfolio_exposure"]
     assert p.risk_amount == D("26.46")  # 5 × 5.2925
-    assert p.status == "ok" and any("exposure" in w for w in p.warnings)
+    assert p.status == "ok" and any("eksposur" in w for w in p.warnings)
 
 
 def test_exposure_full_blocks() -> None:
     p = plan(portfolio=PortfolioState(open_exposure=D(5000)))
     assert p.status == "blocked" and p.quantity == 0
-    assert any("exposure" in r for r in p.reasons)
+    assert any("ksposur" in r for r in p.reasons)
 
 
 def test_max_open_positions_blocks() -> None:
     p = plan(portfolio=PortfolioState(open_positions=3))
-    assert p.status == "blocked" and "limit is 3" in p.reasons[0]
+    assert p.status == "blocked" and "batasnya 3" in p.reasons[0]
 
 
 def test_daily_loss_limit() -> None:
     reached = plan(portfolio=PortfolioState(realized_pnl_today=D(-300)))  # 3% of 10,000
-    assert reached.status == "blocked" and "Daily loss limit reached" in reached.reasons[0]
+    assert reached.status == "blocked" and "Batas rugi harian tercapai" in reached.reasons[0]
     close = plan(portfolio=PortfolioState(realized_pnl_today=D(-250)))  # 250 + 99.98 > 300
-    assert close.status == "ok" and any("daily loss limit" in w for w in close.warnings)
+    assert close.status == "ok" and any("batas rugi harian" in w for w in close.warnings)
 
 
 def test_exchange_minimums_block() -> None:
-    assert "below the exchange minimum" in plan(rules=replace(RULES, min_notional=D(2000))).reasons[0]
-    assert "below the exchange minimum" in plan(rules=replace(RULES, min_qty=D(20))).reasons[0]
+    assert "di bawah minimum exchange" in plan(rules=replace(RULES, min_notional=D(2000))).reasons[0]
+    assert "di bawah minimum exchange" in plan(rules=replace(RULES, min_qty=D(20))).reasons[0]
 
 
 def test_tiny_risk_rounds_to_zero() -> None:
     p = plan(capital=D(10), rules=replace(RULES, step_size=D(1)))  # 0.10 risk ÷ 5.29 < 1 unit
-    assert p.quantity == 0 and p.status == "blocked" and "rounds down to zero" in p.reasons[0]
+    assert p.quantity == 0 and p.status == "blocked" and "jadi nol" in p.reasons[0]
 
 
 def test_risk_reward_below_minimum_blocks() -> None:
@@ -139,24 +139,24 @@ def test_multiple_targets_and_no_target() -> None:
     assert [t.risk_reward for t in p.targets] == [D("2.77"), D("3.72"), D("5.60")]
     none = plan(targets=[])
     assert none.primary_risk_reward is None and none.status == "ok"
-    assert any("No take-profit" in w for w in none.warnings)
+    assert any("Take profit tidak diisi" in w for w in none.warnings)
 
 
 def test_warnings_for_tick_size_and_losing_streak() -> None:
     p = plan(stop=D("95.005"), portfolio=PortfolioState(consecutive_losses=3))
     assert any("stop" in w and "tick size" in w for w in p.warnings)
-    assert any("3 losing trades in a row" in w for w in p.warnings)
+    assert any("kalah 3 kali beruntun" in w for w in p.warnings)
 
 
 @pytest.mark.parametrize(
     ("kw", "message"),
     [
-        ({"stop": D(100)}, "long only"),
-        ({"stop": D(101)}, "long only"),
-        ({"targets": [D(99)]}, "above the entry"),
-        ({"targets": [D(120), D(110)]}, "ascending"),
-        ({"capital": D(0)}, "capital"),
-        ({"entry": D(0), "stop": D(0)}, "greater than zero"),
+        ({"stop": D(100)}, "hanya long"),
+        ({"stop": D(101)}, "hanya long"),
+        ({"targets": [D(99)]}, "di atas entry"),
+        ({"targets": [D(120), D(110)]}, "urut naik"),
+        ({"capital": D(0)}, "modal"),
+        ({"entry": D(0), "stop": D(0)}, "lebih dari nol"),
     ],
 )
 def test_invalid_inputs_raise(kw: dict[str, object], message: str) -> None:

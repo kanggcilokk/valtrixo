@@ -30,7 +30,7 @@ export function useApi<T>(path: string | null, intervalMs?: number): ApiState<T>
         const body = (await res.json().catch(() => null)) as T | ApiError | null;
         if (pathRef.current !== path) return;
         if (!res.ok) {
-          const message = (body as ApiError | null)?.error?.message ?? `Request failed with status ${res.status}`;
+          const message = (body as ApiError | null)?.error?.message ?? `Request gagal (status ${res.status})`;
           setError(message);
         } else {
           setData(body as T);
@@ -40,7 +40,7 @@ export function useApi<T>(path: string | null, intervalMs?: number): ApiState<T>
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
-        setError(err instanceof Error ? err.message : "Network error");
+        setError(err instanceof Error ? err.message : "Gangguan jaringan");
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);

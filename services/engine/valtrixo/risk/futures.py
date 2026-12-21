@@ -101,17 +101,17 @@ def plan_futures_position(
     """``portfolio.open_exposure`` is the margin already locked in open futures positions."""
     s = 1 if side == "long" else -1
     if capital <= 0:
-        raise ValueError("trading capital must be greater than zero; set it in the risk settings")
+        raise ValueError("modal trading harus lebih dari nol; isi di Pengaturan > Modal & risiko")
     if entry <= 0 or stop <= 0:
-        raise ValueError("entry and stop must be greater than zero")
+        raise ValueError("entry dan stop loss harus lebih dari nol")
     if s * (entry - stop) <= 0:
-        raise ValueError("the stop must be below the entry for a long and above it for a short")
+        raise ValueError("stop loss harus di bawah entry untuk long dan di atas entry untuk short")
     if any(s * (t - entry) <= 0 for t in targets):
-        raise ValueError("every take-profit must be above the entry for a long and below it for a short")
+        raise ValueError("take profit harus di atas entry untuk long dan di bawah entry untuk short")
     if targets != sorted(targets, reverse=s < 0):
-        raise ValueError("take-profits must go from nearest to farthest (TP1 first)")
+        raise ValueError("take profit harus urut dari yang terdekat (TP1 dulu)")
     if not 1 <= max_leverage <= MAX_EXCHANGE_LEVERAGE:
-        raise ValueError("maximum leverage must be between 1 and 125")
+        raise ValueError("leverage maksimal harus antara 1 dan 125")
 
     c = costs.per_fill
     reasons: list[str] = []
@@ -130,17 +130,19 @@ def plan_futures_position(
     margin_budget = min(per_trade, free)
     if margin_budget <= 0:
         quantity = ZERO
-        reasons.append("No margin left: open futures positions already use your maximum exposure.")
+        reasons.append("Margin habis: posisi futures yang terbuka sudah memakai eksposur maksimalmu.")
         margin_budget = ZERO
     elif quantity * entry > margin_budget * cap:
         quantity = round_down(margin_budget * cap / entry, rules.step_size)
         why = (
-            f"at most {cap}x is safe with a {(stop_distance * HUNDRED).quantize(CENT)}% stop"
+            f"dengan stop {(stop_distance * HUNDRED).quantize(CENT)}% yang aman paling tinggi {cap}x"
             if safe < max_leverage
-            else f"your maximum leverage is {max_leverage}x"
+            else f"leverage maksimalmu {max_leverage}x"
         )
         caps.append("leverage")
-        warnings.append(f"Size reduced because {why}; this trade risks less than your risk per trade.")
+        warnings.append(
+            f"Ukuran dikurangi karena {why}; risiko trade ini lebih kecil dari risiko per trade-mu."
+        )
 
     notional = quantity * entry
     leverage = 1
@@ -153,28 +155,28 @@ def plan_futures_position(
 
     if portfolio.open_positions >= limits.max_open_positions:
         reasons.append(
-            f"{portfolio.open_positions} positions are open; the limit is {limits.max_open_positions}."
+            f"Sudah ada {portfolio.open_positions} posisi terbuka; batasnya {limits.max_open_positions}."
         )
     daily_limit = capital * limits.daily_loss_limit_pct / HUNDRED
     loss_today = max(ZERO, -portfolio.realized_pnl_today)
     if loss_today >= daily_limit:
         reasons.append(
-            f"Daily loss limit reached: {money(loss_today)} lost today, limit {money(daily_limit)}."
+            f"Batas rugi harian tercapai: rugi {money(loss_today)} hari ini, batasnya {money(daily_limit)}."
         )
     if quantity <= 0 and not reasons:
-        reasons.append("The position size rounds down to zero at this stop distance.")
+        reasons.append("Ukuran posisi jadi nol setelah dibulatkan, pada jarak stop ini.")
     if rules.min_qty is not None and 0 < quantity < rules.min_qty:
         reasons.append(
-            f"Quantity {quantity.normalize()} is below the exchange minimum {rules.min_qty.normalize()}."
+            f"Jumlah {quantity.normalize()} di bawah minimum exchange {rules.min_qty.normalize()}."
         )
     if rules.min_notional is not None and 0 < notional < rules.min_notional:
         reasons.append(
-            f"Order value {money(notional)} is below the exchange minimum {rules.min_notional.normalize()}."
+            f"Nilai order {money(notional)} di bawah minimum exchange {rules.min_notional.normalize()}."
         )
 
     risk_amount = quantity * loss_per_unit
     if loss_today < daily_limit and loss_today + risk_amount > daily_limit:
-        warnings.append("If this trade is stopped out, today's loss would exceed the daily loss limit.")
+        warnings.append("Kalau trade ini kena stop, rugi hari ini akan melewati batas rugi harian.")
 
     target_plans: list[TargetPlan] = []
     for t in targets:
@@ -184,10 +186,10 @@ def plan_futures_position(
         )
     primary = target_plans[0].risk_reward if target_plans else None
     if primary is None:
-        warnings.append("No take-profit given, so risk/reward is not checked.")
+        warnings.append("Take profit tidak diisi, jadi risk/reward tidak dicek.")
     elif primary < limits.min_risk_reward:
         reasons.append(
-            f"Risk/reward to TP1 is 1:{primary}; the minimum is 1:{limits.min_risk_reward.normalize()}."
+            f"Risk/reward ke TP1 cuma 1:{primary}; minimalnya 1:{limits.min_risk_reward.normalize()}."
         )
 
     funding = None
@@ -195,8 +197,8 @@ def plan_futures_position(
         funding = money(s * notional * funding_rate)
         if funding > 0 and risk_amount > 0 and funding * 3 > risk_amount * Decimal("0.1"):
             warnings.append(
-                f"Funding is expensive for this side right now: about {funding} USDT per 8 hours, "
-                f"{money(funding * 3)} a day."
+                f"Funding untuk arah ini sedang mahal: sekitar {funding} USDT per 8 jam, "
+                f"{money(funding * 3)} sehari."
             )
     if rules.tick_size:
         off_tick = [
@@ -207,12 +209,13 @@ def plan_futures_position(
         ]
         if off_tick:
             warnings.append(
-                f"{', '.join(off_tick)} not a multiple of the tick size {rules.tick_size.normalize()}; "
-                "round them when you place the orders."
+                f"{', '.join(off_tick)} bukan kelipatan tick size {rules.tick_size.normalize()}; "
+                "bulatkan saat memasang order."
             )
     if portfolio.consecutive_losses >= limits.consecutive_loss_warning:
         warnings.append(
-            f"{portfolio.consecutive_losses} losing trades in a row. Consider pausing before the next one."
+            f"Sudah kalah {portfolio.consecutive_losses} kali beruntun. Pertimbangkan istirahat dulu "
+            "sebelum trade berikutnya."
         )
 
     return FuturesPlan(

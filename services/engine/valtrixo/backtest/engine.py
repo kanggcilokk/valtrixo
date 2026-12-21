@@ -55,16 +55,16 @@ from valtrixo.signals.strategies import ENTRY_TF, SignalSet, Strategy
 BPS = 10_000.0
 MIN_EQUITY = 10.0
 
-# Sizing refusals carry exact amounts ("Order value 3.30 is below ..."); group them so the report says why
+# Sizing refusals carry exact amounts ("Nilai order 3.30 di bawah ..."); group them so the report says why
 # signals were skipped in a few lines instead of one line per amount.
 _REASON_GROUPS = (
-    ("below the exchange minimum", "order below Binance's minimum order value"),
-    ("rounds down to zero", "position size rounds down to zero"),
-    ("Daily loss limit", "daily loss limit reached"),
-    ("positions are open", "position limit reached"),
-    ("exposure", "maximum exposure reached"),
-    ("No margin left", "no margin left"),
-    ("Risk/reward", "risk/reward below the minimum"),
+    ("di bawah minimum exchange", "order di bawah minimum Binance"),
+    ("jadi nol", "ukuran posisi jadi nol"),
+    ("Batas rugi harian", "batas rugi harian tercapai"),
+    ("posisi terbuka", "batas jumlah posisi tercapai"),
+    ("ksposur", "eksposur maksimal tercapai"),
+    ("Margin habis", "margin habis"),
+    ("Risk/reward", "risk/reward di bawah minimal"),
 )
 
 
@@ -105,8 +105,7 @@ class BacktestConfig:
             raise ValueError("the end of the test period must be after its start")
         if self.initial_equity < MIN_EQUITY:
             raise ValueError(
-                f"the starting balance must be at least {MIN_EQUITY:g} USDT "
-                "(write one thousand as 1000, not 1.000)"
+                f"saldo awal minimal {MIN_EQUITY:g} USDT (tulis seribu sebagai 1000, bukan 1.000)"
             )
         if not 0 < self.risk_per_trade_pct <= 10:
             raise ValueError("risk per trade must be between 0 and 10%")
@@ -294,7 +293,7 @@ def run_backtest(
             nxt = sig_i + 1
             contiguous = nxt < len(b) and int(b.open_time[nxt]) == int(b.open_time[sig_i]) + bar_ms
             if not tl.present[sym][k] or not contiguous or int(b.open_time[nxt]) != t:
-                skip("next bar missing (data gap)")
+                skip("candle berikutnya tidak ada (data bolong)")
                 continue
             ref = float(b.open[nxt])
             entry = entry_price(ref, xr, side)
@@ -305,7 +304,7 @@ def run_backtest(
                 side=side,
             )
             if levels is None:
-                skip("stop could not be placed (too close, too far or no reference)")
+                skip("stop tidak bisa dipasang (terlalu dekat, terlalu jauh atau tidak ada acuan)")
                 continue
             stop, targets = levels
             capital = mark(k)
@@ -359,14 +358,14 @@ def run_backtest(
                         sized.risk_amount,
                     )
             except ValueError:
-                skip("invalid plan")
+                skip("exit plan tidak valid")
                 continue
             if status != "ok":
-                skip(reason_group(reasons_[0]) if reasons_ else "blocked by risk limits")
+                skip(reason_group(reasons_[0]) if reasons_ else "ditolak batas risiko")
                 continue
             qty = float(qty_d)
             if not futures and entry * qty * (1 + config.fee) > cash:
-                skip("not enough cash")
+                skip("saldo tidak cukup")
                 continue
             p = open_position(
                 symbol=sym,
@@ -441,13 +440,13 @@ def run_backtest(
         if not last_bar:
             for _, sym, sig_i in sorted(events.get(k, [])):
                 if sym in positions:
-                    skip("already in a position")
+                    skip("sudah punya posisi di pair ini")
                 elif cooldown_until.get(sym, -1) > k:
-                    skip("cooldown after exit")
+                    skip("jeda setelah exit")
                 elif len(positions) + len(pending) >= config.max_open_positions:
-                    skip("position limit reached")
+                    skip("batas jumlah posisi tercapai")
                 elif realized_today <= -day_start_equity * config.daily_loss_limit_pct / 100:
-                    skip("daily loss limit reached")
+                    skip("batas rugi harian tercapai")
                 else:
                     pending.append((sym, sig_i))
 

@@ -84,7 +84,7 @@ async def test_calculator(api: Any) -> None:
     r, w, _ = api
     body = {"symbol": "SOLUSDT", "entry_price": "100", "stop_loss": "95", "take_profits": ["115"]}
     no_capital = await r.post("/api/risk/calculate", json=body)
-    assert no_capital.status_code == 400 and "capital" in no_capital.json()["error"]["message"]
+    assert no_capital.status_code == 400 and "modal trading" in no_capital.json()["error"]["message"]
 
     await w.put("/api/settings/risk", json=SETTINGS)
     res = (await r.post("/api/risk/calculate", json=body)).json()
@@ -97,7 +97,7 @@ async def test_calculator(api: Any) -> None:
     assert res["quantity"] == "18.82"
 
     bad = await r.post("/api/risk/calculate", json={**body, "stop_loss": "101"})
-    assert bad.status_code == 400 and "long only" in bad.json()["error"]["message"]
+    assert bad.status_code == 400 and "hanya long" in bad.json()["error"]["message"]
     assert (await r.post("/api/risk/calculate", json={**body, "symbol": "NOPEUSDT"})).status_code == 404
 
 

@@ -92,7 +92,7 @@ async def test_strategies_listing(setup: tuple[httpx.AsyncClient, httpx.AsyncCli
     assert all(s["markets"] == ["futures"] for s in shorts.values())
     trend = next(s for s in data["strategies"] if s["key"] == "trend_4h")
     assert trend["default_preset"] == "trend" and trend["grid"]["tp1_rs"] == [None]
-    assert data["preset_labels"]["trend"] == "stop 2x ATR, trail 3x ATR, max 336h"
+    assert data["preset_labels"]["trend"] == "stop 2x ATR, trail 3x ATR, maks 336 jam"
     assert {"quick", "standard", "patient", "atr", "structure", "reversion"} <= set(data["presets"])
     assert "walk_forward" in data["modes"] and "pattern_report" in data["modes"]
     by_key = {s["key"]: s for s in data["strategies"]}
@@ -141,12 +141,12 @@ async def test_validation_failures_and_queue_limit(
 ) -> None:
     _, w, _jobs = setup
     bad = await w.post("/api/backtest/run", json=BODY | {"end": "2024-01-01"})
-    assert bad.status_code == 422 and "end date" in bad.json()["error"]["message"]
+    assert bad.status_code == 422 and "tanggal akhir" in bad.json()["error"]["message"]
     bad_grid = await w.post(
         "/api/backtest/run",
         json=BODY | {"mode": "grid", "grid": {"stop_pcts": [x / 100 for x in range(1, 40)]}},
     )
-    assert bad_grid.status_code == 422 and "combinations" in bad_grid.json()["error"]["message"]
+    assert bad_grid.status_code == 422 and "kombinasi" in bad_grid.json()["error"]["message"]
     for _ in range(3):
         assert (await w.post("/api/backtest/run", json=BODY)).status_code == 202
     full = await w.post("/api/backtest/run", json=BODY)
@@ -161,7 +161,7 @@ async def test_missing_data_fails_cleanly(
     await jobs.tick()
     await jobs.wait()
     detail = (await r.get(f"/api/backtest/results/{run['id']}")).json()
-    assert detail["status"] == "failed" and "none of the chosen symbols" in detail["error"]
+    assert detail["status"] == "failed" and "tidak ada pair yang punya data" in detail["error"]
 
 
 async def test_interrupted_runs_are_failed_on_boot(

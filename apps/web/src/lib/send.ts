@@ -11,7 +11,7 @@ export async function apiSend<T>(method: "POST" | "PUT" | "PATCH" | "DELETE", pa
   if (res.status === 204) return undefined as T;
   const data = (await res.json().catch(() => null)) as T | ApiError | null;
   if (!res.ok) {
-    throw new Error((data as ApiError | null)?.error?.message ?? `Request failed with status ${res.status}`);
+    throw new Error((data as ApiError | null)?.error?.message ?? `Request gagal (status ${res.status})`);
   }
   return data as T;
 }

@@ -18,7 +18,7 @@ async function forward(request: NextRequest, { params }: Ctx): Promise<Response>
       {
         error: {
           code: "forbidden",
-          message: "Editing is disabled until the dashboard is password-protected (set DASHBOARD_BASIC_AUTH).",
+          message: "Mengubah data dimatikan sampai dashboard dilindungi password (isi DASHBOARD_BASIC_AUTH).",
         },
       },
       { status: 403 },

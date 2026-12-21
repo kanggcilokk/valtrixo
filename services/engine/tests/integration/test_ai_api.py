@@ -191,7 +191,7 @@ async def test_rejections_errors_limits_and_stale_data(env: dict[str, Any]) -> N
     await save_key(w)
     fake.reply = fake.reply | {"entry": round(env["price"] * 1.05, 4)}  # chasing 5% above the price
     rejected = (await w.post("/api/ai/analyze", json={"symbol": "ETHUSDT"})).json()
-    assert rejected["status"] == "rejected" and "above the current price" in rejected["check_reasons"][0]
+    assert rejected["status"] == "rejected" and "di atas harga sekarang" in rejected["check_reasons"][0]
     assert rejected["outcome"] is None
 
     fake.status = 529
@@ -202,13 +202,13 @@ async def test_rejections_errors_limits_and_stale_data(env: dict[str, Any]) -> N
     fake.status = 200
 
     stale = await w.post("/api/ai/analyze", json={"symbol": "SOLUSDT"})
-    assert stale.status_code == 409 and "not fresh" in stale.json()["error"]["message"]
+    assert stale.status_code == 409 and "belum cukup baru" in stale.json()["error"]["message"]
 
     assert (
         await w.put("/api/ai/settings", json={"active_provider": "anthropic", "daily_request_limit": 2})
     ).status_code == 200
     limited = await w.post("/api/ai/analyze", json={"symbol": "ETHUSDT"})
-    assert limited.status_code == 429 and "limit" in limited.json()["error"]["message"]
+    assert limited.status_code == 429 and "Jatah AI" in limited.json()["error"]["message"]
 
 
 async def test_forward_scoring(env: dict[str, Any]) -> None:

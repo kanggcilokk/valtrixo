@@ -129,10 +129,10 @@ class ExitPlan:
         stop = {
             "pct": f"stop -{pc(self.stop_pct)}",
             "atr": f"stop {self.atr_mult:g}x ATR",
-            "structure": "stop below the setup's low",
+            "structure": "stop di bawah low setup",
         }[self.stop_mode]
         tps = ", ".join(
-            (f"+{tp.pct:g}R" if self.targets_in_r else f"+{pc(tp.pct)}") + f" sell {pc(tp.fraction)}"
+            (f"+{tp.pct:g}R" if self.targets_in_r else f"+{pc(tp.pct)}") + f" tutup {pc(tp.fraction)}"
             for tp in self.take_profits
         )
         trail = (
@@ -142,7 +142,7 @@ class ExitPlan:
             if self.trail_atr_mult
             else ""
         )
-        return ", ".join(x for x in (stop, tps, trail, f"max {self.max_hold_hours:g}h") if x)
+        return ", ".join(x for x in (stop, tps, trail, f"maks {self.max_hold_hours:g} jam") if x)
 
 
 PRESETS: dict[str, ExitPlan] = {

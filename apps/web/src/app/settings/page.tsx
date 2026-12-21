@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 
-import { SettingsView } from "./settings-view";
+import { RiskSettingsView } from "./risk-settings";
 
-export const metadata: Metadata = { title: "Settings" };
+export const metadata: Metadata = { title: "Modal & risiko" };
 
 export default function SettingsPage() {
-  return <SettingsView />;
+  return <RiskSettingsView />;
 }

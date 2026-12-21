@@ -43,11 +43,11 @@ def check_fresh(frames: Mapping[Timeframe, Bars], now_ms: int) -> list[str]:
         last = int(bars.open_time[-1]) if bars is not None and len(bars) else None
         status = timeframe_status(last, tf, now_ms, 2.0, FRESH_GRACE_MS)
         if status is TimeframeStatus.MISSING:
-            problems.append(f"{tf.value}: no closed candles stored")
+            problems.append(f"{tf.value}: belum ada candle tutup yang tersimpan")
         elif status is TimeframeStatus.STALE:
-            problems.append(f"{tf.value}: newest closed candle is out of date")
+            problems.append(f"{tf.value}: candle tutup terbaru sudah telat")
         elif bars is not None and len(bars) < MIN_BARS[tf]:
-            problems.append(f"{tf.value}: only {len(bars)} candles stored, {MIN_BARS[tf]} needed")
+            problems.append(f"{tf.value}: cuma {len(bars)} candle tersimpan, perlu {MIN_BARS[tf]}")
     return problems
 
 

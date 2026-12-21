@@ -46,7 +46,7 @@ limit.
 
 ## Second opinion on live signals
 
-On the Trading signals page each live strategy has an *Ask the AI* switch. When it is on, every new signal for
+Under Riset › Strategi each live strategy has a *Tanya AI* (ask the AI) switch. When it is on, every new signal for
 that strategy triggers one analysis of the pair (same key, model, checks and daily limit as a manual request).
 The answer is linked to the signal, shown on its card, sent to Telegram, and scored like any other prediction.
 It never changes or cancels the signal: comparing the two track records is the point.

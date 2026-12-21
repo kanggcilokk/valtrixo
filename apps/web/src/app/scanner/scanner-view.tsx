@@ -13,10 +13,10 @@ import { useNow } from "@/lib/useApi";
 type SortKey = "rank" | "symbol" | "change" | "volume" | "spread";
 
 const STATUS_TEXT: Record<Ticker["data_status"], { label: string; tone: string }> = {
-  ok: { label: "Current", tone: "text-paper" },
-  stale: { label: "Stale", tone: "text-brass" },
-  incomplete: { label: "Incomplete", tone: "text-down" },
-  unavailable: { label: "No ticker", tone: "text-down" },
+  ok: { label: "Terbaru", tone: "text-paper" },
+  stale: { label: "Telat", tone: "text-brass" },
+  incomplete: { label: "Tidak lengkap", tone: "text-down" },
+  unavailable: { label: "Tidak ada ticker", tone: "text-down" },
 };
 
 const CELL = { ok: "bg-up/80", stale: "bg-brass", missing: "bg-down" } as const;
@@ -54,6 +54,12 @@ export function ScannerView() {
     });
   }, [tickers.data, query, sort]);
 
+  const movers = useMemo(() => {
+    const priced = (tickers.data?.tickers ?? []).filter((t) => t.price_change_pct_24h !== null);
+    const byChange = [...priced].sort((a, b) => Number(b.price_change_pct_24h) - Number(a.price_change_pct_24h));
+    return { up: byChange.slice(0, 5), down: byChange.slice(-5).reverse() };
+  }, [tickers.data]);
+
   const header = (key: SortKey, label: string, right = false) => (
     <th className={right ? "r" : undefined} aria-sort={sort.key === key ? (sort.desc ? "descending" : "ascending") : "none"}>
       <button
@@ -70,17 +76,44 @@ export function ScannerView() {
 
   return (
     <div>
-      <PageHeader title="Market scanner">
+      <PageHeader title="Scanner">
         {tickers.data?.captured_at ? (
           <span className={tickers.data.is_stale ? "text-brass" : undefined}>
-            Scanned {ago(secondsSince(tickers.data.captured_at, now))}
+            Discan {ago(secondsSince(tickers.data.captured_at, now))}
           </span>
         ) : null}
       </PageHeader>
 
+      {movers.up.length ? (
+        <div className="grid gap-x-10 gap-y-3 pb-6 sm:grid-cols-2">
+          {(
+            [
+              ["Naik paling tinggi 24 jam", movers.up],
+              ["Turun paling dalam 24 jam", movers.down],
+            ] as const
+          ).map(([title, list]) => (
+            <div key={title}>
+              <h2 className="pb-1 text-muted">{title}</h2>
+              <ul className="num flex flex-wrap gap-x-4 gap-y-1">
+                {list.map((t) => (
+                  <li key={t.symbol}>
+                    <a href={`/analysis?symbol=${t.symbol}`} className="hover:underline">
+                      {t.symbol.replace(/USDT$/, "")}
+                    </a>{" "}
+                    <span className={direction(t.price_change_pct_24h) === "up" ? "text-up" : "text-down"}>
+                      {percent(t.price_change_pct_24h)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
       <div className="flex flex-wrap items-center gap-4 pb-4">
         <label className="flex items-center gap-3">
-          <span className="text-muted">Find asset</span>
+          <span className="text-muted">Cari koin</span>
           <input
             type="search"
             value={query}
@@ -89,15 +122,12 @@ export function ScannerView() {
             className="w-52 rounded-sm border border-rule-strong bg-panel px-2.5 py-1.5 text-paper placeholder:text-faint"
           />
         </label>
-        <p className="text-muted">
-          Trend, score and signal fill in once a backtested strategy runs (phases 3 and 4). Until then they stay empty.
-        </p>
       </div>
 
       {tickers.error ? <ErrorNote message={tickers.error} /> : null}
-      {tickers.loading && !tickers.data ? <Loading label="Loading the latest scan" /> : null}
+      {tickers.loading && !tickers.data ? <Loading label="Memuat scan terakhir" /> : null}
       {tickers.data && tickers.data.tickers.length === 0 ? (
-        <Empty>No completed scan yet. Once the worker is running, rows appear here within about a minute.</Empty>
+        <Empty>Belum ada scan. Setelah worker jalan, daftar koin muncul di sini dalam sekitar satu menit.</Empty>
       ) : null}
 
       {rows.length > 0 ? (
@@ -106,16 +136,13 @@ export function ScannerView() {
             <thead>
               <tr>
                 {header("rank", "#", true)}
-                {header("symbol", "Asset")}
-                <th className="r">Price</th>
-                {header("change", "24h", true)}
+                {header("symbol", "Koin")}
+                <th className="r">Harga</th>
+                {header("change", "24 jam", true)}
                 {header("volume", "Volume (USDT)", true)}
                 {header("spread", "Spread", true)}
                 <th>Data</th>
-                <th title={timeframes.join(" ")}>Timeframes</th>
-                <th>Trend</th>
-                <th className="r">Score</th>
-                <th>Signal</th>
+                <th title={timeframes.join(" ")}>Timeframe</th>
               </tr>
             </thead>
             <tbody>
@@ -147,22 +174,19 @@ export function ScannerView() {
                     <td className="r num text-muted">{bps(t.spread_bps)}</td>
                     <td className={st.tone}>{st.label}</td>
                     <td>
-                      <span className="flex gap-[3px]" aria-label={timeframes.map((tf) => `${tf} ${t.timeframe_health[tf]?.status ?? "not tracked"}`).join(", ")}>
+                      <span className="flex gap-[3px]" aria-label={timeframes.map((tf) => `${tf} ${t.timeframe_health[tf]?.status ?? "tidak dipantau"}`).join(", ")}>
                         {timeframes.map((tf) => {
                           const h = t.timeframe_health[tf];
                           return (
                             <span
                               key={tf}
-                              title={`${tf}: ${h?.status ?? "not tracked"}`}
+                              title={`${tf}: ${h?.status ?? "tidak dipantau"}`}
                               className={`block h-3 w-[7px] ${h ? CELL[h.status] : "bg-rule"}`}
                             />
                           );
                         })}
                       </span>
                     </td>
-                    <td className="text-faint">—</td>
-                    <td className="r text-faint">—</td>
-                    <td className="text-faint">—</td>
                   </tr>
                 );
               })}

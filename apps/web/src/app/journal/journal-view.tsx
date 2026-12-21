@@ -6,7 +6,7 @@ import { useState } from "react";
 import { Button, Field, isDecimal, Message } from "@/components/Form";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorNote, Loading } from "@/components/States";
-import { price, usdt } from "@/lib/format";
+import { price, usdt, when } from "@/lib/format";
 import { apiSend } from "@/lib/send";
 import type { Asset, JournalEntry, JournalList, JournalStats, Market, Side } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
@@ -21,16 +21,6 @@ function localNow(): string {
 /** datetime-local value → ISO string with the browser's offset applied. */
 function toIso(local: string): string {
   return new Date(local).toISOString();
-}
-
-function when(iso: string | null): string {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleString(undefined, {
-    day: "2-digit",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 }
 
 function signed(v: string | null, suffix = ""): { text: string; tone: string } {
@@ -54,14 +44,14 @@ function Kind({ e }: { e: JournalEntry }) {
 function Stats({ s }: { s: JournalStats }) {
   const net = signed(s.net_pnl, " USDT");
   const items: [string, string, string?][] = [
-    ["Closed trades", String(s.closed_trades)],
+    ["Trade ditutup", String(s.closed_trades)],
     ["Win rate", s.win_rate_pct ? `${s.win_rate_pct}%` : "—"],
-    ["Net P/L", net.text, net.tone],
-    ["Average R", s.average_r ?? "—"],
-    ["Expectancy per trade", s.expectancy ? `${usdt(s.expectancy)} USDT` : "—"],
-    ["Profit factor", s.profit_factor ?? (s.closed_trades ? "no losses" : "—")],
-    ["Losses in a row", `${s.current_loss_streak} (longest ${s.longest_loss_streak})`],
-    ["Average hold", s.average_holding_hours ? `${s.average_holding_hours} h` : "—"],
+    ["Profit/rugi bersih", net.text, net.tone],
+    ["Rata-rata R", s.average_r ?? "—"],
+    ["Rata-rata per trade", s.expectancy ? `${usdt(s.expectancy)} USDT` : "—"],
+    ["Profit factor", s.profit_factor ?? (s.closed_trades ? "belum ada rugi" : "—")],
+    ["Kalah beruntun", `${s.current_loss_streak} (terpanjang ${s.longest_loss_streak})`],
+    ["Rata-rata lama tahan", s.average_holding_hours ? `${s.average_holding_hours} jam` : "—"],
   ];
   return (
     <dl className="grid grid-cols-2 gap-x-8 gap-y-4 border-b border-rule pb-6 sm:grid-cols-4">
@@ -120,16 +110,16 @@ function AddTrade({ assets, isPaper, onDone }: { assets: Asset[]; isPaper: boole
 
   const save = async () => {
     setError(null);
-    const required: [string, string][] = [["Entry price", draft.entry_price], ["Quantity", draft.quantity], ["Fees", draft.fees]];
+    const required: [string, string][] = [["Harga entry", draft.entry_price], ["Jumlah", draft.quantity], ["Fee", draft.fees]];
     const optional: [string, string][] = [["Stop loss", draft.stop_loss], ["Take profit", draft.take_profit]];
     if (draft.market === "futures" && draft.leverage.trim() && !/^\d{1,3}$/.test(draft.leverage.trim())) {
-      setError("Leverage: enter a whole number, for example 3.");
+      setError("Leverage: isi bilangan bulat, misalnya 3.");
       return;
     }
-    if (draft.closed) required.push(["Exit price", draft.exit_price]);
+    if (draft.closed) required.push(["Harga exit", draft.exit_price]);
     const bad = required.find(([, v]) => !isDecimal(v)) ?? optional.find(([, v]) => v.trim() && !isDecimal(v));
     if (bad) {
-      setError(`${bad[0]}: enter a number.`);
+      setError(`${bad[0]}: isi dengan angka.`);
       return;
     }
     setSaving(true);
@@ -154,7 +144,7 @@ function AddTrade({ assets, isPaper, onDone }: { assets: Asset[]; isPaper: boole
       });
       onDone();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save the trade.");
+      setError(err instanceof Error ? err.message : "Gagal menyimpan trade.");
     } finally {
       setSaving(false);
     }
@@ -168,10 +158,10 @@ function AddTrade({ assets, isPaper, onDone }: { assets: Asset[]; isPaper: boole
         void save();
       }}
     >
-      <h2 className="heading pb-4">Record a {isPaper ? "paper " : ""}trade</h2>
+      <h2 className="heading pb-4">Catat trade{isPaper ? " paper" : ""}</h2>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <label className="block">
-          <span className="block text-muted">Asset</span>
+          <span className="block text-muted">Koin</span>
           <select value={draft.symbol} onChange={set("symbol")}
             className="mt-1 w-full rounded-sm border border-rule-strong bg-panel px-2 py-1.5 text-paper">
             {!assets.some((a) => a.symbol === draft.symbol) && draft.symbol ? <option>{draft.symbol}</option> : null}
@@ -191,7 +181,7 @@ function AddTrade({ assets, isPaper, onDone }: { assets: Asset[]; isPaper: boole
         {draft.market === "futures" ? (
           <>
             <label className="block">
-              <span className="block text-muted">Direction</span>
+              <span className="block text-muted">Arah</span>
               <select value={draft.side} onChange={set("side")}
                 className="mt-1 w-full rounded-sm border border-rule-strong bg-panel px-2 py-1.5 text-paper">
                 <option value="long">Long</option>
@@ -201,33 +191,33 @@ function AddTrade({ assets, isPaper, onDone }: { assets: Asset[]; isPaper: boole
             <Field label="Leverage" suffix="x" inputMode="numeric" value={draft.leverage} onChange={set("leverage")} />
           </>
         ) : null}
-        <Field label="Entry time (your local time)" type="datetime-local" value={draft.entry_time} onChange={set("entry_time")} />
-        <Field label="Entry price" inputMode="decimal" value={draft.entry_price} onChange={set("entry_price")} />
-        <Field label="Quantity" inputMode="decimal" value={draft.quantity} onChange={set("quantity")} />
+        <Field label="Waktu entry (jam lokal)" type="datetime-local" value={draft.entry_time} onChange={set("entry_time")} />
+        <Field label="Harga entry" inputMode="decimal" value={draft.entry_price} onChange={set("entry_price")} />
+        <Field label="Jumlah" inputMode="decimal" value={draft.quantity} onChange={set("quantity")} />
         <Field label="Stop loss" inputMode="decimal" value={draft.stop_loss} onChange={set("stop_loss")}
-          hint={draft.market === "futures" && draft.side === "short" ? "Above the entry for a short" : "Needed to measure the trade in R"} />
+          hint={draft.market === "futures" && draft.side === "short" ? "Di atas entry untuk short" : "Perlu untuk mengukur trade dalam R"} />
         <Field label="Take profit" inputMode="decimal" value={draft.take_profit} onChange={set("take_profit")} />
-        <Field label="Fees paid" suffix="USDT" inputMode="decimal" value={draft.fees} onChange={set("fees")} />
-        <Field label="Setup" placeholder="e.g. 4H breakout retest" maxLength={80} value={draft.setup} onChange={set("setup")} />
+        <Field label="Fee dibayar" suffix="USDT" inputMode="decimal" value={draft.fees} onChange={set("fees")} />
+        <Field label="Setup" placeholder="mis. breakout 4H retest" maxLength={80} value={draft.setup} onChange={set("setup")} />
         <label className="block sm:col-span-2 lg:col-span-4">
-          <span className="block text-muted">Notes</span>
+          <span className="block text-muted">Catatan</span>
           <textarea value={draft.notes} onChange={set("notes")} rows={2} maxLength={4000}
             className="mt-1 w-full rounded-sm border border-rule-strong bg-panel px-2.5 py-1.5 text-paper" />
         </label>
         <label className="flex items-center gap-2 sm:col-span-2 lg:col-span-4">
           <input type="checkbox" checked={draft.closed} onChange={set("closed")} className="accent-[var(--color-paper)]" />
-          <span>This trade is already closed</span>
+          <span>Trade ini sudah ditutup</span>
         </label>
         {draft.closed ? (
           <>
-            <Field label="Exit time" type="datetime-local" value={draft.exit_time} onChange={set("exit_time")} />
-            <Field label="Exit price" inputMode="decimal" value={draft.exit_price} onChange={set("exit_price")} />
+            <Field label="Waktu exit" type="datetime-local" value={draft.exit_time} onChange={set("exit_time")} />
+            <Field label="Harga exit" inputMode="decimal" value={draft.exit_price} onChange={set("exit_price")} />
           </>
         ) : null}
       </div>
       <div className="mt-5 flex flex-wrap items-center gap-4">
-        <Button type="submit" disabled={saving}>{saving ? "Saving…" : "Save trade"}</Button>
-        <Button variant="quiet" onClick={onDone}>Cancel</Button>
+        <Button type="submit" disabled={saving}>{saving ? "Menyimpan…" : "Simpan trade"}</Button>
+        <Button variant="quiet" onClick={onDone}>Batal</Button>
         {error ? <Message tone="error">{error}</Message> : null}
       </div>
     </form>
@@ -243,7 +233,7 @@ function CloseRow({ entry, onDone }: { entry: JournalEntry; onDone: () => void }
   const futures = entry.market === "futures";
   const close = async () => {
     if (!isDecimal(exitPrice) || !isDecimal(fees) || (futures && !/^-?\d+([.,]\d+)?$/.test(funding.trim()))) {
-      setError("Enter the exit price, total fees and funding as numbers.");
+      setError("Isi harga exit, total fee dan funding dengan angka.");
       return;
     }
     try {
@@ -255,22 +245,22 @@ function CloseRow({ entry, onDone }: { entry: JournalEntry; onDone: () => void }
       });
       onDone();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not close the trade.");
+      setError(err instanceof Error ? err.message : "Gagal menutup trade.");
     }
   };
   return (
     <tr>
       <td colSpan={9} className="bg-panel">
         <div className="flex flex-wrap items-end gap-4 py-2">
-          <Field label="Exit time" type="datetime-local" value={exitTime} onChange={(e) => setExitTime(e.target.value)} />
-          <Field label="Exit price" inputMode="decimal" value={exitPrice} onChange={(e) => setExitPrice(e.target.value)} />
-          <Field label="Total fees" suffix="USDT" inputMode="decimal" value={fees} onChange={(e) => setFees(e.target.value)} />
+          <Field label="Waktu exit" type="datetime-local" value={exitTime} onChange={(e) => setExitTime(e.target.value)} />
+          <Field label="Harga exit" inputMode="decimal" value={exitPrice} onChange={(e) => setExitPrice(e.target.value)} />
+          <Field label="Total fee" suffix="USDT" inputMode="decimal" value={fees} onChange={(e) => setFees(e.target.value)} />
           {futures ? (
-            <Field label="Funding paid" suffix="USDT" inputMode="decimal" value={funding}
-              onChange={(e) => setFunding(e.target.value)} hint="Negative if you received it" />
+            <Field label="Funding dibayar" suffix="USDT" inputMode="decimal" value={funding}
+              onChange={(e) => setFunding(e.target.value)} hint="Minus kalau kamu yang menerima" />
           ) : null}
-          <Button onClick={close}>Close trade</Button>
-          <Button variant="quiet" onClick={onDone}>Cancel</Button>
+          <Button onClick={close}>Tutup trade</Button>
+          <Button variant="quiet" onClick={onDone}>Batal</Button>
           {error ? <Message tone="error">{error}</Message> : null}
         </div>
       </td>
@@ -289,12 +279,12 @@ export function JournalView() {
   const assets = useApi<Asset[]>("market/assets?universe_only=true");
 
   const remove = async (e: JournalEntry) => {
-    if (!window.confirm(`Delete the ${e.symbol} trade from ${when(e.entry_time)}? This cannot be undone.`)) return;
+    if (!window.confirm(`Hapus trade ${e.symbol} dari ${when(e.entry_time)}? Tidak bisa dibatalkan.`)) return;
     try {
       await apiSend("DELETE", `journal/${e.id}`);
       journal.reload();
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : "Could not delete the trade.");
+      window.alert(err instanceof Error ? err.message : "Gagal menghapus trade.");
     }
   };
 
@@ -303,8 +293,8 @@ export function JournalView() {
 
   return (
     <div className="space-y-10">
-      <PageHeader title="Trading journal">
-        <div role="radiogroup" aria-label="Journal" className="flex border border-rule-strong">
+      <PageHeader title="Jurnal">
+        <div role="radiogroup" aria-label="Jenis jurnal" className="flex border border-rule-strong">
           {[false, true].map((p) => (
             <button key={String(p)} type="button" role="radio" aria-checked={isPaper === p} onClick={() => setIsPaper(p)}
               className={`px-3 py-1.5 ${isPaper === p ? "bg-paper text-ground" : "text-muted hover:text-paper"}`}>
@@ -312,7 +302,7 @@ export function JournalView() {
             </button>
           ))}
         </div>
-        {!adding ? <Button onClick={() => setAdding(true)}>Record a trade</Button> : null}
+        {!adding ? <Button onClick={() => setAdding(true)}>Catat trade</Button> : null}
       </PageHeader>
 
       {journal.error ? <ErrorNote message={journal.error} /> : null}
@@ -327,20 +317,20 @@ export function JournalView() {
           }}
         />
       ) : null}
-      {journal.loading && !journal.data ? <Loading label="Loading trades" /> : null}
+      {journal.loading && !journal.data ? <Loading label="Memuat trade" /> : null}
       {journal.data ? <Stats s={journal.data.stats} /> : null}
 
       <section aria-labelledby="open-heading">
-        <h2 id="open-heading" className="heading border-b border-rule pb-2">Open</h2>
+        <h2 id="open-heading" className="heading border-b border-rule pb-2">Terbuka</h2>
         {open.length === 0 ? (
-          <p className="mt-3 text-muted">No open {isPaper ? "paper " : ""}trades.</p>
+          <p className="mt-3 text-muted">Tidak ada trade{isPaper ? " paper" : ""} yang terbuka.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="grid-table mt-2">
               <thead>
                 <tr>
-                  <th>Asset</th><th>Opened</th><th className="r">Entry</th><th className="r">Quantity</th>
-                  <th className="r">Value</th><th className="r">Stop</th><th className="r">Risk</th><th>Setup</th><th />
+                  <th>Koin</th><th>Dibuka</th><th className="r">Entry</th><th className="r">Jumlah</th>
+                  <th className="r">Nilai</th><th className="r">Stop</th><th className="r">Risiko</th><th>Setup</th><th />
                 </tr>
               </thead>
               <tbody>
@@ -356,16 +346,16 @@ export function JournalView() {
       </section>
 
       <section aria-labelledby="closed-heading">
-        <h2 id="closed-heading" className="heading border-b border-rule pb-2">Closed</h2>
+        <h2 id="closed-heading" className="heading border-b border-rule pb-2">Ditutup</h2>
         {closed.length === 0 ? (
-          <p className="mt-3 text-muted">No closed trades yet. Results, win rate and R appear once you close one.</p>
+          <p className="mt-3 text-muted">Belum ada trade yang ditutup. Hasil, win rate dan R muncul setelah kamu menutup satu.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="grid-table mt-2">
               <thead>
                 <tr>
-                  <th>Asset</th><th>Closed</th><th className="r">Entry</th><th className="r">Exit</th>
-                  <th className="r">Quantity</th><th className="r">P/L</th><th className="r">R</th><th className="r">Held</th><th>Setup</th><th />
+                  <th>Koin</th><th>Ditutup</th><th className="r">Entry</th><th className="r">Exit</th>
+                  <th className="r">Jumlah</th><th className="r">Profit/rugi</th><th className="r">R</th><th className="r">Lama</th><th>Setup</th><th />
                 </tr>
               </thead>
               <tbody>
@@ -380,10 +370,10 @@ export function JournalView() {
                       <td className="r num">{price(e.quantity)}</td>
                       <td className={`r num ${pnl.tone}`}>{pnl.text}</td>
                       <td className={`r num ${signed(e.r_multiple).tone}`}>{e.r_multiple ?? "—"}</td>
-                      <td className="r num text-muted">{e.holding_hours ? `${e.holding_hours} h` : "—"}</td>
+                      <td className="r num text-muted">{e.holding_hours ? `${e.holding_hours} jam` : "—"}</td>
                       <td className="max-w-48 truncate text-muted" title={e.notes ?? undefined}>{e.setup ?? ""}</td>
                       <td className="r">
-                        <button type="button" onClick={() => remove(e)} className="text-faint hover:text-down">Delete</button>
+                        <button type="button" onClick={() => remove(e)} className="text-faint hover:text-down">Hapus</button>
                       </td>
                     </tr>
                   );
@@ -411,12 +401,12 @@ function FragmentRows({ entry: e, closing, onClose, onDone, onDelete }: {
           {usdt(e.notional)}
           {e.margin ? <span className="block text-xs text-faint">margin {usdt(e.margin)}</span> : null}
         </td>
-        <td className={`r num ${e.stop_loss ? "" : "text-brass"}`}>{e.stop_loss ? price(e.stop_loss) : "none"}</td>
+        <td className={`r num ${e.stop_loss ? "" : "text-brass"}`}>{e.stop_loss ? price(e.stop_loss) : "tidak ada"}</td>
         <td className="r num text-muted">{e.initial_risk ? usdt(e.initial_risk) : "—"}</td>
         <td className="max-w-48 truncate text-muted" title={e.notes ?? undefined}>{e.setup ?? ""}</td>
         <td className="r whitespace-nowrap">
-          <button type="button" onClick={onClose} className="mr-4 hover:underline">Close</button>
-          <button type="button" onClick={onDelete} className="text-faint hover:text-down">Delete</button>
+          <button type="button" onClick={onClose} className="mr-4 hover:underline">Tutup</button>
+          <button type="button" onClick={onDelete} className="text-faint hover:text-down">Hapus</button>
         </td>
       </tr>
       {closing ? <CloseRow entry={e} onDone={onDone} /> : null}

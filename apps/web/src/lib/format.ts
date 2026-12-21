@@ -54,11 +54,23 @@ export function direction(value: string | null | undefined): "up" | "down" | "fl
 
 export function ago(seconds: number | null | undefined): string {
   if (seconds == null || !Number.isFinite(seconds)) return "—";
-  if (seconds < 5) return "just now";
-  if (seconds < 90) return `${Math.round(seconds)} s ago`;
-  if (seconds < 5400) return `${Math.round(seconds / 60)} min ago`;
-  if (seconds < 172800) return `${Math.round(seconds / 3600)} h ago`;
-  return `${Math.round(seconds / 86400)} d ago`;
+  if (seconds < 5) return "baru saja";
+  if (seconds < 90) return `${Math.round(seconds)} dtk lalu`;
+  if (seconds < 5400) return `${Math.round(seconds / 60)} mnt lalu`;
+  if (seconds < 172800) return `${Math.round(seconds / 3600)} jam lalu`;
+  return `${Math.round(seconds / 86400)} hari lalu`;
+}
+
+/** Local date and time, Indonesian month names: "21 Des 14.05". */
+export function when(iso: string | number | null | undefined): string {
+  if (iso == null || iso === "") return "—";
+  return new Date(iso).toLocaleString("id-ID", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+/** Local date: "21 Des 2026". */
+export function day(iso: string | number | null | undefined): string {
+  if (iso == null || iso === "") return "—";
+  return new Date(iso).toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" });
 }
 
 export function secondsSince(iso: string | null | undefined, now: number | null): number | null {

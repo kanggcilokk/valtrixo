@@ -148,46 +148,48 @@ def warnings_for(m: dict[str, Any]) -> list[str]:
     if m["trades"] == 0:
         if found == 0:
             w.append(
-                "The strategy found no entry signal in this period: its conditions never all lined up on "
-                "these pairs. Try more pairs, a longer period or another strategy."
+                "Strategi tidak menemukan sinyal entry di periode ini: syaratnya tidak pernah terpenuhi "
+                "bersamaan di pair ini. Coba tambah pair, perpanjang periode, atau ganti strategi."
             )
         else:
-            top, count = next(iter(skipped.items()), ("unknown", found))
-            hint = (
-                " Raise the starting balance or the risk per trade." if top.startswith("order below") else ""
-            )
+            top, count = next(iter(skipped.items()), ("tidak diketahui", found))
+            hint = " Naikkan saldo awal atau risiko per trade." if top.startswith("order di bawah") else ""
             w.append(
-                f"{found} entry signals were found but none was traded. "
-                f"Most common reason: {top} ({count}x).{hint}"
+                f"Ditemukan {found} sinyal entry tapi tidak ada yang diambil. "
+                f"Alasan paling sering: {top} ({count}x).{hint}"
             )
     elif m["trades"] < MIN_TRADES:
-        w.append(f"Only {m['trades']} trades. Below {MIN_TRADES} the results say little about the future.")
+        w.append(f"Cuma {m['trades']} trade. Di bawah {MIN_TRADES} trade, hasilnya belum bisa dipercaya.")
     net_r, gross_r = m.get("expectancy_r"), m.get("expectancy_r_gross")
     if m["trades"] >= 10 and net_r is not None and gross_r is not None and net_r < 0:
         if gross_r > 0:
             w.append(
-                f"Before costs the average trade made {gross_r:+.2f}R; fees, slippage and spread turned it "
-                f"into {net_r:+.2f}R. Lower costs or larger moves per trade could change the result."
+                f"Sebelum biaya rata-rata trade untung {gross_r:+.2f}R; fee, slippage dan spread membuatnya "
+                f"jadi {net_r:+.2f}R. Biaya lebih kecil atau gerak per trade lebih besar bisa mengubah "
+                "hasilnya."
             )
         else:
             w.append(
-                f"Even before costs the average trade lost ({gross_r:+.2f}R): the entries themselves show no "
-                "edge in this period."
+                f"Bahkan sebelum biaya rata-rata trade sudah rugi ({gross_r:+.2f}R): entry-nya sendiri tidak "
+                "punya edge di periode ini."
             )
-    small = sum(v for k, v in skipped.items() if k.startswith("order below"))
+    small = sum(v for k, v in skipped.items() if k.startswith("order di bawah"))
     if m["trades"] > 0 and small:
         w.append(
-            f"{small} signals were skipped because the order would be below Binance's minimum order value. "
-            "Raise the starting balance or the risk per trade."
+            f"{small} sinyal dilewati karena nilai order-nya di bawah minimum Binance. "
+            "Naikkan saldo awal atau risiko per trade."
         )
     if m["profit_factor"] is not None and m["profit_factor"] < 1:
-        w.append("Profit factor is below 1 after costs: this setup lost money in the test.")
+        w.append("Profit factor di bawah 1 setelah biaya: setup ini rugi di tes.")
     if (m["max_drawdown_pct"] or 0) > 20:
-        w.append(f"Maximum drawdown was {m['max_drawdown_pct']}%. Expect deeper drawdowns live.")
+        w.append(f"Drawdown terdalam {m['max_drawdown_pct']}%. Saat live, siap-siap lebih dalam.")
     if (m["costs_pct_of_gross_profit"] or 0) > 50:
-        w.append("Fees and slippage took more than half of the gross profit; small edges disappear live.")
+        w.append("Fee dan slippage memakan lebih dari separuh profit kotor; edge kecil hilang saat live.")
     if (m["max_consecutive_losses"] or 0) >= 6:
-        w.append(f"{m['max_consecutive_losses']} losses in a row happened in the test; size for worse.")
+        w.append(
+            f"Di tes sempat kalah {m['max_consecutive_losses']} kali beruntun; siapkan risiko untuk yang "
+            "lebih buruk."
+        )
     return w
 
 

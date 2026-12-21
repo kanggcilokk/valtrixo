@@ -113,7 +113,7 @@ def test_rising_market_gives_no_shorts_and_short_signals_point_down() -> None:
     s = get_strategy("pullback_1h_short").evaluate(down, btc=down)
     i = int(np.flatnonzero(s.entry)[0])
     assert s.side == -1 and s.features["structure_stop"][i] >= s.features["close"][i]
-    assert any("below EMA50" in r for r in s.reasons(i))
+    assert any("di bawah EMA50" in r for r in s.reasons(i))
 
 
 def test_btc_regime_filter_blocks_entries() -> None:

@@ -5,11 +5,11 @@ import { Loading } from "@/components/States";
 
 import { JournalView } from "./journal-view";
 
-export const metadata: Metadata = { title: "Trading journal" };
+export const metadata: Metadata = { title: "Jurnal" };
 
 export default function JournalPage() {
   return (
-    <Suspense fallback={<Loading label="Loading journal" />}>
+    <Suspense fallback={<Loading label="Memuat jurnal" />}>
       <JournalView />
     </Suspense>
   );

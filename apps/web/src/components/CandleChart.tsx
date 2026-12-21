@@ -118,5 +118,5 @@ export function CandleChart({ bars, precision, resetKey }: { bars: ChartBar[]; p
     }
   }, [bars, resetKey]);
 
-  return <div ref={host} className="h-[520px] w-full" aria-label="Candlestick chart with volume" role="img" />;
+  return <div ref={host} className="h-[520px] w-full" aria-label="Chart candlestick dengan volume" role="img" />;
 }

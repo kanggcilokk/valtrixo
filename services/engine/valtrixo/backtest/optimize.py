@@ -91,7 +91,7 @@ class GridSpec:
                 seen.add(plan.label())
                 out.append(plan)
         if len(out) > MAX_COMBINATIONS:
-            raise ValueError(f"{len(out)} combinations; the limit is {MAX_COMBINATIONS}. Narrow the grid.")
+            raise ValueError(f"{len(out)} kombinasi; batasnya {MAX_COMBINATIONS}. Kurangi pilihannya.")
         return out
 
     @classmethod
@@ -168,7 +168,9 @@ def out_of_sample(
     best_is = is_rows[0]["metrics"] if is_rows else None
     notes = []
     if not ranked:
-        notes.append("No combination had enough trades in-sample; the configured exit plan was used instead.")
+        notes.append(
+            "Tidak ada kombinasi dengan trade yang cukup di data pemilihan; exit plan yang diatur dipakai."
+        )
     if (
         best_is
         and best_is["expectancy_r"] is not None
@@ -317,7 +319,8 @@ def run_mode(
         cut -= cut % Timeframe.M15.milliseconds
         if cut - config.start_ms < 60 * DAY_MS:
             raise ValueError(
-                "with the holdout, at least 60 days must remain for choosing; use a longer period"
+                "dengan 6 bulan disisihkan, minimal harus tersisa 60 hari untuk memilih; "
+                "pakai periode lebih panjang"
             )
         config = replace(config, end_ms=cut)
     out = _run_selection(mode, signals, data, config, spec, opts)
@@ -351,8 +354,8 @@ def run_mode(
             | {"expectancy_r_gross": hm["expectancy_r_gross"], "warnings": hm["warnings"]},
         }
         out.setdefault("notes", []).append(
-            f"The last {holdout_days} days were kept out of every choice and tested once at the end (see "
-            "Holdout). Trust that result more than the rest."
+            f"{holdout_days} hari terakhir tidak dipakai untuk memilih apa pun dan dites sekali di akhir "
+            "(lihat Holdout). Percayai hasil itu lebih dari yang lain."
         )
         headline = ([Segment(config.end_ms, final_end, plan)], hold, hm)
     if headline is not None and opts.get("benchmarks", True):
@@ -395,8 +398,8 @@ def _run_selection(
             "chosen_plan": best_plan.to_dict(),
             "chosen_label": summarize_plan(best_plan),
             "notes": [
-                "The best grid row is chosen on the same data it is measured on, so it is optimistic. "
-                "Check it with out-of-sample or walk-forward before trusting it."
+                "Kombinasi terbaik dipilih dari data yang sama dengan pengukurannya, jadi terlalu optimis. "
+                "Cek dulu dengan out-of-sample atau walk-forward sebelum dipercaya."
             ],
             "result": res,
         }

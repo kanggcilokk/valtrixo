@@ -42,5 +42,5 @@ export function EquityChart({ points, start }: { points: [number, number][]; sta
     return () => chart.remove();
   }, [points, start]);
 
-  return <div ref={host} className="h-72 w-full" role="img" aria-label="Equity curve of the backtest" />;
+  return <div ref={host} className="h-72 w-full" role="img" aria-label="Kurva saldo backtest" />;
 }

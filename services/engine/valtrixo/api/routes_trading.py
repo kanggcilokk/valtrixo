@@ -79,29 +79,34 @@ async def risk_status(session: SessionDep, _: ReadRole) -> RiskStatusOut:
     alerts: list[RiskAlert] = []
     if capital <= 0:
         alerts.append(
-            RiskAlert(level="warning", message="Set your trading capital to enable position sizing.")
+            RiskAlert(level="warning", message="Isi modal trading supaya ukuran posisi bisa dihitung.")
         )
     if daily_used is not None and daily_used >= 100:
         alerts.append(
-            RiskAlert(level="danger", message="Daily loss limit reached. No new positions until 00:00 UTC.")
+            RiskAlert(
+                level="danger",
+                message="Batas rugi harian tercapai. Jangan buka posisi baru sampai 07.00 WIB.",
+            )
         )
     elif daily_used is not None and daily_used >= 50:
-        alerts.append(RiskAlert(level="warning", message=f"{daily_used}% of today's loss limit is used."))
+        alerts.append(
+            RiskAlert(level="warning", message=f"{daily_used}% batas rugi hari ini sudah terpakai.")
+        )
     if state.open_positions >= settings.max_open_positions:
         alerts.append(
-            RiskAlert(level="warning", message=f"Maximum open positions reached ({state.open_positions}).")
+            RiskAlert(
+                level="warning", message=f"Jumlah posisi terbuka sudah maksimal ({state.open_positions})."
+            )
         )
     if exposure_pct is not None and exposure_pct >= settings.max_portfolio_exposure_pct:
         alerts.append(
-            RiskAlert(level="warning", message=f"Portfolio exposure is at {exposure_pct}% of capital.")
+            RiskAlert(level="warning", message=f"Eksposur portofolio sudah {exposure_pct}% dari modal.")
         )
     if state.consecutive_losses >= settings.consecutive_loss_warning:
-        alerts.append(
-            RiskAlert(level="warning", message=f"{state.consecutive_losses} losing trades in a row.")
-        )
+        alerts.append(RiskAlert(level="warning", message=f"Kalah {state.consecutive_losses} kali beruntun."))
     if no_stop:
         alerts.append(
-            RiskAlert(level="warning", message=f"{no_stop} open trade(s) have no stop loss in the journal.")
+            RiskAlert(level="warning", message=f"{no_stop} trade terbuka belum punya stop loss di jurnal.")
         )
     return RiskStatusOut(
         settings=RiskSettingsOut.model_validate(settings),
@@ -123,7 +128,7 @@ async def risk_calculate(body: RiskCalculationIn, session: SessionDep, _: ReadRo
     profile, the symbol's exchange rules and open journal trades."""
     asset = await trepo.asset_by_symbol(session, body.symbol)
     if asset is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"unknown symbol {body.symbol}")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"simbol {body.symbol} tidak dikenal")
     settings = await trepo.active_risk_settings(session)
     state, _no_stop = await trepo.portfolio_state(session, _now())
     spread = (
@@ -133,7 +138,7 @@ async def risk_calculate(body: RiskCalculationIn, session: SessionDep, _: ReadRo
     if body.market == "futures":
         return await _futures_calculation(body, session, settings, state, spread, rules)
     if body.side == "short":
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "shorts are only possible on the futures market")
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "short hanya bisa di market futures")
     try:
         plan = plan_long_position(
             capital=settings.trading_capital,
@@ -325,28 +330,28 @@ def _check_trade(values: dict[str, Any]) -> dict[str, Any]:
     now = _now()
     side, market = values.get("side") or "long", values.get("market") or "spot"
     if side == "short" and market != "futures":
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, "a short trade must be on the futures market"
-        )
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "trade short harus di market futures")
     if values.get("leverage") is not None and market != "futures":
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "leverage applies to futures trades only")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "leverage hanya untuk trade futures")
     entry_time, exit_time = values.get("entry_time"), values.get("exit_time")
     entry, exit_price, stop = values.get("entry_price"), values.get("exit_price"), values.get("stop_loss")
     if (exit_time is None) != (exit_price is None):
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "exit_time and exit_price go together")
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "waktu exit dan harga exit harus diisi bersama"
+        )
     if entry_time is not None and entry_time > now + FUTURE_TOLERANCE:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "entry_time is in the future")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "waktu entry ada di masa depan")
     if exit_time is not None:
         if exit_time > now + FUTURE_TOLERANCE:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "exit_time is in the future")
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "waktu exit ada di masa depan")
         if entry_time is not None and exit_time < entry_time:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "exit_time is before entry_time")
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "waktu exit sebelum waktu entry")
     if stop is not None and entry is not None:
         if side == "long" and stop >= entry:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "stop_loss must be below entry_price")
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "stop loss harus di bawah harga entry")
         if side == "short" and stop <= entry:
             raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_CONTENT, "stop_loss must be above entry_price for a short"
+                status.HTTP_422_UNPROCESSABLE_CONTENT, "untuk short, stop loss harus di atas harga entry"
             )
     if exit_price is not None and entry is not None:
         values["realized_pnl"] = realized_pnl(
@@ -384,12 +389,12 @@ async def list_journal(
 async def create_journal_entry(body: JournalEntryIn, session: SessionDep, _: WriteRole) -> JournalEntryOut:
     asset = await trepo.asset_by_symbol(session, body.symbol)
     if asset is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"unknown symbol {body.symbol}")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"simbol {body.symbol} tidak dikenal")
     if body.signal_id is not None:
         signal = await session.get(Signal, body.signal_id)
         if signal is None or signal.asset_id != asset.id:
             raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_CONTENT, "signal_id does not match a signal for this pair"
+                status.HTTP_422_UNPROCESSABLE_CONTENT, "signal_id bukan sinyal untuk pair ini"
             )
         values = _check_trade(body.model_dump(exclude={"symbol"}) | {"strategy_id": signal.strategy_id})
     else:
@@ -405,7 +410,7 @@ async def update_journal_entry(
 ) -> JournalEntryOut:
     found = await trepo.get_entry(session, entry_id)
     if found is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"journal entry {entry_id} not found")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"trade jurnal {entry_id} tidak ditemukan")
     entry, _symbol = found
     changes = body.model_dump(exclude_unset=True)
     for required in (
@@ -420,7 +425,7 @@ async def update_journal_entry(
         "funding",
     ):
         if required in changes and changes[required] is None:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"{required} cannot be null")
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"{required} tidak boleh kosong")
     current = {
         c: getattr(entry, c)
         for c in (
@@ -456,5 +461,5 @@ async def delete_journal_entry(entry_id: int, session: SessionDep, _: WriteRole)
     deleted = await trepo.delete_entry(session, entry_id)
     await session.commit()
     if not deleted:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"journal entry {entry_id} not found")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"trade jurnal {entry_id} tidak ditemukan")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
