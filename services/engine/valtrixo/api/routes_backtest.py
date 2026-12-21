@@ -34,6 +34,7 @@ class ExitPlanIn(BaseModel):
     stop_mode: Literal["pct", "atr", "structure"] = "pct"
     atr_mult: float = Field(default=2.0, ge=0.2, le=10)
     targets_in_r: bool = False
+    trail_atr_mult: float | None = Field(default=None, ge=0.5, le=20)
 
 
 class BacktestRunIn(BaseModel):
@@ -100,6 +101,7 @@ async def list_strategies(_: ReadRole) -> dict[str, Any]:
                 "default_preset": s.spec.default_preset,
                 "side": s.spec.side,
                 "markets": ["futures"] if s.spec.side == "short" else ["spot", "futures"],
+                "grid": dict(s.spec.default_grid) if s.spec.default_grid else None,
             }
             for s in STRATEGIES.values()
         ],
@@ -113,6 +115,7 @@ async def list_strategies(_: ReadRole) -> dict[str, Any]:
             "max_hold_hours": list(GridSpec().max_hold_hours),
             "atr_mults": list(GridSpec().atr_mults),
             "tp1_rs": list(GridSpec().tp1_rs),
+            "trail_atr_mults": list(GridSpec().trail_atr_mults),
         },
         "modes": ["historical", "grid", "out_of_sample", "walk_forward", "pattern_report"],
         "warmup_days": WARMUP_DAYS,
@@ -127,7 +130,7 @@ async def queue_backtest(body: BacktestRunIn, session: SessionDep, _: WriteRole)
     try:
         req.validate()
         if req.mode not in ("historical", "pattern_report"):
-            GridSpec.from_dict(req.grid).plans()
+            req.grid_spec().plans()
     except ValueError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     if await brepo.active_job_count(session) >= MAX_ACTIVE_JOBS:

@@ -170,6 +170,25 @@ short sizing and journal arithmetic); `ruff`, `mypy --strict` (68 files), migrat
 lint, types, tests and build clean; preview in headless Chrome with synthetic data. **Not yet run against the
 real Binance Futures API** (the sandbox cannot reach it); the installer now checks whether the server can.
 
+## Trend update: 4H and daily trend following, and benchmarks — complete
+
+The first real backtests (walk-forward with a holdout, spot and futures) were negative **before costs**: the
+short-term entries had no edge, so no stop or target setting could fix them. This update tries a different style
+and adds the yardsticks needed to judge any strategy.
+
+| Delivered | Where |
+| --- | --- |
+| ATR trailing stop (a multiple of the ATR at the signal), plans without fixed targets, `trend` preset | `signals/exits.py`, `backtest/positions.py` |
+| Four channel-breakout strategies: 4H and 1D, long, and short for futures | `signals/strategies.py` |
+| Strategy-specific grids (no target; ATR stops and trails; 7 and 14 day limits) | `backtest/optimize.py`, `backtest/runner.py` |
+| Benchmarks in every backtest: buy and hold BTC, buy and hold the tested pairs, random entries with the same exits | `backtest/benchmarks.py` |
+| Dashboard: ATR trailing fields, strategy grids filled in when a trend strategy is chosen, **Compared with** table | `apps/web/src/app/backtesting` |
+
+Verification: 263 backend tests pass (including an ATR trail followed bar by bar for a long and a short, the
+trend grid, benchmarks that repeat exactly on a rerun, and benchmarks stored with a queued backtest); `ruff`,
+`mypy --strict` (69 files), no model drift; dashboard lint, types, tests and build clean; preview in headless
+Chrome with synthetic data. **Not yet run on real Binance history** (the sandbox cannot reach the archive).
+
 ## Phase 5: one app with Porto
 
 Signal history and indicators in Asset analysis, a watchlist, and integration with the Porto portfolio
@@ -203,3 +222,7 @@ dashboard so live holdings drive exit signals and portfolio-level risk.
 14. Futures signals are decided on Spot candles and priced at the perpetual's mark price; the two usually
     differ by a small basis. Futures paper trades use futures candles.
 15. Liquidation prices are estimates (one maintenance-margin rate, no fees, no margin tiers).
+16. The trend strategies and benchmarks have only been tested on synthetic data here; whether trend following
+    has an edge on Binance pairs is for the walk-forward runs on the server to show. Random-entry benchmarks
+    sometimes take fewer trades than the strategy (entries landing on an open position are skipped), so compare
+    average R first.

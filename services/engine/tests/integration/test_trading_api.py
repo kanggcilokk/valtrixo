@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 import httpx
@@ -178,8 +179,14 @@ async def test_journal_lifecycle_stats_and_risk_status(api: Any) -> None:
     assert len((await r.get("/api/journal", params={"is_paper": "true"})).json()["entries"]) == 1
 
     status = (await r.get("/api/risk/status")).json()
-    assert status["open_positions"] == 0 and status["realized_pnl_today"] == "-1"
-    assert status["daily_loss_used_pct"] == "0.33" and status["consecutive_losses"] == 1
+    # "today" is the UTC day: just after midnight the exits above can fall on yesterday
+    today = now.date()
+    pnl_today = (99 if (now - timedelta(hours=1)).date() == today else 0) + (
+        -100 if (now - timedelta(minutes=30)).date() == today else 0
+    )
+    used = f"{max(0, -pnl_today) / 300 * 100:.2f}"  # of the 300 USDT daily loss limit
+    assert status["open_positions"] == 0 and Decimal(status["realized_pnl_today"]) == pnl_today
+    assert status["daily_loss_used_pct"] == used and status["consecutive_losses"] == 1
 
     reopened = (
         await w.patch(f"/api/journal/{trade['id']}", json={"exit_time": None, "exit_price": None})

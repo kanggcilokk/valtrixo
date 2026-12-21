@@ -250,3 +250,68 @@ def test_leverage_caps_reduce_the_size() -> None:
             rules=SymbolRules(),
             portfolio=PortfolioState(),
         )
+
+
+def test_atr_trailing_stop_without_targets_long_and_short() -> None:
+    plan = ExitPlan(0.05, (), stop_mode="atr", atr_mult=2.0, trail_atr_mult=3.0, breakeven_after_tp1=False)
+    assert plan.label() == "stop 2x ATR, trail 3x ATR, max 48h"
+    assert ExitPlan.from_dict(plan.to_dict()) == plan
+    with pytest.raises(ValueError, match="not both"):
+        ExitPlan(0.05, (), trail_pct=0.04, trail_atr_mult=3.0)
+    stop, targets = plan.levels(100.0, atr=2.0) or (0, [1.0])
+    assert stop == pytest.approx(96.0) and targets == []
+    rules = ExecutionRules(fee=0.0, market_cost=0.0, trade_through=0.0)
+    p = open_position(
+        symbol="X",
+        signal_time=0,
+        time=BAR,
+        ref_open=100.0,
+        entry=100.0,
+        stop=stop,
+        targets=[],
+        quantity=1.0,
+        risk_amount=4.0,
+        plan=plan,
+        rules=rules,
+        atr=2.0,
+    )
+    assert p.trail_active and p.trail_distance == pytest.approx(6.0)
+    step(p, BAR, 100.0, 101.0, 99.0, 100.5, plan, rules)
+    assert p.next_stop is None  # 101 - 6 = 95 is below the 96 stop: nothing changes yet
+    step(p, 2 * BAR, 101.0, 110.0, 100.5, 109.0, plan, rules)
+    assert p.next_stop == pytest.approx(104.0)
+    fills, reason = step(p, 3 * BAR, 108.0, 108.5, 103.0, 103.5, plan, rules)
+    assert reason == "trail" and fills[0].price == pytest.approx(104.0)
+    assert to_trade(p, reason).r_multiple == pytest.approx(1.0)
+
+    s = open_position(
+        symbol="X",
+        signal_time=0,
+        time=BAR,
+        ref_open=100.0,
+        entry=100.0,
+        stop=104.0,
+        targets=[],
+        quantity=1.0,
+        risk_amount=4.0,
+        plan=plan,
+        rules=rules,
+        side=-1,
+        atr=2.0,
+    )
+    step(s, BAR, 100.0, 100.5, 90.0, 91.0, plan, rules)
+    assert s.next_stop == pytest.approx(96.0)
+    fills, reason = step(s, 2 * BAR, 92.0, 97.0, 91.5, 96.5, plan, rules)
+    assert reason == "trail" and to_trade(s, reason).pnl == pytest.approx(4.0)
+
+
+def test_trend_grid_tries_no_target_and_atr_trails() -> None:
+    from valtrixo.backtest.optimize import GridSpec
+    from valtrixo.signals.strategies import TREND_GRID
+
+    plans = GridSpec.from_dict(TREND_GRID).plans()
+    labels = [p.label() for p in plans]
+    assert len(plans) == 12 and len(set(labels)) == 12
+    assert all(p.trail_atr_mult for p in plans)
+    assert all(not p.take_profits for p in plans)
+    assert "stop 3x ATR, trail 4x ATR, max 336h" in labels

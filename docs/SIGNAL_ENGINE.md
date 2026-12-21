@@ -48,7 +48,7 @@ decision time (`signals/bars.align`), never from a forming candle.
 
 ## Strategies (versioned)
 
-Six are long strategies (Spot or futures); two are short strategies for USDT-M futures only. The shared
+Eight are long strategies (Spot or futures); four are short strategies for USDT-M futures only. The shared
 long **trend filter** is: 1D close above EMA50; 4H EMA20 above EMA50
 and 4H close above EMA50; 1H close above EMA50; BTC 4H close above its EMA50 (no new longs while BTC is falling).
 
@@ -62,9 +62,19 @@ and 4H close above EMA50; 1H close above EMA50; BTC 4H close above its EMA50 (no
 | `candle_trend` | Candle pattern in an uptrend 1.0.0 | 1H | trend filter without the 1H EMA50 rule; a bullish pattern; a 1H low within 0.5% of EMA20 or EMA50 in the last 3 bars; volume ≥ average | structure |
 | `pullback_1h_short` | Trend pullback short (1H) 1.0.0 | 1H | the mirror of `pullback_1h`: 1D close below EMA50, 4H EMA20 below EMA50 and 4H close below EMA50, 1H close below EMA50, BTC 4H below its EMA50; a 1H high within 0.3% of EMA20 in the last 3 bars; close back below EMA20; RSI rose above 55 in the last 6 bars and crosses back below 50; volume ≥ average | atr |
 | `mean_reversion_short` | Mean reversion short (1H) 1.0.0 | 1H | its own filter: 1D close below EMA50; 1H close below EMA200; 1H RSI(2) above 90; close above the upper Bollinger band (20, 2) | reversion |
+| `trend_4h` | Trend breakout (4H) 1.0.0 | 4H | **its own filter:** 1D close above EMA50; BTC 4H close above its EMA50; 4H close above the highest high of the previous 30 4H bars (5 days) | trend |
+| `trend_1d` | Trend breakout (1D) 1.0.0 | 1D | its own filter: 1D close above EMA50; BTC 4H close above its EMA50; daily close above the highest high of the previous 20 days | trend |
+| `trend_4h_short` | Trend breakdown short (4H) 1.0.0 | 4H | the mirror of `trend_4h`: 1D close below EMA50; BTC 4H below its EMA50; 4H close below the lowest low of the previous 30 4H bars | trend |
+| `trend_1d_short` | Trend breakdown short (1D) 1.0.0 | 1D | the mirror of `trend_1d`: daily close below the lowest low of the previous 20 days | trend |
 
-A 1H decision is placed on the 15m candle that closes with the hour, so every strategy enters at the open of the
-next 15m candle. Candle patterns (`signals/candles.py`, each detector causal):
+The trend strategies are classic channel (Donchian) breakouts. They win rarely but let winners run: the default
+`trend` plan has no fixed target, only a stop that trails 3 × ATR behind the best price, and a two-week time
+limit. Expect a low win rate and holds of days to weeks. Their own grid (used when a grid, out-of-sample or
+walk-forward run sends no combinations) tries ATR stops of 2 and 3 × ATR, ATR trails of 2, 3 and 4 × ATR, and
+time limits of 7 and 14 days.
+
+A 1H, 4H or 1D decision is placed on the 15m candle that closes with that candle (UTC), so every strategy enters
+at the open of the next 15m candle. Candle patterns (`signals/candles.py`, each detector causal):
 
 - **Bullish engulfing:** a bearish bar, then a bullish bar whose body covers the previous body.
 - **Hammer:** after a short decline (close below the close 3 bars earlier), a small body in the upper part of the
@@ -79,8 +89,9 @@ new version; the `strategies` table stores name, version, rules and parameters.
 ## Exit plans
 
 `signals/exits.py`: a stop, up to five take-profits each selling a share of the position, the stop moved to the
-entry after TP1, an optional trailing stop for the remainder, and a maximum holding time. The stop is placed one
-of three ways:
+entry after TP1, an optional trailing stop for the remainder, and a maximum holding time. The trailing stop is a
+percentage below the best price, or a multiple of the ATR at the signal (a chandelier stop); with no targets it
+is active from the first bar and decides the exit. The stop is placed one of three ways:
 
 - **Fixed %** below the entry;
 - **ATR multiple:** entry minus *k* × ATR(14) on the strategy's decision timeframe at the signal, so it widens
@@ -101,6 +112,7 @@ percentages above the entry, or multiples of the risk (R, where 1R is the entry-
 | atr | stop 2 × ATR, +1R sell 50%, +2R sell 30%, trail 4%, max 48 h |
 | structure | stop below the setup's low, +1.5R sell 50%, +3R sell 30%, trail 4%, max 48 h |
 | reversion | stop 2 × ATR, +1R sell 60%, +2R sell 40%, max 24 h |
+| trend | stop 2 × ATR, no target, trail 3 × ATR, max 336 h |
 
 The size always follows from the risk per trade, so a wider stop trades a smaller position. Walk-forward
 backtesting with a holdout is the intended way to choose a plan.

@@ -300,6 +300,22 @@ export interface ExitPlan {
   stop_mode?: StopMode;
   atr_mult?: number;
   targets_in_r?: boolean;
+  /** trailing distance as a multiple of ATR (instead of trail_pct) */
+  trail_atr_mult?: number | null;
+}
+
+/** Exit-plan combinations for grid, out-of-sample and walk-forward runs. */
+export interface GridSpecIn {
+  stop_mode?: StopMode;
+  stop_pcts?: (number | null)[];
+  tp1_pcts?: (number | null)[];
+  tp2_multiples?: (number | null)[];
+  trail_pcts?: (number | null)[];
+  max_hold_hours?: (number | null)[];
+  atr_mults?: (number | null)[];
+  /** null = no fixed target */
+  tp1_rs?: (number | null)[];
+  trail_atr_mults?: (number | null)[];
 }
 
 export interface StrategyInfo {
@@ -313,13 +329,15 @@ export interface StrategyInfo {
   default_preset: string;
   side: Side;
   markets: Market[];
+  /** the strategy's own combinations to try, when it has them */
+  grid?: GridSpecIn | null;
 }
 
 export interface StrategiesResponse {
   strategies: StrategyInfo[];
   presets: Record<string, ExitPlan>;
   preset_labels: Record<string, string>;
-  default_grid: Record<string, (number | null)[]>;
+  default_grid: GridSpecIn;
   modes: string[];
   warmup_days: number;
 }
@@ -424,8 +442,36 @@ export interface PatternRow {
   edge_vs_baseline_pp: number | null;
 }
 
+export interface HoldBenchmark {
+  return_pct: number;
+  max_drawdown_pct: number;
+  symbols: string[];
+}
+
+export interface BacktestBenchmarks {
+  start_ms: number;
+  end_ms: number;
+  strategy: {
+    trades: number;
+    expectancy_r: number | null;
+    total_return_pct: number | null;
+    max_drawdown_pct: number | null;
+  };
+  btc_hold: HoldBenchmark | null;
+  basket_hold: HoldBenchmark | null;
+  random: {
+    runs: number;
+    avg_trades: number;
+    expectancy_r_mean: number;
+    expectancy_r_best: number;
+    total_return_pct_mean: number;
+    beaten: number | null;
+  } | null;
+}
+
 export interface BacktestReport {
   notes?: string[];
+  benchmarks?: BacktestBenchmarks;
   pattern_report?: {
     barrier_pct: number;
     horizon_hours: number;

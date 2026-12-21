@@ -43,7 +43,7 @@ Base URL: the `valtrixo-api` service (locally `http://localhost:8000`). Interact
 | POST | `/api/journal` | write | Record a trade (open or already closed) |
 | PATCH | `/api/journal/{id}` | write | Edit, close or reopen a trade (additive endpoint) |
 | DELETE | `/api/journal/{id}` | write | Delete a mistaken entry (additive endpoint) |
-| GET | `/api/strategies` | read | Strategies, rules, exit presets, default grid, modes |
+| GET | `/api/strategies` | read | Strategies (with their own grid when they have one), rules, exit presets, default grid, modes |
 | POST | `/api/backtest/run` | write | Queue a backtest (202); the worker runs it |
 | GET | `/api/backtest/runs` | read | Recent backtests with headline metrics |
 | GET | `/api/backtest/results/{id}` | read | Metrics, report, equity curve and trades |
@@ -222,14 +222,19 @@ reopen it with `{ "exit_time": null, "exit_price": null }`. The same rules apply
 `mode`: `historical`, `grid`, `out_of_sample` (option `in_sample_fraction`, default 0.7), `walk_forward`, or
 `pattern_report` (options `barrier_pct`, default 2, and `horizon_hours`, default 48; no trades). Option
 `holdout_days` keeps the last days out of all choosing (not for `historical`; at least 60 days must remain).
-Give a `preset` (`quick`, `standard`, `patient`, `atr`, `structure`, `reversion`, or `default` for the
-strategy's own) or a custom `exit_plan`
+Options `random_runs` (default 10, 0 to 50) and `benchmarks` (0 turns them off) control the benchmarks.
+Give a `preset` (`quick`, `standard`, `patient`, `atr`, `structure`, `reversion`, `trend`, or `default` for
+the strategy's own) or a custom `exit_plan`
 (`{ "stop_pct": 0.05, "take_profits": [{ "pct": 0.05, "fraction": 0.5 }], "trail_pct": 0.04,
-"breakeven_after_tp1": true, "max_hold_hours": 48, "stop_mode": "pct", "atr_mult": 2, "targets_in_r": false }`).
+"breakeven_after_tp1": true, "max_hold_hours": 48, "stop_mode": "pct", "atr_mult": 2, "targets_in_r": false,
+"trail_atr_mult": null }`). `take_profits` may be empty; `trail_atr_mult` (0.5 to 20) trails by a multiple of the
+ATR instead of `trail_pct` (not both).
 `market` is `spot` (default) or `futures` (USDT-M data, futures fees and funding; required for short strategies;
 extra `risk` keys `maker_fee_pct`, `max_leverage`, `maintenance_margin_pct`). `stop_mode` is `pct`, `atr` or `structure`; with `targets_in_r` each `pct` is a multiple of the risk (1.5 = 1.5R).
 Percentages are fractions (0.05 = 5%). Grid keys for ATR or structure stops: `"stop_mode": "atr"`,
-`atr_mults` and `tp1_rs` instead of `stop_pcts` and `tp1_pcts`. Other `risk` keys:
+`atr_mults` and `tp1_rs` instead of `stop_pcts` and `tp1_pcts`; `null` in `tp1_rs` or `tp1_pcts` means no fixed
+target, and `trail_atr_mults` adds ATR trailing stops to try. An empty `grid` uses the strategy's own grid
+(`grid` in `GET /api/strategies`) or the standard one. Other `risk` keys:
 `max_exposure_pct`, `daily_loss_limit_pct`, `trade_through_bps`, `cooldown_bars`, `min_notional`. Returns 202 with
 the run (`status: "queued"`); 409 when three runs are already queued or running; 422 for invalid input. At most
 60 symbols, three years and 300 grid combinations.
@@ -237,7 +242,7 @@ the run (`status: "queued"`); 409 when three runs are already queued or running;
 ### GET /api/backtest/results/{id}
 Query `trades_limit` (default 1000, ≤ 5000). Returns the run summary plus `parameters`, `cost_model`,
 `data_fingerprint`, `metrics` (see BACKTESTING_METHODOLOGY.md), `report` (notes, chosen exit plan, grid rows,
-walk-forward folds, data quality per symbol), `equity_curve` (`[[ms, equity], …]`, at most ~1,500 points) and
+walk-forward folds, holdout, `benchmarks`, data quality per symbol), `equity_curve` (`[[ms, equity], …]`, at most ~1,500 points) and
 `trades` (each with `details`: fills, reasons, targets hit, holding hours, best and worst move).
 
 ### PUT /api/ai/keys/{provider}

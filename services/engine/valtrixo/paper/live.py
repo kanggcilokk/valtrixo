@@ -786,6 +786,7 @@ class SignalEngine:
             rules=rules,
             reasons=[signal.explanation],
             side=side,
+            atr=snap.get("atr"),
         )
         signal.stop_loss = _f(stop)
         signal.tp1 = _f(targets[0]) if targets else None

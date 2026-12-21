@@ -18,6 +18,7 @@ keys, never places orders and never requests withdrawal permissions. Leverage is
 | 3b | Strategy v2: ATR and structure stops, targets in R, results before costs, holdout, four new strategies (1H pullback, mean reversion, candle patterns), candle pattern report | **Complete** |
 | 4 | Live signals on closed candles, paper trades with the backtester's rules, Telegram alerts, AI second opinion, Trading signals page | **Complete** ([SIGNAL_ENGINE.md](docs/SIGNAL_ENGINE.md)) |
 | 4b | USDT-M futures: long and short signals with a leverage recommendation, margin and liquidation estimate, funding, futures backtests and paper trades | **Complete** ([RISK_MANAGEMENT.md](docs/RISK_MANAGEMENT.md)) |
+| 4c | Trend following on 4H and daily charts (long, and short on futures) with an ATR trailing stop; every backtest compared with buying and holding and with random entries | **Complete** ([BACKTESTING_METHODOLOGY.md](docs/BACKTESTING_METHODOLOGY.md)) |
 | 5 | One app with the Porto portfolio dashboard | Planned |
 
 Why this order, and the verification for each phase: [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md).
