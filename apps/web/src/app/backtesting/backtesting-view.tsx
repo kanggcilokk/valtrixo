@@ -10,11 +10,13 @@ import { Empty, ErrorNote, Loading } from "@/components/States";
 import { apiSend } from "@/lib/send";
 import type {
   Asset,
+  BacktestBenchmarks,
   BacktestDetail,
   BacktestMetrics,
   BacktestReport,
   BacktestRunSummary,
   ExitPlan,
+  GridSpecIn,
   PatternRow,
   StopMode,
   StrategiesResponse,
@@ -109,6 +111,7 @@ interface Draft {
   tp2: string;
   tp2Sell: string;
   trail: string;
+  trailAtr: string;
   hold: string;
   equity: string;
   market: "spot" | "futures";
@@ -126,12 +129,37 @@ interface Draft {
   gridStopMode: StopMode;
   gridAtr: string;
   gridTp1R: string;
+  gridTrailAtr: string;
   holdout: boolean;
   barrier: string;
   horizon: string;
 }
 
-type PlanFields = Pick<Draft, "stopMode" | "atr" | "inR" | "stop" | "tp1" | "tp1Sell" | "tp2" | "tp2Sell" | "trail" | "hold">;
+type PlanFields = Pick<
+  Draft,
+  "stopMode" | "atr" | "inR" | "stop" | "tp1" | "tp1Sell" | "tp2" | "tp2Sell" | "trail" | "trailAtr" | "hold"
+>;
+type GridFields = Pick<
+  Draft,
+  "gridStops" | "gridTp1" | "gridTrail" | "gridHold" | "gridStopMode" | "gridAtr" | "gridTp1R" | "gridTrailAtr"
+>;
+
+function gridToDraft(g: GridSpecIn): GridFields {
+  const pcs = (v: (number | null)[] | undefined) =>
+    (v ?? []).map((x) => (x === null ? "none" : +(x * 100).toFixed(2))).join(", ");
+  const plain = (v: (number | null)[] | undefined, fallback: number[]) =>
+    (v ?? fallback).map((x) => (x === null ? "none" : x)).join(", ");
+  return {
+    gridStops: pcs(g.stop_pcts),
+    gridTp1: pcs(g.tp1_pcts),
+    gridTrail: pcs(g.trail_pcts),
+    gridHold: plain(g.max_hold_hours, [48, 168]),
+    gridStopMode: g.stop_mode ?? "pct",
+    gridAtr: plain(g.atr_mults, [1.5, 2, 3]),
+    gridTp1R: plain(g.tp1_rs, [1, 1.5, 2]),
+    gridTrailAtr: plain(g.trail_atr_mults, []),
+  };
+}
 
 function planToDraft(p: ExitPlan): PlanFields {
   const pc = (x: number) => String(+(x * 100).toFixed(4));
@@ -146,6 +174,7 @@ function planToDraft(p: ExitPlan): PlanFields {
     tp2: p.take_profits[1] ? target(p.take_profits[1].pct) : "",
     tp2Sell: p.take_profits[1] ? pc(p.take_profits[1].fraction) : "",
     trail: p.trail_pct ? pc(p.trail_pct) : "",
+    trailAtr: p.trail_atr_mult ? String(p.trail_atr_mult) : "",
     hold: String(p.max_hold_hours),
   };
 }
@@ -174,7 +203,8 @@ function planLabel(p: ExitPlan): string {
   const tps = p.take_profits
     .map((t) => `${p.targets_in_r ? `+${+t.pct.toFixed(2)}R` : `+${pc(t.pct)}`} sell ${pc(t.fraction)}`)
     .join(", ");
-  return `${stop}${tps ? `, ${tps}` : ""}${p.trail_pct ? `, trail ${pc(p.trail_pct)}` : ""}, max ${p.max_hold_hours} h`;
+  const trail = p.trail_pct ? `, trail ${pc(p.trail_pct)}` : p.trail_atr_mult ? `, trail ${p.trail_atr_mult}× ATR` : "";
+  return `${stop}${tps ? `, ${tps}` : ""}${trail}, max ${p.max_hold_hours} h`;
 }
 
 function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: number) => void }) {
@@ -183,6 +213,7 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
   const today = new Date();
   const defaultPreset = (key: string) => meta.strategies.find((s) => s.key === key)?.default_preset ?? "standard";
   const firstStrategy = params.get("strategy") ?? meta.strategies[0]?.key ?? "pullback";
+  const gridFor = (key: string) => gridToDraft(meta.strategies.find((s) => s.key === key)?.grid ?? meta.default_grid);
   const [d, setD] = useState<Draft>(() => ({
     strategy: firstStrategy,
     symbols: "BTCUSDT, ETHUSDT, SOLUSDT, BNBUSDT, XRPUSDT",
@@ -200,13 +231,7 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
     maxLev: "3",
     slippage: "5",
     spread: "2",
-    gridStops: (meta.default_grid.stop_pcts ?? []).map((x) => (x === null ? "none" : +(x * 100).toFixed(2))).join(", "),
-    gridTp1: (meta.default_grid.tp1_pcts ?? []).map((x) => (x === null ? "none" : +(x * 100).toFixed(2))).join(", "),
-    gridTrail: (meta.default_grid.trail_pcts ?? []).map((x) => (x === null ? "none" : +(x * 100).toFixed(2))).join(", "),
-    gridHold: (meta.default_grid.max_hold_hours ?? []).join(", "),
-    gridStopMode: "pct",
-    gridAtr: (meta.default_grid.atr_mults ?? [1.5, 2, 3]).join(", "),
-    gridTp1R: (meta.default_grid.tp1_rs ?? [1, 1.5, 2]).join(", "),
+    ...gridFor(firstStrategy),
     holdout: true,
     barrier: "2",
     horizon: "48",
@@ -228,7 +253,11 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
   const chooseStrategy = (key: string) => {
     setD((x) => {
       const plan = x.preset === "default" ? meta.presets[defaultPreset(key)] : undefined;
-      const shortOnly = meta.strategies.find((s) => s.key === key)?.side === "short";
+      const spec = meta.strategies.find((s) => s.key === key);
+      const before = meta.strategies.find((s) => s.key === x.strategy);
+      const shortOnly = spec?.side === "short";
+      // trend strategies bring their own combinations (no fixed target, ATR trailing); switching back resets them
+      const grid = spec?.grid || before?.grid ? gridFor(key) : {};
       const market = shortOnly ? "futures" : x.market;
       return {
         ...x,
@@ -236,6 +265,7 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
         market,
         fee: market !== x.market ? "0.05" : x.fee,
         ...(plan ? planToDraft(plan) : {}),
+        ...grid,
       };
     });
   };
@@ -274,7 +304,8 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
         stop_pct: d.stopMode === "pct" ? num(d.stop) / 100 : 0.05,
         take_profits: tps,
         trail_pct: d.trail.trim() ? num(d.trail) / 100 : null,
-        breakeven_after_tp1: true,
+        trail_atr_mult: d.trailAtr.trim() ? num(d.trailAtr) : null,
+        breakeven_after_tp1: tps.length > 0,
         max_hold_hours: num(d.hold),
         stop_mode: d.stopMode,
         atr_mult: num(d.atr) || 2,
@@ -288,6 +319,7 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
       body.grid = {
         stop_mode: d.gridStopMode,
         trail_pcts: pcts(d.gridTrail),
+        trail_atr_mults: list(d.gridTrailAtr).filter((x): x is number => x !== null),
         max_hold_hours: list(d.gridHold),
         ...(d.gridStopMode === "pct"
           ? { stop_pcts: pcts(d.gridStops), tp1_pcts: pcts(d.gridTp1) }
@@ -442,11 +474,20 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
             <Field label="TP2" suffix={d.inR ? "R" : "%"} value={d.tp2} onChange={set("tp2")} disabled={d.preset !== "custom"} />
             <Field label="Sell at TP2" suffix="%" value={d.tp2Sell} onChange={set("tp2Sell")} disabled={d.preset !== "custom"} />
             <Field label="Trail the rest" suffix="%" value={d.trail} onChange={set("trail")} disabled={d.preset !== "custom"} placeholder="off" />
+            <Field
+              label="Or trail by ATR"
+              suffix="×"
+              value={d.trailAtr}
+              onChange={set("trailAtr")}
+              disabled={d.preset !== "custom"}
+              placeholder="off"
+            />
             <Field label="Hold at most" suffix="h" value={d.hold} onChange={set("hold")} disabled={d.preset !== "custom"} />
           </div>
           <p className="text-xs text-faint">
             ATR is the average candle range on the strategy&apos;s timeframe, so an ATR stop widens in wild markets. 1R
-            is the distance from entry to stop. After TP1 fills, the stop moves to the entry price.
+            is the distance from entry to stop. After TP1 fills, the stop moves to the entry price. With no targets, the
+            trailing stop follows the best price and decides the exit, so winners can run.
           </p>
         </fieldset>
       )}
@@ -479,10 +520,23 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
                 {d.gridStopMode === "atr" ? (
                   <Field label="ATR multiples" suffix="×" value={d.gridAtr} onChange={set("gridAtr")} />
                 ) : null}
-                <Field label="TP1" suffix="R" value={d.gridTp1R} onChange={set("gridTp1R")} hint="TP2 is set to twice TP1." />
+                <Field
+                  label="TP1"
+                  suffix="R"
+                  value={d.gridTp1R}
+                  onChange={set("gridTp1R")}
+                  hint="TP2 is twice TP1. 'none' for no target."
+                />
               </>
             )}
             <Field label="Trailing" suffix="%" value={d.gridTrail} onChange={set("gridTrail")} hint="'none' for no trailing stop." />
+            <Field
+              label="Trailing by ATR"
+              suffix="×"
+              value={d.gridTrailAtr}
+              onChange={set("gridTrailAtr")}
+              hint="Also tried. Leave empty to skip."
+            />
             <Field label="Hold at most" suffix="h" value={d.gridHold} onChange={set("gridHold")} />
           </div>
           <label className="flex items-start gap-2">
@@ -616,6 +670,81 @@ function Holdout({ h }: { h: NonNullable<BacktestReport["holdout"]> }) {
           {w}
         </p>
       ))}
+    </div>
+  );
+}
+
+function Benchmarks({ b, risk }: { b: BacktestBenchmarks; risk?: number }) {
+  const s = b.strategy;
+  const rnd = b.random;
+  const rows: { name: string; trades: string; avgR: number | null; result: number | null; drop: number | null }[] = [
+    { name: "This strategy", trades: String(s.trades), avgR: s.expectancy_r, result: s.total_return_pct, drop: s.max_drawdown_pct },
+  ];
+  if (rnd) {
+    rows.push({
+      name: `Random entries (average of ${rnd.runs})`,
+      trades: String(rnd.avg_trades),
+      avgR: rnd.expectancy_r_mean,
+      result: rnd.total_return_pct_mean,
+      drop: null,
+    });
+  }
+  if (b.btc_hold) {
+    rows.push({ name: "Buy BTC and hold", trades: "—", avgR: null, result: b.btc_hold.return_pct, drop: b.btc_hold.max_drawdown_pct });
+  }
+  if (b.basket_hold && !(b.basket_hold.symbols.length === 1 && b.basket_hold.symbols[0] === "BTCUSDT")) {
+    rows.push({
+      name: `Buy the ${b.basket_hold.symbols.length} pairs and hold`,
+      trades: "—",
+      avgR: null,
+      result: b.basket_hold.return_pct,
+      drop: b.basket_hold.max_drawdown_pct,
+    });
+  }
+  const edge =
+    rnd && rnd.beaten !== null && s.expectancy_r !== null
+      ? rnd.beaten >= Math.ceil(rnd.runs * 0.8) && s.expectancy_r > rnd.expectancy_r_mean
+        ? `The entries beat random timing in ${rnd.beaten} of ${rnd.runs} runs, so the signals add something.`
+        : `The entries beat random timing in only ${rnd.beaten} of ${rnd.runs} runs, so the signals add little: the result comes from the market move or the exit plan.`
+      : "Too few trades to compare with random entries.";
+  return (
+    <div>
+      <h4 className="font-semibold">Compared with</h4>
+      <p className="mt-1 text-muted">
+        {day(b.start_ms)} to {day(b.end_ms - 1)}. {edge}
+      </p>
+      <div className="mt-2 overflow-x-auto">
+        <table className="grid-table">
+          <thead>
+            <tr>
+              <th></th>
+              <th>Trades</th>
+              <th>Average R</th>
+              <th>Result</th>
+              <th>Worst drop</th>
+            </tr>
+          </thead>
+          <tbody className="num">
+            {rows.map((r) => {
+              const res = signed(r.result);
+              return (
+                <tr key={r.name}>
+                  <td className="font-sans">{r.name}</td>
+                  <td>{r.trades}</td>
+                  <td className={signed(r.avgR, "").cls}>{fmt(r.avgR)}</td>
+                  <td className={res.cls}>{res.text}</td>
+                  <td>{r.drop === null ? "—" : fmt(r.drop, "%", 1)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 text-xs text-faint">
+        Random entries use the same pairs, direction, exit plan, costs and risk, on random bars where the strategy could have
+        decided. Holding puts all the money in from day one{risk ? `, while the strategy risks ${risk}% per trade` : ""}, so
+        compare the worst drop as well as the result. Holding includes fees but no funding.
+      </p>
     </div>
   );
 }
@@ -814,6 +943,7 @@ function TradeResults({ r, m, equity, trades, allTrades, onToggle }: {
   return (
     <>
       {rep.holdout ? <Holdout h={rep.holdout} /> : null}
+      {rep.benchmarks ? <Benchmarks b={rep.benchmarks} risk={rep.config?.risk_per_trade_pct} /> : null}
       <SettingsUsed c={rep.config} />
       <Headline m={m} />
       {m.trades > 0 && r.equity_curve.length ? <EquityChart points={r.equity_curve} start={equity} /> : null}

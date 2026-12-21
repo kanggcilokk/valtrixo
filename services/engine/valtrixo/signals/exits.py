@@ -35,6 +35,8 @@ class ExitPlan:
     stop_mode: StopMode = "pct"
     atr_mult: float = 2.0  # stop = entry - atr_mult x ATR (stop_mode "atr")
     targets_in_r: bool = False
+    # trailing distance as a multiple of the ATR at the signal (a chandelier stop); instead of trail_pct
+    trail_atr_mult: float | None = None
 
     def __post_init__(self) -> None:
         if self.stop_mode not in STOP_MODES:
@@ -53,8 +55,17 @@ class ExitPlan:
             raise ValueError("take-profit fractions must be in (0, 1] and add up to at most 1")
         if self.trail_pct is not None and not 0 < self.trail_pct < 1:
             raise ValueError("trail_pct must be between 0 and 1")
+        if self.trail_atr_mult is not None:
+            if not 0.5 <= self.trail_atr_mult <= 20:
+                raise ValueError("trail_atr_mult must be between 0.5 and 20")
+            if self.trail_pct is not None:
+                raise ValueError("use either trail_pct or trail_atr_mult, not both")
         if not 0 < self.max_hold_hours <= 24 * 60:
             raise ValueError("max_hold_hours must be between 0 and 1440")
+
+    @property
+    def trails(self) -> bool:
+        return self.trail_pct is not None or self.trail_atr_mult is not None
 
     @property
     def remainder(self) -> float:
@@ -108,6 +119,7 @@ class ExitPlan:
             stop_mode=str(d.get("stop_mode", "pct")),  # type: ignore[arg-type]
             atr_mult=float(d.get("atr_mult", 2.0)),
             targets_in_r=bool(d.get("targets_in_r", False)),
+            trail_atr_mult=None if d.get("trail_atr_mult") in (None, "") else float(d["trail_atr_mult"]),
         )
 
     def label(self) -> str:
@@ -123,8 +135,14 @@ class ExitPlan:
             (f"+{tp.pct:g}R" if self.targets_in_r else f"+{pc(tp.pct)}") + f" sell {pc(tp.fraction)}"
             for tp in self.take_profits
         )
-        trail = f", trail {pc(self.trail_pct)}" if self.trail_pct else ""
-        return f"{stop}, {tps}{trail}, max {self.max_hold_hours:g}h"
+        trail = (
+            f"trail {pc(self.trail_pct)}"
+            if self.trail_pct
+            else f"trail {self.trail_atr_mult:g}x ATR"
+            if self.trail_atr_mult
+            else ""
+        )
+        return ", ".join(x for x in (stop, tps, trail, f"max {self.max_hold_hours:g}h") if x)
 
 
 PRESETS: dict[str, ExitPlan] = {
@@ -167,6 +185,16 @@ PRESETS: dict[str, ExitPlan] = {
         stop_mode="atr",
         atr_mult=2.0,
         targets_in_r=True,
+        breakeven_after_tp1=False,
+    ),
+    # Trend following: no fixed target; the stop trails 3 x ATR behind the best price, so winners can run.
+    "trend": ExitPlan(
+        0.05,
+        (),
+        max_hold_hours=336,
+        stop_mode="atr",
+        atr_mult=2.0,
+        trail_atr_mult=3.0,
         breakeven_after_tp1=False,
     ),
 }

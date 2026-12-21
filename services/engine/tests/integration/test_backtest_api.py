@@ -82,10 +82,17 @@ async def test_strategies_listing(setup: tuple[httpx.AsyncClient, httpx.AsyncCli
         "candle_trend",
         "pullback_1h_short",
         "mean_reversion_short",
+        "trend_4h",
+        "trend_1d",
+        "trend_4h_short",
+        "trend_1d_short",
     }
     shorts = {s["key"]: s for s in data["strategies"] if s["side"] == "short"}
-    assert set(shorts) == {"pullback_1h_short", "mean_reversion_short"}
+    assert set(shorts) == {"pullback_1h_short", "mean_reversion_short", "trend_4h_short", "trend_1d_short"}
     assert all(s["markets"] == ["futures"] for s in shorts.values())
+    trend = next(s for s in data["strategies"] if s["key"] == "trend_4h")
+    assert trend["default_preset"] == "trend" and trend["grid"]["tp1_rs"] == [None]
+    assert data["preset_labels"]["trend"] == "stop 2x ATR, trail 3x ATR, max 336h"
     assert {"quick", "standard", "patient", "atr", "structure", "reversion"} <= set(data["presets"])
     assert "walk_forward" in data["modes"] and "pattern_report" in data["modes"]
     by_key = {s["key"]: s for s in data["strategies"]}
@@ -118,6 +125,10 @@ async def test_queue_run_and_read_results(
     t = detail["trades"][0]
     assert t["symbol"] == "ETHUSDT" and t["details"]["fills"] and t["exit_reason"]
     assert detail["report"]["config"]["exit_plan"]["stop_pct"] == 0.05
+    bench = detail["report"]["benchmarks"]
+    assert bench["strategy"]["trades"] == detail["metrics"]["trades"]
+    assert bench["random"]["runs"] == 10 and bench["basket_hold"]["symbols"] == ["ETHUSDT"]
+    assert "return_pct" in bench["btc_hold"]
 
     runs = (await r.get("/api/backtest/runs")).json()["runs"]
     assert runs[0]["id"] == run["id"]

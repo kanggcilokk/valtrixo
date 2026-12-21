@@ -93,13 +93,21 @@ def test_no_look_ahead(key: str) -> None:
 
 def test_falling_market_gives_no_longs() -> None:
     frames = frames_from_15m(trending_15m(96 * 120, drift=-0.0004, period=288, wave=0.05, noise=0.006))
-    for key in ("pullback", "breakout", "pullback_1h", "mean_reversion", "candle_trend"):
+    for key in (
+        "pullback",
+        "breakout",
+        "pullback_1h",
+        "mean_reversion",
+        "candle_trend",
+        "trend_4h",
+        "trend_1d",
+    ):
         assert not get_strategy(key).evaluate(frames, btc=frames).entry.any(), key
 
 
 def test_rising_market_gives_no_shorts_and_short_signals_point_down() -> None:
     frames = frames_from_15m(trending_15m(96 * 120, drift=0.0004, period=288, wave=0.05, noise=0.006))
-    for key in ("pullback_1h_short", "mean_reversion_short"):
+    for key in ("pullback_1h_short", "mean_reversion_short", "trend_4h_short", "trend_1d_short"):
         assert not get_strategy(key).evaluate(frames, btc=frames).entry.any(), key
     down = frames_from_15m(series(down=True))
     s = get_strategy("pullback_1h_short").evaluate(down, btc=down)

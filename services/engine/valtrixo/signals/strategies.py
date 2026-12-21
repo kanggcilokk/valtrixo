@@ -13,6 +13,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
@@ -37,6 +38,7 @@ class StrategySpec:
     entry_timeframe: Timeframe = Timeframe.M15
     default_preset: str = "standard"
     side: str = "long"  # "short" strategies need the futures market
+    default_grid: Mapping[str, Any] | None = None  # exit plans to try by default (backtest form)
 
     @property
     def sign(self) -> int:
@@ -77,6 +79,11 @@ class SignalSet:
             )
         if "rsi" in f and "vol_ratio" in f:
             out.append(f"{tf} RSI {f['rsi']:.1f}, volume {f['vol_ratio']:.2f}x its 20-bar average")
+        if "breakout_level" in f:
+            out.append(
+                f"{tf} close {f['close']:.6g} above the {f['breakout_n']:.0f}-bar high "
+                f"{f['breakout_level']:.6g}"
+            )
         if "btc_h4_close" in f and f["btc_h4_close"] > f.get("btc_h4_ema50", float("inf")):
             out.append("BTC 4H above its EMA50 (market not in a downtrend)")
         return out
@@ -96,6 +103,11 @@ class SignalSet:
             out.append(
                 f"{tf} RSI(2) {f['rsi2']:.1f}, close {f['close']:.6g} above the upper Bollinger band "
                 f"{f['bb_upper']:.6g}"
+            )
+        elif "breakout_level" in f:
+            out.append(
+                f"{tf} close {f['close']:.6g} below the {f['breakout_n']:.0f}-bar low "
+                f"{f['breakout_level']:.6g}"
             )
         elif "rsi" in f and "vol_ratio" in f:
             out.append(f"{tf} RSI {f['rsi']:.1f}, volume {f['vol_ratio']:.2f}x its 20-bar average")
@@ -546,6 +558,95 @@ class MeanReversionShortV1(_ShortBase):
         }
 
 
+# ---------------------------------------------------------------------------------- trend following
+TREND_GRID: dict[str, Any] = {
+    "stop_mode": "atr",
+    "atr_mults": [2, 3],
+    "tp1_rs": [None],  # no fixed target: the trailing stop decides
+    "trail_pcts": [],  # only ATR trailing
+    "trail_atr_mults": [2, 3, 4],
+    "max_hold_hours": [168, 336],
+}
+
+
+class _Breakout(Strategy):
+    """Donchian breakout: enter when the close breaks the highest high (long) or lowest low (short) of the
+    previous ``n`` bars of the decision timeframe, in the direction of the daily trend and of BTC."""
+
+    def extra_features(self, bars: Bars, f: dict[str, F64]) -> None:
+        n = int(self.spec.params["breakout_bars"])
+        if self.spec.side == "long":
+            level = ind.highest(bars.high, n)
+        else:
+            level = ind.lowest(bars.low, n)
+            f["structure_stop"] = ind.highest(bars.high, 6)
+        f["breakout_level"] = np.concatenate(([NAN], level[:-1]))  # previous n bars, not this one
+        f["breakout_n"] = np.full(len(bars), float(n))
+
+    def rules(self, f: dict[str, F64]) -> dict[str, np.ndarray]:
+        with np.errstate(invalid="ignore"):
+            if self.spec.side == "long":
+                rules = {
+                    "daily_uptrend": f["d1_close"] > f["d1_ema50"],
+                    "breakout": f["close"] > f["breakout_level"],
+                }
+                if "btc_h4_close" in f:
+                    rules["btc_not_falling"] = f["btc_h4_close"] > f["btc_h4_ema50"]
+            else:
+                rules = {
+                    "daily_downtrend": f["d1_close"] < f["d1_ema50"],
+                    "breakdown": f["close"] < f["breakout_level"],
+                }
+                if "btc_h4_close" in f:
+                    rules["btc_not_rising"] = f["btc_h4_close"] < f["btc_h4_ema50"]
+        return rules
+
+
+def _trend_spec(key: str, name: str, tf: Timeframe, n: int, side: str) -> StrategySpec:
+    span = {Timeframe.H4: f"{n} 4H bars ({n * 4 // 24} days)", Timeframe.D1: f"{n} days"}[tf]
+    long = side == "long"
+    return StrategySpec(
+        key=key,
+        name=name,
+        version="1.0.0",
+        description=(
+            ("" if long else "Futures only. ")
+            + f"Trend following: {'buy' if long else 'sell short'} when the {tf.value.upper()} close "
+            f"breaks the {'highest high' if long else 'lowest low'} of the previous {span}, with the daily "
+            "trend and BTC "
+            f"{'up' if long else 'down'}. No fixed target: a stop trailing a multiple of ATR behind the best "
+            "price lets winners run for days to weeks."
+        ),
+        rules=(
+            f"1D close {'above' if long else 'below'} EMA50",
+            f"{tf.value.upper()} close {'above the highest high' if long else 'below the lowest low'} of the "
+            f"previous {span}",
+            f"BTC 4H close {'above' if long else 'below'} its EMA50",
+        ),
+        params={"breakout_bars": n},
+        entry_timeframe=tf,
+        default_preset="trend",
+        side=side,
+        default_grid=TREND_GRID,
+    )
+
+
+class TrendBreakout4HV1(_Breakout):
+    spec = _trend_spec("trend_4h", "Trend breakout (4H)", Timeframe.H4, 30, "long")
+
+
+class TrendBreakout1DV1(_Breakout):
+    spec = _trend_spec("trend_1d", "Trend breakout (1D)", Timeframe.D1, 20, "long")
+
+
+class TrendBreakdown4HV1(_Breakout):
+    spec = _trend_spec("trend_4h_short", "Trend breakdown short (4H)", Timeframe.H4, 30, "short")
+
+
+class TrendBreakdown1DV1(_Breakout):
+    spec = _trend_spec("trend_1d_short", "Trend breakdown short (1D)", Timeframe.D1, 20, "short")
+
+
 STRATEGIES: dict[str, Strategy] = {
     s.spec.key: s
     for s in (
@@ -557,6 +658,10 @@ STRATEGIES: dict[str, Strategy] = {
         CandleTrendV1(),
         PullbackH1ShortV1(),
         MeanReversionShortV1(),
+        TrendBreakout4HV1(),
+        TrendBreakout1DV1(),
+        TrendBreakdown4HV1(),
+        TrendBreakdown1DV1(),
     )
 }
 

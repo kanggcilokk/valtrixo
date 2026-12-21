@@ -17,6 +17,7 @@ from typing import Any
 
 import numpy as np
 
+from valtrixo.backtest.benchmarks import Segment, compute_benchmarks
 from valtrixo.backtest.engine import BacktestConfig, BacktestResult, run_backtest
 from valtrixo.backtest.metrics import compute_metrics
 from valtrixo.backtest.patterns import pattern_report
@@ -34,7 +35,9 @@ MIN_TRADES_TO_RANK = 10
 class GridSpec:
     """Exit plans to try. With ``stop_mode`` "pct" the stops and TP1 are percentages; with "atr" the stop is
     each of ``atr_mults`` x ATR and TP1 each of ``tp1_rs`` (R multiples); with "structure" the stop sits below
-    the setup's low and TP1 is each of ``tp1_rs``. TP2 is TP1 x each of ``tp2_multiples``."""
+    the setup's low and TP1 is each of ``tp1_rs``. TP2 is TP1 x each of ``tp2_multiples``. A TP1 of None means
+    no fixed target (the trailing stop decides). Trailing is each of ``trail_pcts`` (percent) and each of
+    ``trail_atr_mults`` (multiples of ATR)."""
 
     stop_pcts: tuple[float, ...] = (0.03, 0.05, 0.08)
     tp1_pcts: tuple[float, ...] = (0.03, 0.05, 0.08)
@@ -44,13 +47,14 @@ class GridSpec:
     fractions: tuple[float, float] = (0.5, 0.3)  # sold at TP1, TP2; the rest trails (or exits on time)
     stop_mode: str = "pct"
     atr_mults: tuple[float, ...] = (1.5, 2.0, 3.0)
-    tp1_rs: tuple[float, ...] = (1.0, 1.5, 2.0)
+    tp1_rs: tuple[float | None, ...] = (1.0, 1.5, 2.0)
+    trail_atr_mults: tuple[float, ...] = ()
 
     def plans(self) -> list[ExitPlan]:
         out: list[ExitPlan] = []
         if self.stop_mode == "pct":
             stops: list[tuple[float, float]] = [(sp, 2.0) for sp in self.stop_pcts]
-            tp1s = self.tp1_pcts
+            tp1s: tuple[float | None, ...] = self.tp1_pcts
         elif self.stop_mode == "atr":
             stops = [(0.05, m) for m in self.atr_mults]
             tp1s = self.tp1_rs
@@ -60,21 +64,32 @@ class GridSpec:
         else:
             raise ValueError("grid stop_mode must be pct, atr or structure")
         in_r = self.stop_mode != "pct"
-        for (stop, mult_atr), tp1, mult, trail, hold in itertools.product(
-            stops, tp1s, self.tp2_multiples, self.trail_pcts, self.max_hold_hours
+        trails: list[tuple[float | None, float | None]] = [(t, None) for t in self.trail_pcts]
+        trails += [(None, m) for m in self.trail_atr_mults if m is not None]
+        trails = trails or [(None, None)]
+        seen: set[str] = set()
+        for (stop, mult_atr), tp1, mult, (trail, trail_atr), hold in itertools.product(
+            stops, tp1s, self.tp2_multiples, trails, self.max_hold_hours
         ):
-            tps = (TakeProfit(tp1, self.fractions[0]), TakeProfit(round(tp1 * mult, 6), self.fractions[1]))
-            out.append(
-                ExitPlan(
-                    stop,
-                    tps,
-                    trail_pct=trail,
-                    max_hold_hours=hold,
-                    stop_mode=self.stop_mode,  # type: ignore[arg-type]
-                    atr_mult=mult_atr,
-                    targets_in_r=in_r,
-                )
+            tps = (
+                (TakeProfit(tp1, self.fractions[0]), TakeProfit(round(tp1 * mult, 6), self.fractions[1]))
+                if tp1 is not None
+                else ()
             )
+            plan = ExitPlan(
+                stop,
+                tps,
+                trail_pct=trail,
+                max_hold_hours=hold,
+                stop_mode=self.stop_mode,  # type: ignore[arg-type]
+                atr_mult=mult_atr,
+                targets_in_r=in_r,
+                trail_atr_mult=trail_atr,
+                breakeven_after_tp1=bool(tps),
+            )
+            if plan.label() not in seen:  # without targets the TP2 multiple changes nothing
+                seen.add(plan.label())
+                out.append(plan)
         if len(out) > MAX_COMBINATIONS:
             raise ValueError(f"{len(out)} combinations; the limit is {MAX_COMBINATIONS}. Narrow the grid.")
         return out
@@ -99,6 +114,7 @@ class GridSpec:
             stop_mode=str(d.get("stop_mode") or "pct"),
             atr_mults=floats("atr_mults", base.atr_mults),
             tp1_rs=floats("tp1_rs", base.tp1_rs),
+            trail_atr_mults=tuple(x for x in floats("trail_atr_mults", ()) if x is not None),
         )
 
 
@@ -305,6 +321,19 @@ def run_mode(
             )
         config = replace(config, end_ms=cut)
     out = _run_selection(mode, signals, data, config, spec, opts)
+    headline: tuple[list[Segment], BacktestResult, Mapping[str, Any]] | None = None
+    if mode in ("historical", "grid"):
+        plan = ExitPlan.from_dict(out["chosen_plan"]) if out.get("chosen_plan") else config.exit_plan
+        headline = ([Segment(config.start_ms, config.end_ms, plan)], out["result"], out["metrics"])
+    elif mode == "out_of_sample":
+        segs = [Segment(int(out["split_ms"]), config.end_ms, ExitPlan.from_dict(out["chosen_plan"]))]
+        headline = (segs, out["result"], out["metrics"])
+    elif mode == "walk_forward":
+        segs = [
+            Segment(int(f["test_start_ms"]), int(f["test_end_ms"]), ExitPlan.from_dict(f["chosen_plan"]))
+            for f in out["folds"]
+        ]
+        headline = (segs, out["result"], out["metrics"])
     if holdout_days and mode != "historical":
         plan = ExitPlan.from_dict(out["chosen_plan"]) if out.get("chosen_plan") else config.exit_plan
         hold = run_backtest(
@@ -324,6 +353,20 @@ def run_mode(
         out.setdefault("notes", []).append(
             f"The last {holdout_days} days were kept out of every choice and tested once at the end (see "
             "Holdout). Trust that result more than the rest."
+        )
+        headline = ([Segment(config.end_ms, final_end, plan)], hold, hm)
+    if headline is not None and opts.get("benchmarks", True):
+        segs, res, metrics = headline
+        out["benchmarks"] = compute_benchmarks(
+            signals,
+            data,
+            btc,
+            config,
+            segs,
+            res,
+            metrics,
+            strategy.spec.entry_timeframe,
+            runs=int(opts.get("random_runs", 10)),
         )
     return out
 

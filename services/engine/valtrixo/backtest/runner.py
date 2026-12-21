@@ -64,6 +64,10 @@ class BacktestRequest:
         self.plan()
         self.config()
 
+    def grid_spec(self) -> GridSpec:
+        """Exit plans to try: the request's grid, else the strategy's default grid, else the standard one."""
+        return GridSpec.from_dict(self.grid or get_strategy(self.strategy).spec.default_grid or {})
+
     def plan(self) -> ExitPlan:
         if self.exit_plan:
             return ExitPlan.from_dict(self.exit_plan)
@@ -218,7 +222,7 @@ def execute(
         traded,
         config,
         btc=btc,
-        spec=GridSpec.from_dict(req.grid),
+        spec=req.grid_spec(),
         options=req.options,
     )
     out["notes"] = notes + list(out.get("notes", []))

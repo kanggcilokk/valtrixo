@@ -56,17 +56,38 @@ check that trades closed before a cut-off are identical whether or not later dat
 | Method | What it does | How far to trust it |
 | --- | --- | --- |
 | Single test | One run with one exit plan | As a description of the past |
-| Grid | Every combination of the given stops (fixed %, ATR multiples, or structure), TP1 levels (% for fixed stops, R otherwise; TP2 = 2 × TP1), trailing and holding times | Optimistic: the winner is chosen on the data it is measured on |
+| Grid | Every combination of the given stops (fixed %, ATR multiples, or structure), TP1 levels (% for fixed stops, R otherwise; TP2 = 2 × TP1; `none` = no fixed target), trailing (% and/or ATR multiples) and holding times | Optimistic: the winner is chosen on the data it is measured on |
 | Out-of-sample | Picks the best combination on the first 70% of the period, reports only the last 30% | Better; one split can be lucky |
 | Walk-forward | Splits the period into slices; for each test slice, chooses on the two slices before it; chains the test slices | The most honest: every reported trade used settings chosen before it |
 
 The ranking objective is average R per trade, and only combinations with at least 10 trades in the selection
-window qualify. At most 300 combinations per run.
+window qualify. At most 300 combinations per run. A request without combinations uses the strategy's own grid
+when it has one (the trend strategies), otherwise the standard grid.
 
 **Holdout.** With *Keep the last 6 months unseen* (on by default in the dashboard; `holdout_days` in the API),
 the last part of the period is removed before any choosing happens, at least 60 days must remain, and the plan
 the method finally picks is run once on the holdout. Its result is shown separately and is the number to trust:
 nothing about it was tuned. A plan that wins on the selection data and loses on the holdout was fitted to noise.
+
+## Benchmarks: is the strategy better than doing nothing clever?
+
+Every run except the pattern report ends with **Compared with**, over the same period as the headline result
+(the holdout when there is one; the test slices for out-of-sample and walk-forward; the whole period otherwise).
+`backtest/benchmarks.py`:
+
+- **Buy BTC and hold** and **buy the tested pairs and hold** (equal weights, pairs with data at the start): buy
+  at the first 15m open, sell at the last 15m close, fee and market cost on both sides, no funding. The worst
+  drop is measured on hourly closes. Holding puts all the money in from day one while the strategy risks a small
+  part per trade, so read the result together with the worst drop.
+- **Random entries:** each pair gets as many entries as the strategy actually traded there, on random bars where
+  the strategy could have decided (the close of its timeframe), with the same direction, exit plan, costs and
+  risk. Entries that land while a position is open are skipped, so when too few trades result, more entries
+  are offered (up to 4×) to get close to the strategy's count. Ten runs with fixed seeds (`random_runs`, 0 to 50;
+  `benchmarks: 0` turns the section off). The report shows their average and how many of them the strategy beat
+  on average R.
+
+If the strategy beats random entries in fewer than 8 of 10 runs, its signals add little: whatever it made came
+from the market move or the exit plan, and a random entry would have done about as well.
 
 ## Candle pattern report
 
@@ -105,6 +126,8 @@ cd services/engine
 
 ## Limits to keep in mind
 
+- **Trend strategies need a long period.** They trade rarely (a few times per pair per quarter) and make their
+  money on a few large winners, so a few months say almost nothing. Test two years or more, with many pairs.
 - **Survivorship bias:** if you test today's most liquid pairs, the coins that collapsed are missing. Include
   some that fell out of favour, or treat the result as an upper bound.
 - Candles say nothing about the order book; fast moves can fill worse than the slippage setting.

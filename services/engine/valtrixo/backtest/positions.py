@@ -11,6 +11,7 @@ Futures positions also pay or receive funding (``apply_funding``).
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -88,6 +89,7 @@ class Position:
     targets_hit: list[str] = field(default_factory=list)
     side: int = 1  # +1 long, -1 short
     funding: float = 0.0  # funding paid (positive) or received (negative), futures only
+    trail_distance: float | None = None  # absolute trailing distance (ATR-based plans)
 
     @property
     def open(self) -> bool:
@@ -122,10 +124,16 @@ def open_position(
     rules: ExecutionRules,
     reasons: list[str] | None = None,
     side: int = 1,
+    atr: float | None = None,
 ) -> Position:
     """A position opened at ``entry`` (the bar's open with market costs against you). Target quantities follow
     the plan's fractions; if the fractions add up to 100% the last target closes everything left."""
     remaining = quantity
+    distance = (
+        plan.trail_atr_mult * atr
+        if plan.trail_atr_mult is not None and atr is not None and math.isfinite(atr) and atr > 0
+        else None
+    )
     tps: list[tuple[float, float, str]] = []
     sells_everything = plan.remainder < 1e-9
     for j, (tp, price) in enumerate(zip(plan.take_profits, targets, strict=True)):
@@ -149,9 +157,10 @@ def open_position(
         entry_fee=entry * quantity * rules.fee,
         slippage_cost=side * (entry - ref_open) * quantity,
         reasons=list(reasons or []),
-        trail_active=not tps and plan.trail_pct is not None,
+        trail_active=not tps and (plan.trail_pct is not None or distance is not None),
         peak=entry,
         side=side,
+        trail_distance=distance,
     )
 
 
@@ -208,16 +217,25 @@ def step(
                 p.next_stop, p.stop_kind = p.entry_price, "breakeven"
     if not p.open:
         return fills, p.targets_hit[-1]
-    if p.targets and len(p.targets_hit) == len(p.targets) and plan.trail_pct is not None:
+    trails = plan.trail_pct is not None or p.trail_distance is not None
+    if p.targets and len(p.targets_hit) == len(p.targets) and trails:
         p.trail_active = True  # the remainder trails from the next bar on
-    if p.trail_active and plan.trail_pct is not None:
+    if p.trail_active and trails:
         if long:
             p.peak = max(p.peak, h)
-            trail_stop = p.peak * (1 - plan.trail_pct)
+            trail_stop = (
+                p.peak - p.trail_distance
+                if p.trail_distance is not None
+                else p.peak * (1 - (plan.trail_pct or 0))
+            )
             better = trail_stop > max(p.stop, p.next_stop or 0)
         else:
             p.peak = min(p.peak, lo)  # for a short the best price is the lowest
-            trail_stop = p.peak * (1 + plan.trail_pct)
+            trail_stop = (
+                p.peak + p.trail_distance
+                if p.trail_distance is not None
+                else p.peak * (1 + (plan.trail_pct or 0))
+            )
             better = trail_stop < min(p.stop, p.next_stop if p.next_stop is not None else float("inf"))
         if better:
             p.next_stop, p.stop_kind = trail_stop, "trail"

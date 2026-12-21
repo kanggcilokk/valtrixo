@@ -382,6 +382,7 @@ def run_backtest(
                 rules=xr,
                 reasons=signals[sym].reasons(sig_i),
                 side=side,
+                atr=feature(sym, "atr", sig_i),
             )
             cash -= side * entry * qty + p.entry_fee
             positions[sym] = p
