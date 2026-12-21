@@ -10,6 +10,8 @@ import { ago, bps, compactNumber, direction, percent, price, secondsSince } from
 import type { Ticker } from "@/lib/types";
 import { useNow } from "@/lib/useApi";
 
+import { FuturesView } from "./futures-view";
+
 type SortKey = "rank" | "symbol" | "change" | "volume" | "spread";
 
 const STATUS_TEXT: Record<Ticker["data_status"], { label: string; tone: string }> = {
@@ -42,6 +44,7 @@ export function ScannerView() {
   const now = useNow(5000);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "rank", desc: false });
+  const [market, setMarket] = useState<"spot" | "futures">("spot");
 
   const rows = useMemo(() => {
     const q = query.trim().toUpperCase();
@@ -77,14 +80,29 @@ export function ScannerView() {
   return (
     <div>
       <PageHeader title="Scanner">
-        {tickers.data?.captured_at ? (
+        <div role="radiogroup" aria-label="Market" className="flex border border-rule-strong">
+          {(["spot", "futures"] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              role="radio"
+              aria-checked={market === m}
+              onClick={() => setMarket(m)}
+              className={`px-3 py-1.5 ${market === m ? "bg-paper text-ground" : "text-muted hover:text-paper"}`}
+            >
+              {m === "spot" ? "Spot" : "Futures"}
+            </button>
+          ))}
+        </div>
+        {market === "spot" && tickers.data?.captured_at ? (
           <span className={tickers.data.is_stale ? "text-brass" : undefined}>
             Discan {ago(secondsSince(tickers.data.captured_at, now))}
           </span>
         ) : null}
       </PageHeader>
 
-      {movers.up.length ? (
+      {market === "futures" ? <FuturesView /> : null}
+      {market === "spot" && movers.up.length ? (
         <div className="grid gap-x-10 gap-y-3 pb-6 sm:grid-cols-2">
           {(
             [
@@ -111,6 +129,8 @@ export function ScannerView() {
         </div>
       ) : null}
 
+      {market === "spot" ? (
+      <>
       <div className="flex flex-wrap items-center gap-4 pb-4">
         <label className="flex items-center gap-3">
           <span className="text-muted">Cari koin</span>
@@ -193,6 +213,8 @@ export function ScannerView() {
             </tbody>
           </table>
         </div>
+      ) : null}
+      </>
       ) : null}
     </div>
   );

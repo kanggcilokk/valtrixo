@@ -275,6 +275,28 @@ Checked with unit tests of the accounting rules, API tests against PostgreSQL wi
 a downgrade and upgrade of `0007` with data present, and the page on laptop and phone widths against a local
 price stub. Not yet checked against real Binance prices from here.
 
+## Step 2: separate futures data — complete
+
+| Delivered | Where |
+| --- | --- |
+| Futures universe: the most liquid trading USDT-M perpetuals by 24h futures volume (default 50), with spread, age and stablecoin filters and the reason each other contract is left out; refreshed hourly | `market/futures_data.py`, `futures_symbols` |
+| Futures candles: closed 15m, 1h, 4h and 1d candles for the universe and BTCUSDT, backfilled when a contract joins and gap-filled every tick within a request-weight budget; checked like Spot candles; 15m kept 60 days, 1h 400 days | `market/futures_data.py`, `db/futures_repo.py`, `futures_candles` |
+| Futures metrics every 5 minutes: mark and index price, basis, funding rate, next funding, open interest in contracts and USDT; kept 30 days | `futures_metrics` |
+| Futures signals decided only on futures candles of the futures universe; a late contract waits; the engine waits for the futures bar when a futures strategy runs live | `paper/live.py` |
+| Pasar › Scanner › Futures: universe with mark, 24h change, volume, funding, basis, open interest, spread and candle freshness; data-service errors and backfill progress | `api/routes_futures.py`, `apps/web/src/app/scanner/futures-view.tsx` |
+| `FUTURES_ENABLED` switch (default on) and limits in `.env` | `core/config.py`, `.env.example` |
+
+Database: migration `0008` adds `futures_candles`, `futures_metrics` and universe columns on `futures_symbols`;
+no existing column changes. Rollback: set `FUTURES_ENABLED=false` (futures signals then wait), or
+`migrate.sh --rollback <commit before this step>`, which drops the new tables and columns after a backup (the
+candles are downloaded again from Binance).
+
+Checked with unit tests of universe selection and fetch planning, integration tests of the data service against
+a stand-in for Binance Futures (backfill across ticks, gap fill, metrics, refusal and pause, switch off,
+retention, API) and of futures signals (futures-only data, a late futures candle makes the contract wait, Spot
+fresh is no substitute). Backtests for the futures market already used futures history from the archive. Not
+yet run against the real Binance Futures API from here; the VPS answered its ping with 200.
+
 ## Later: one app with Porto (not scheduled)
 
 Signal history and indicators in Asset analysis, a watchlist, and integration with the Porto portfolio
@@ -305,8 +327,9 @@ dashboard so live holdings drive exit signals and portfolio-level risk.
     timeframe is skipped for that candle rather than judged on old data.
 13. A signal and its paper trade use candle prices. A real order placed by hand later than the next 15m open
     will fill at a different price.
-14. Futures signals are decided on Spot candles and priced at the perpetual's mark price; the two usually
-    differ by a small basis. Futures paper trades use futures candles.
+14. Futures signals are decided on futures candles of the futures universe and priced at the mark price
+    (since step 2). A contract with no Spot pair of the same symbol (1000-prefixed contracts) gets no signal
+    yet, because signals are keyed to a Spot pair record.
 15. Liquidation prices are estimates (one maintenance-margin rate, no fees, no margin tiers).
 16. The trend strategies and benchmarks have only been tested on synthetic data here; whether trend following
     has an edge on Binance pairs is for the walk-forward runs on the server to show. Random-entry benchmarks

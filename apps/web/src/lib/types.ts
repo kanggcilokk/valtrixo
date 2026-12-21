@@ -715,7 +715,15 @@ export interface LiveStrategiesResponse {
     last_bar_open: string | null;
     last_run_at: string | null;
     last_error: string | null;
-    details: { updated?: number; closed?: number; new_signals?: number; stale?: string[]; futures_error?: string | null };
+    details: {
+      updated?: number;
+      closed?: number;
+      new_signals?: number;
+      stale?: string[];
+      futures_stale?: string[];
+      futures_skipped?: string[];
+      futures_error?: string | null;
+    };
   };
 }
 
@@ -812,4 +820,43 @@ export interface PortfolioOverview {
 export interface PortfolioAssetDetail {
   holding: PortfolioHolding;
   transactions: PortfolioTransaction[];
+}
+
+// ------------------------------------------------------------------------------------------- futures data
+export type CandleState = "ok" | "stale" | "missing";
+
+/** One USDT-M perpetual in the futures universe, from the futures data service (never from Spot). */
+export interface FuturesContract {
+  symbol: string;
+  rank: number | null;
+  last_price: string | null;
+  price_change_pct: string | null;
+  quote_volume_24h: string | null;
+  spread_bps: string | null;
+  mark_price: string | null;
+  index_price: string | null;
+  basis_bps: string | null;
+  funding_rate: string | null;
+  next_funding_at: string | null;
+  open_interest: string | null;
+  open_interest_usdt: string | null;
+  metrics_at: string | null;
+  candles: Record<string, CandleState>;
+  last_15m_at: string | null;
+}
+
+export interface FuturesUniverse {
+  status: {
+    enabled: boolean;
+    universe_size: number;
+    universe_updated_at: string | null;
+    metrics_at: string | null;
+    fresh: number;
+    stale: string[];
+    last_error: string | null;
+    last_error_at: string | null;
+    paused_until: string | null;
+    pending_fetches: number;
+  };
+  contracts: FuturesContract[];
 }

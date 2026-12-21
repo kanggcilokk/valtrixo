@@ -164,19 +164,31 @@ reasons), and optionally entries, targets and exits. Errors never echo the token
 ## Futures signals
 
 Each live strategy runs on **Spot** or **Futures** (chosen per strategy under Riset › Strategi; short
-strategies are futures only). The decision is always made on the stored Spot candles. For a futures signal:
+strategies are futures only). Spot strategies scan the Spot universe on Spot candles. Futures strategies scan
+the **futures universe on futures candles only** (since step 2); Spot candles are never used in their place.
 
-- the worker loads the USDT-M perpetual contracts and their order rules from Binance's public futures API
-  every 12 hours (`futures_symbols`); only pairs whose perpetual has the same symbol get futures signals;
-- the signal is priced at the contract's **mark price** and sized with the leverage recommendation in
-  RISK_MANAGEMENT.md (leverage, margin, approximate liquidation price), plus the current funding rate;
-- the paper trade is filled and followed on **futures 15m candles** fetched from Binance, with the taker fee on
-  market fills and stops, the maker fee on take-profits, and **funding** paid or received at each settlement;
-- the journal paper trade records market, direction, leverage and funding.
+- The worker's futures data service (`market/futures_data.py`) keeps its own universe: the most liquid
+  trading USDT-M perpetuals by 24h futures volume (default 50, with spread and age filters), stored in
+  `futures_symbols`. It stores their closed 15m, 1h, 4h and 1d candles (`futures_candles`; BTCUSDT too, for
+  the market filter) and every 5 minutes their mark and index price, basis, funding rate and open interest
+  (`futures_metrics`).
+- A futures strategy is evaluated on a contract only when its newest stored futures 15m candle is the bar being
+  processed and every timeframe is fresh. A late contract waits (listed as `futures_stale` in the engine's
+  status and on Trading › Sinyal); a later bar is tried again. The engine waits up to three minutes after a
+  close for the futures universe to store the bar when a futures strategy runs live.
+- The signal is priced at the contract's **mark price** and sized with the leverage recommendation in
+  RISK_MANAGEMENT.md (leverage, margin, approximate liquidation price), plus the current funding rate.
+- The paper trade is filled and followed on **futures 15m candles** (stored ones, or fetched from Binance when a
+  candle is missing), with the taker fee on market fills and stops, the maker fee on take-profits, and
+  **funding** paid or received at each settlement. The journal paper trade records market, direction, leverage
+  and funding.
+- Signals are keyed to a Spot pair record, so a contract without a Spot pair of the same symbol (for example
+  1000-prefixed contracts) is skipped for now (`futures_skipped`).
 
-If Binance Futures cannot be reached (for example HTTP 451 from a restricted server location), the reason is
-shown at the top of the page, no futures signal is created, and open futures paper trades catch up once data is
-available again. Spot signals are unaffected.
+If Binance Futures cannot be reached (for example HTTP 451 from a restricted server location), the data service
+pauses and retries, the reason is shown on Pasar › Scanner › Futures and on Trading › Sinyal, no futures signal is
+created, and open futures paper trades catch up once data is available again. Spot signals are unaffected.
+`FUTURES_ENABLED=false` switches the futures data off; futures signals then wait.
 
 ## State machine
 

@@ -41,7 +41,9 @@ Conventions:
 | --- | --- | --- | --- |
 | `live_strategies` | Which strategies run live, with their exit plan and switches for paper trading, AI second opinion and alerts | PK `strategy_key` | rows created on first use, all switched off |
 | `alert_settings` | Telegram bot token (AES-256-GCM encrypted, last four characters as hint), chat id, switches | PK `id = 1` (single row, seeded) | `CHECK id = 1` |
-| `futures_symbols` | USDT-M perpetual contracts with their order rules (step size, minimum quantity and order value, tick size), refreshed by the worker every 12 hours | PK `symbol` | — |
+| `futures_symbols` | USDT-M perpetual contracts with their order rules (step size, minimum quantity and order value, tick size), and since `0008` the futures universe: base asset, listing date, `in_universe`, rank, 24h last price, change and quote volume, spread, exclusion reason; refreshed hourly by the futures data service | PK `symbol` | index `(in_universe, universe_rank)` |
+| `futures_candles` | Closed USDT-M perpetual candles (15m, 1h, 4h, 1d) for the futures universe and BTCUSDT; futures signals read only these. 15m kept 60 days, 1h 400 days | PK `(symbol, timeframe, open_time)` | timeframe in `15m/1h/4h/1d`; OHLC and volume checks; index `(timeframe, open_time)` |
+| `futures_metrics` | Every 5 minutes per contract: mark and index price, basis (bps), last funding rate, next funding time, open interest (contracts and USDT). Kept 30 days | PK `(symbol, captured_at)` | mark > 0; index `captured_at` |
 | `signal_engine_state` | Last processed 15m candle, last run, last error and that run's counts | PK `id = 1` (single row, seeded) | `CHECK id = 1` |
 
 ### Spot portfolio (step 1, migration `0007`)
@@ -120,11 +122,13 @@ alembic downgrade -1          # roll back one revision
 alembic check                 # fail if models and migrations differ
 alembic revision --autogenerate -m "describe change"   # then review the generated file by hand
 ```
-Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0007`
+Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0008`
 (`0002` journal checks, `0003` backtest jobs, `0004` AI analyst, `0005` live signals and alerts, `0006` futures:
 market and side on signals, live strategies and journal trades; leverage and funding on journal trades; futures
 risk settings; `futures_symbols`; short backtest trades; `0007` Spot portfolio: three new tables, nothing else
-changed; its downgrade drops them with their data).
+changed; its downgrade drops them with their data; `0008` futures data: `futures_candles`, `futures_metrics` and
+universe columns on `futures_symbols`, nothing else changed; its downgrade drops them, the candles are
+downloaded again).
 
 On the VPS, migrations run only through `deploy/vps/migrate.sh` (backup and confirmation first; see
 DEPLOYMENT_GUIDE.md).

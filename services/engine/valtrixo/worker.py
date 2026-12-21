@@ -29,6 +29,7 @@ from valtrixo.db import repositories as repo
 from valtrixo.db import trading_repo as trepo
 from valtrixo.db.session import create_engine, session_factory
 from valtrixo.market.binance_rest import BinanceBannedError, BinanceRestClient, BinanceRestrictedLocationError
+from valtrixo.market.futures_data import FuturesDataService
 from valtrixo.market.rate_limit import WeightLimiter
 from valtrixo.paper.live import SignalEngine
 from valtrixo.scanner.engine import MarketDataEngine
@@ -50,7 +51,9 @@ class Supervisor:
         self._retry_at_ms = 0
         self._failures = 0
         self._stop = asyncio.Event()
+        self._desired = "stopped"
         self.jobs = BacktestJobs(settings, self.sessions)
+        self.futures_data = FuturesDataService(settings, self.sessions)  # futures universe, candles, metrics
         self.signals = SignalEngine(
             settings, self.sessions, ai_client_factory=lambda: AIClient(provider_config(settings))
         )
@@ -99,6 +102,7 @@ class Supervisor:
     async def _heartbeat(self) -> None:
         details: dict[str, Any] = self.engine.status() if self.engine is not None else {}
         details["retry_at"] = self._retry_at_ms or None
+        details["futures"] = self.futures_data.status()
         async with self.sessions() as session, session.begin():
             await repo.report_observed_state(
                 session,
@@ -115,6 +119,7 @@ class Supervisor:
     async def _tick(self) -> None:
         async with self.sessions() as session:
             desired = (await repo.get_scanner_state(session)).desired_state
+        self._desired = desired
         if desired == "running" and self.engine is None and now_ms() >= self._retry_at_ms:
             try:
                 await self._start_engine()
@@ -159,6 +164,11 @@ class Supervisor:
             while not self._stop.is_set():
                 try:
                     await self._tick()
+                    if self._desired == "running":  # stopping the scanner stops futures data too
+                        try:
+                            await self.futures_data.tick()  # before signals: a closed bar is fetched first
+                        except Exception:
+                            log.exception("worker.futures_tick_failed")
                     try:
                         await self.jobs.tick()  # backtests run whether or not the scanner is on
                     except Exception:
@@ -182,6 +192,8 @@ class Supervisor:
                     )
         finally:
             await self._stop_engine()
+            with contextlib.suppress(Exception):
+                await self.futures_data.aclose()
             with contextlib.suppress(Exception):
                 await self._heartbeat()
             await self.db.dispose()

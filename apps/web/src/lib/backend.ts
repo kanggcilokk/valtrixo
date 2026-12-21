@@ -13,6 +13,7 @@ const READ_GET = [
   /^portfolio\/(overview|transactions)$/,
   /^portfolio\/transactions\/\d+$/,
   /^portfolio\/assets\/[A-Za-z0-9]{1,20}$/,
+  /^futures\/(universe|candles|metrics)$/,
   /^strategies$/,
   /^backtest\/runs$/,
   /^backtest\/results\/\d+$/,

@@ -43,6 +43,9 @@ Base URL: the `valtrixo-api` service (locally `http://localhost:8000`). Interact
 | POST | `/api/journal` | write | Record a trade (open or already closed) |
 | PATCH | `/api/journal/{id}` | write | Edit, close or reopen a trade (additive endpoint) |
 | DELETE | `/api/journal/{id}` | write | Delete a mistaken entry (additive endpoint) |
+| GET | `/api/futures/universe` | read | Futures universe (rank, mark, 24h change, volume, funding, basis, open interest, spread, freshness per timeframe) and the futures data service's status |
+| GET | `/api/futures/candles` | read | Stored futures candles (`symbol`, `timeframe` 15m/1h/4h/1d, `limit` ≤ 1000) |
+| GET | `/api/futures/metrics` | read | Metric history of one contract (`symbol`, `hours` ≤ 720) |
 | GET | `/api/portfolio/overview` | read | Spot holdings at average cost and market value; capital invested, USDT balance, total value, realized and unrealized P/L, each separate |
 | GET | `/api/portfolio/transactions` | read | Transactions, newest first (`asset`, `include_reversed`, `limit` ≤ 1000), each with its audit history |
 | GET | `/api/portfolio/transactions/{id}` | read | One transaction with its audit history |

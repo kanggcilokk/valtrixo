@@ -613,7 +613,8 @@ class LiveStrategy(Base):
 
 
 class FuturesSymbol(Base):
-    """USDT-M perpetual contracts whose symbol matches a Spot pair, with the contract's order rules."""
+    """USDT-M perpetual contracts that are trading, with the contract's order rules and, since step 2, the
+    futures universe: the most liquid contracts by 24h quote volume, chosen independently of Spot."""
 
     __tablename__ = "futures_symbols"
 
@@ -624,6 +625,70 @@ class FuturesSymbol(Base):
     tick_size: Mapped[Decimal | None] = mapped_column(Numeric)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    base_asset: Mapped[str | None] = mapped_column(String(20))
+    onboard_at: Mapped[datetime | None] = _ts()
+    in_universe: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    universe_rank: Mapped[int | None] = mapped_column(SmallInteger)
+    exclusion_reason: Mapped[str | None] = mapped_column(String(40))
+    last_price: Mapped[Decimal | None] = mapped_column(Numeric)
+    price_change_pct: Mapped[Decimal | None] = mapped_column(Numeric)
+    quote_volume_24h: Mapped[Decimal | None] = mapped_column(Numeric)
+    spread_bps: Mapped[Decimal | None] = mapped_column(Numeric)
+    universe_updated_at: Mapped[datetime | None] = _ts()
+
+    __table_args__ = (Index("ix_futures_symbols_universe", "in_universe", "universe_rank"),)
+
+
+class FuturesCandle(Base):
+    """Closed USDT-M perpetual candles (15m, 1h, 4h, 1d) from Binance Futures, for the futures universe.
+    Futures signals read these and nothing from Spot."""
+
+    __tablename__ = "futures_candles"
+
+    symbol: Mapped[str] = mapped_column(String(30), nullable=False)
+    timeframe: Mapped[str] = mapped_column(String(3), nullable=False)
+    open_time: Mapped[datetime] = _ts(nullable=False)
+    close_time: Mapped[datetime] = _ts(nullable=False)
+    open: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    high: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    low: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    close: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    volume: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    quote_volume: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    trades: Mapped[int] = mapped_column(Integer, nullable=False)
+    taker_buy_base: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    taker_buy_quote: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    stored_at: Mapped[datetime] = _created()
+
+    __table_args__ = (
+        PrimaryKeyConstraint("symbol", "timeframe", "open_time"),
+        CheckConstraint("timeframe IN ('15m','1h','4h','1d')", name="timeframe"),
+        CheckConstraint("low <= high AND open > 0 AND close > 0 AND low > 0", name="ohlc"),
+        CheckConstraint("volume >= 0 AND quote_volume >= 0 AND trades >= 0", name="volume"),
+        Index("ix_futures_candles_tf_time", "timeframe", "open_time"),
+    )
+
+
+class FuturesMetric(Base):
+    """A snapshot of one contract: mark and index price, basis, funding rate and open interest."""
+
+    __tablename__ = "futures_metrics"
+
+    symbol: Mapped[str] = mapped_column(String(30), nullable=False)
+    captured_at: Mapped[datetime] = _ts(nullable=False)
+    mark_price: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    index_price: Mapped[Decimal | None] = mapped_column(Numeric)
+    basis_bps: Mapped[Decimal | None] = mapped_column(Numeric)  # (mark - index) / index, in basis points
+    funding_rate: Mapped[Decimal | None] = mapped_column(Numeric)  # last settled, per funding interval
+    next_funding_at: Mapped[datetime | None] = _ts()
+    open_interest: Mapped[Decimal | None] = mapped_column(Numeric)  # contracts (base units)
+    open_interest_usdt: Mapped[Decimal | None] = mapped_column(Numeric)
+
+    __table_args__ = (
+        PrimaryKeyConstraint("symbol", "captured_at"),
+        CheckConstraint("mark_price > 0", name="mark_positive"),
+        Index("ix_futures_metrics_time", "captured_at"),
     )
 
 

@@ -47,6 +47,7 @@ from valtrixo.core.config import Settings
 from valtrixo.core.logging import ctx
 from valtrixo.core.timeframes import HOUR_MS, MINUTE_MS, Timeframe, ms_to_datetime, now_ms
 from valtrixo.db import backtest_repo as brepo
+from valtrixo.db import futures_repo as frepo
 from valtrixo.db import repositories as repo
 from valtrixo.db import trading_repo as trepo
 from valtrixo.db.models import (
@@ -134,6 +135,17 @@ class _Run:
         return self.fut if market == "futures" else self.spot
 
 
+@dataclass
+class _Scan:
+    """What the search for new signals shares across pairs within one bar."""
+
+    run: _Run
+    live: dict[str, LiveStrategy]
+    strategy_ids: dict[str, int]
+    open_pairs: set[tuple[int, int]]
+    state: PortfolioState
+
+
 class SignalEngine:
     def __init__(
         self,
@@ -213,9 +225,16 @@ class SignalEngine:
 
     async def bar_ready(self, bar: int) -> bool:
         """True when every universe pair has stored the closed 15m candle ``bar`` and every higher-timeframe
-        candle that closes at the same moment."""
+        candle that closes at the same moment; with a futures strategy live, the futures universe too."""
         close = bar + BAR_MS
         async with self.sessions() as session:
+            if self.settings.futures_enabled and await self._futures_live(session):
+                symbols = [c.symbol for c in await frepo.universe(session)]
+                for tf in REQUIRED_TFS:
+                    if close % tf.milliseconds == 0 and await frepo.count_stored(
+                        session, symbols, tf, close - tf.milliseconds
+                    ) < len(symbols):
+                        return False
             universe = (
                 await session.execute(
                     select(func.count()).select_from(Asset).where(Asset.in_universe.is_(True))
@@ -247,6 +266,8 @@ class SignalEngine:
             "closed": 0,
             "new_signals": 0,
             "stale": [],
+            "futures_stale": [],
+            "futures_skipped": [],
             "futures_error": None,
         }
         error: str | None = None
@@ -305,6 +326,15 @@ class SignalEngine:
             log.info("signals.processed", extra=ctx(**{k: v for k, v in summary.items() if k != "stale"}))
         return summary
 
+    @staticmethod
+    async def _futures_live(session: AsyncSession) -> bool:
+        q = (
+            select(func.count())
+            .select_from(LiveStrategy)
+            .where(LiveStrategy.enabled.is_(True), LiveStrategy.market == "futures")
+        )
+        return bool((await session.execute(q)).scalar_one())
+
     async def _load_futures(self, session: AsyncSession, run: _Run) -> None:
         if not run.contracts:
             problem = await self.refresh_contracts(force=True)
@@ -323,63 +353,120 @@ class SignalEngine:
             for tf in REQUIRED_TFS
         }
 
+    async def _futures_frames(self, session: AsyncSession, symbol: str) -> dict[Timeframe, Bars]:
+        """The contract's own candles, stored by the futures data service. Never Spot candles."""
+        return {
+            tf: Bars.from_candles(tf, await frepo.closed_candles(session, symbol, tf, limit=CANDLES[tf]))
+            for tf in REQUIRED_TFS
+        }
+
     # ----------------------------------------------------------------------------------- new signals
     async def _find_new_signals(
         self, session: AsyncSession, run: _Run, enabled: list[str], live: dict[str, LiveStrategy]
     ) -> None:
+        """Spot strategies scan the Spot universe on Spot candles; futures strategies scan the futures
+        universe on futures candles only. A pair whose data is late waits for the next bar."""
         summary = run.summary
-        usable = []
+        spot_keys, fut_keys = [], []
         for k in enabled:
-            spec = STRATEGIES[k].spec
-            if live[k].market == "futures" and not run.premium:
-                continue  # no futures prices this bar (the reason is in futures_error)
-            if spec.side == "short" and live[k].market != "futures":
-                continue  # shorts exist only on futures
-            usable.append(k)
-        if not usable:
+            if live[k].market == "futures":
+                if run.premium:  # no futures prices this bar: the reason is in futures_error
+                    fut_keys.append(k)
+            elif STRATEGIES[k].spec.side != "short":  # shorts exist only on futures
+                spot_keys.append(k)
+        if not spot_keys and not fut_keys:
             return
-        assets = (await session.execute(select(Asset).where(Asset.in_universe.is_(True)))).scalars().all()
         open_rows = (
             await session.execute(
                 select(Signal.asset_id, Signal.strategy_id).where(Signal.state.in_(OPEN_STATES))
             )
         ).all()
         open_pairs = {(a, s) for a, s in open_rows}
-        strategy_ids = {k: await brepo.ensure_strategy(session, STRATEGIES[k].spec) for k in usable}
-        btc = await self._frames(session, REGIME_SYMBOL)
-        now = self.clock()
+        strategy_ids = {
+            k: await brepo.ensure_strategy(session, STRATEGIES[k].spec) for k in spot_keys + fut_keys
+        }
         state, _ = await trepo.portfolio_state(session, datetime.now(UTC))
-        for asset in assets:
-            if all((asset.id, strategy_ids[k]) in open_pairs for k in usable):
-                continue
-            frames = btc if asset.symbol == REGIME_SYMBOL else await self._frames(session, asset.symbol)
-            m15 = frames[Timeframe.M15]
-            if len(m15) == 0 or int(m15.open_time[-1]) != run.bar or check_fresh(frames, now):
-                summary["stale"].append(asset.symbol)
-                continue
-            for key in usable:
-                if (asset.id, strategy_ids[key]) in open_pairs:
+        scan = _Scan(run, live, strategy_ids, open_pairs, state)
+        if spot_keys:
+            assets = (await session.execute(select(Asset).where(Asset.in_universe.is_(True)))).scalars().all()
+            btc = await self._frames(session, REGIME_SYMBOL)
+            for asset in assets:
+                if all((asset.id, strategy_ids[k]) in open_pairs for k in spot_keys):
                     continue
-                market = live[key].market
-                if market == "futures" and (
-                    asset.symbol not in run.contracts or asset.symbol not in run.premium
-                ):
-                    continue  # no USDT-M perpetual with this symbol
-                strategy = STRATEGIES[key]
-                sig = strategy.evaluate(frames, btc if len(btc[Timeframe.M15]) else None)
-                if not bool(sig.entry[-1]):
+                frames = btc if asset.symbol == REGIME_SYMBOL else await self._frames(session, asset.symbol)
+                if not self._fresh(frames, run):
+                    summary["stale"].append(asset.symbol)
                     continue
-                signal = await self._create_signal(
-                    session, run, asset, strategy, strategy_ids[key], live[key], sig, frames, state
+                await self._scan_pair(session, scan, asset, frames, btc, spot_keys)
+        if fut_keys:
+            await self._find_futures_signals(session, scan, fut_keys)
+
+    async def _find_futures_signals(self, session: AsyncSession, scan: _Scan, keys: list[str]) -> None:
+        run, summary = scan.run, scan.run.summary
+        if not self.settings.futures_enabled:
+            summary["futures_error"] = (
+                "Data futures dimatikan (FUTURES_ENABLED=false); sinyal futures menunggu."
+            )
+            return
+        contracts = await frepo.universe(session)
+        if not contracts:
+            summary["futures_error"] = "Universe futures belum ada: data futures belum terkumpul."
+            return
+        symbols = [c.symbol for c in contracts]
+        assets = {
+            a.symbol: a
+            for a in (await session.execute(select(Asset).where(Asset.symbol.in_(symbols)))).scalars()
+        }
+        btc = await self._futures_frames(session, REGIME_SYMBOL)
+        for sym in symbols:
+            asset = assets.get(sym)
+            if (
+                asset is None
+            ):  # signals are keyed to a Spot pair record (e.g. 1000-prefixed contracts are not)
+                summary["futures_skipped"].append(sym)
+                continue
+            if sym not in run.contracts or sym not in run.premium:
+                continue
+            if all((asset.id, scan.strategy_ids[k]) in scan.open_pairs for k in keys):
+                continue
+            frames = btc if sym == REGIME_SYMBOL else await self._futures_frames(session, sym)
+            if not self._fresh(frames, run):
+                summary["futures_stale"].append(sym)
+                continue
+            await self._scan_pair(session, scan, asset, frames, btc, keys)
+
+    def _fresh(self, frames: dict[Timeframe, Bars], run: _Run) -> bool:
+        m15 = frames[Timeframe.M15]
+        return len(m15) > 0 and int(m15.open_time[-1]) == run.bar and not check_fresh(frames, self.clock())
+
+    async def _scan_pair(
+        self,
+        session: AsyncSession,
+        scan: _Scan,
+        asset: Asset,
+        frames: dict[Timeframe, Bars],
+        btc: dict[Timeframe, Bars],
+        keys: list[str],
+    ) -> None:
+        run = scan.run
+        for key in keys:
+            if (asset.id, scan.strategy_ids[key]) in scan.open_pairs:
+                continue
+            strategy = STRATEGIES[key]
+            sig = strategy.evaluate(frames, btc if len(btc[Timeframe.M15]) else None)
+            if not bool(sig.entry[-1]):
+                continue
+            signal = await self._create_signal(
+                session, run, asset, strategy, scan.strategy_ids[key], scan.live[key], sig, frames, scan.state
+            )
+            scan.open_pairs.add((asset.id, scan.strategy_ids[key]))
+            run.summary["new_signals"] += 1
+            if scan.live[key].alerts:
+                run.alerts.append(
+                    ("signal", self._signal_text(asset.symbol, strategy, signal, scan.live[key]))
                 )
-                open_pairs.add((asset.id, strategy_ids[key]))
-                summary["new_signals"] += 1
-                if live[key].alerts:
-                    run.alerts.append(
-                        ("signal", self._signal_text(asset.symbol, strategy, signal, live[key]))
-                    )
-                if live[key].ai_second_opinion:
-                    run.ai_queue.append((signal.id, asset.symbol))
+            if scan.live[key].ai_second_opinion:
+                run.ai_queue.append((signal.id, asset.symbol))
 
     async def _create_signal(
         self,
@@ -575,11 +662,19 @@ class SignalEngine:
     async def _bars(
         self, session: AsyncSession, run: _Run, signal: Signal, symbol: str, start: int
     ) -> list[Bar] | None:
-        """Closed 15m candles with open time in [start, run.bar]: Spot candles from the database, futures
-        candles from Binance. None when futures data is unavailable (the signal catches up later)."""
+        """Closed 15m candles with open time in [start, run.bar]: Spot candles from the database; futures
+        candles from the database when all are stored, otherwise from Binance Futures. None when futures data
+        is unavailable (the signal catches up later)."""
         if start > run.bar:
             return []
         if signal.market == "futures":
+            stored = await frepo.closed_candles(
+                session, symbol, Timeframe.M15, start_ms=start, end_ms=run.bar, limit=1000
+            )
+            if len(stored) == (run.bar - start) // BAR_MS + 1:
+                return [
+                    (c.open_time, float(c.open), float(c.high), float(c.low), float(c.close)) for c in stored
+                ]
             try:
                 got = await self.futures.klines(symbol, start, run.bar)
             except FuturesError as exc:
