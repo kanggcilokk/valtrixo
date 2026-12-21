@@ -190,7 +190,8 @@ async def live_strategies(session: SessionDep, _: ReadRole) -> dict[str, Any]:
                 "entry_timeframe": s.spec.entry_timeframe.value,
                 "side": s.spec.side,
                 "market": rows[key].market,
-                "markets": ["futures"] if s.spec.side == "short" else ["spot", "futures"],
+                "markets": list(s.spec.markets),
+                "category": s.spec.category,
                 "enabled": rows[key].enabled,
                 "exit_plan": rows[key].exit_plan,
                 "exit_plan_label": ExitPlan.from_dict(rows[key].exit_plan).label(),
@@ -222,6 +223,11 @@ async def put_live_strategy(
     if STRATEGIES[key].spec.side == "short" and market != "futures":
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "strategi short hanya jalan di market futures"
+        )
+    if market not in STRATEGIES[key].spec.markets:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"{STRATEGIES[key].spec.name} hanya jalan di market {STRATEGIES[key].spec.markets[0]}",
         )
     row.market = market
     if body.exit_plan is not None:

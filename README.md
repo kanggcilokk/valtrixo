@@ -20,7 +20,9 @@ keys, never places orders and never requests withdrawal permissions. Leverage is
 | 4b | USDT-M futures: long and short signals with a leverage recommendation, margin and liquidation estimate, funding, futures backtests and paper trades | **Complete** ([RISK_MANAGEMENT.md](docs/RISK_MANAGEMENT.md)) |
 | 4c | Trend following on 4H and daily charts (long, and short on futures) with an ATR trailing stop; every backtest compared with buying and holding and with random entries | **Complete** ([BACKTESTING_METHODOLOGY.md](docs/BACKTESTING_METHODOLOGY.md)) |
 | 4d | Dashboard regrouped into Trading, Riset, Pasar and Pengaturan, with a phone layout; dashboard and server messages in Indonesian | **Complete** ([IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)) |
-| 5 | One app with the Porto portfolio dashboard | Planned |
+| 4e | Strategies grouped into short-term spot, futures and long-term spot, with three long-term daily strategies; updates no longer apply database migrations (review, backup and confirm with `migrate.sh`, rollback per release) | **Complete** ([DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md)) |
+| Next | Market intelligence: Spot portfolio, separate futures data, multi-horizon forecasts tested against baselines, decision engine with Telegram, 14 days of paper trading, dashboard, hardening | Planned, one pull request per step |
+| Later | One app with the Porto portfolio dashboard | Not scheduled |
 
 Why this order, and the verification for each phase: [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md).
 

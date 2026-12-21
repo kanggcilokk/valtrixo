@@ -24,6 +24,38 @@ of work follows from that:
 - **Alerts over screen time** (Telegram, phase 4), and eventually one app with the Porto portfolio dashboard so
   holdings and risk live in one place.
 
+## Direction v2: market intelligence (decided 21 December 2026)
+
+Valtrixo grows from a scanner with rule strategies into a system that watches Binance Spot and USDT-M futures
+all the time, forecasts 1H, 4H, 24H, 3D and 7D with quantitative models tested against baselines, turns setups
+into decisions and scores every forecast and signal against what happened next.
+
+- Spot: BUY for any eligible pair; HOLD, PARTIAL SELL and FULL SELL only for assets in the owner's recorded
+  portfolio, sized from the recorded quantity. A signal never changes the portfolio; only recorded transactions do.
+- Futures: own universe, candles, funding and risk. LONG and SHORT, and HOLD or CLOSE only for positions
+  recorded in the journal. Spot candles are never used in their place, and a Spot SELL is not a futures SHORT.
+- WAIT when nothing meets the criteria; no daily quota. Telegram gets material changes only, without duplicates.
+- Unchanged: no orders to Binance, no withdrawal permissions, no keys in the browser. The AI explains numbers the
+  engine computed; it never makes up prices, levels, probabilities or results. Forecast performance and signal
+  performance are reported separately, and a horizon without a proven edge is shown as such.
+
+Every step is one branch and one pull request with automated tests, documentation, its database changes and its
+rollback steps. Production migrations run only through `deploy/vps/migrate.sh`, after review.
+
+| Step | Scope | Database | Gate |
+| --- | --- | --- | --- |
+| 0 | Preparation: long-term strategies kept from the old branch without the LLM chart outlook; updates no longer apply migrations | none | reviewed and merged |
+| 1 | Spot portfolio: BUY, SELL, DEPOSIT, WITHDRAW, weighted average cost, USDT balance, BNB fee converted at the trade's time with manual correction, audit history | 3 new tables | numbers match Binance for real transactions |
+| 2 | Separate futures data: universe, candles, funding, basis, open interest; short strategies on futures candles | 2 new tables | futures reachable from the VPS, gap checks pass |
+| 3a | Forecast baselines and their evaluation | 2 new tables | baseline forecasts recorded and scored for a week |
+| 3b | LightGBM quantile models with calibrated ranges; the chart shows the model forecast | none | per horizon, skill above the baseline on at least 300 out-of-sample forecasts |
+| 4 | Decision engine and notifications | 3 new tables, new signal columns | costed backtest against the current strategies and buy-and-hold |
+| Paper | 14 days of paper trading: signals labelled PAPER on Telegram, engine logic frozen, report at the end | none | the owner reads the report and decides the fixes |
+| 5 | Dashboard (overview, portfolio, forecasts, performance) and the AI as explainer | none | checked on phone and laptop |
+| 6 | Hardening; a read-only Binance integration only if the owner approves it | — | — |
+
+Two weeks of paper trading is a check for weaknesses, not proof of profit.
+
 ## Phase 1: foundation and market data — complete
 
 Binance REST and WebSocket ingestion, validation, multi-timeframe candle processing with native verification,
@@ -207,7 +239,25 @@ Laptops get a sidebar; phones get a bottom bar with the four groups and tabs for
 summary to Sinyal and its scanner state to Sistem. Signals, backtests and journal entries stored before this
 update keep their English texts; new ones are in Indonesian.
 
-## Phase 5: one app with Porto
+## Step 0: preparation — complete
+
+| Delivered | Where |
+| --- | --- |
+| Strategies grouped into Spot jangka pendek, Futures and Spot jangka panjang on Riset › Strategi and in the backtest form | `signals/strategies.py`, `apps/web/src/lib/strategies.ts` |
+| Three long-term spot strategies on the daily chart (golden cross, 55-day breakout, dip in a long-term uptrend), `long_term` exit preset and grid, holds up to a year, 240 days of warmup | `signals/strategies.py`, `signals/exits.py`, `backtest/runner.py` |
+| The chart can draw price levels (for forecast ranges and entry, stop and targets later) and opens on the latest 160 candles | `components/CandleChart.tsx` |
+| Updates never apply database migrations: the installer stops before changing anything and lists them; `migrate.sh` shows them and their SQL, takes a backup, asks for confirmation and installs; `migrate.sh --rollback COMMIT` undoes newer migrations and installs an earlier release; every install is recorded in `/var/lib/valtrixo/releases.log` | `deploy/vps/install.sh`, `update.sh`, `migrate.sh`, `migrations.py`, `backup.sh` |
+
+Left out on purpose: the LLM chart outlook from the `ai-outlook-longterm` branch (table `ai_outlooks`,
+migration 0007, `/api/ai/outlook`). A forecast must come from a tested quantitative model (step 3b), so that
+branch is not merged and the next migration is numbered 0007 again.
+
+Database: no change. Rollback: revert the pull request. The long-term strategies have only been tested on
+synthetic data; the decision engine uses them only after a costed backtest on real history. The deploy scripts
+were tested in a sandbox against a throwaway database (status, cancelled and confirmed apply, rollback with a
+real downgrade, the installer's check for every database state); systemd and the real VPS were not part of it.
+
+## Later: one app with Porto (not scheduled)
 
 Signal history and indicators in Asset analysis, a watchlist, and integration with the Porto portfolio
 dashboard so live holdings drive exit signals and portfolio-level risk.

@@ -57,7 +57,27 @@ def series(n: int = 96 * 120, *, down: bool = False) -> Bars:
     return trending_15m(n, period=288, wave=0.05, noise=0.006, drift=-0.0002 if down else 0.0002)
 
 
+def long_series(days: int = 600, seed: int = 4) -> Bars:
+    """A bear market for the first third, then a long bull market with 30-day waves: golden crosses, 55-day
+    breakouts and dips in the uptrend all happen."""
+    n = days * 96
+    rng = np.random.default_rng(seed)
+    t = np.arange(n)
+    turn = n // 3
+    drift = np.where(t < turn, -0.00004, 0.00006)
+    trend = np.exp(np.cumsum(drift))
+    close = 100 * trend * (1 + 0.12 * np.sin(2 * np.pi * t / (30 * 96))) * (1 + rng.normal(0, 0.004, n))
+    open_ = np.concatenate(([close[0]], close[:-1]))
+    high = np.maximum(open_, close) * (1 + rng.uniform(0, 0.006, n))
+    low = np.minimum(open_, close) * (1 - rng.uniform(0, 0.006, n))
+    volume = rng.uniform(80, 120, n)
+    open_time = T0 + t.astype(np.int64) * Timeframe.M15.milliseconds
+    return Bars(Timeframe.M15, open_time, open_, high, low, close, volume)
+
+
 def series_for(key: str) -> Bars:
+    if STRATEGIES[key].spec.horizon == "long":
+        return long_series()
     return series(down=STRATEGIES[key].spec.side == "short")
 
 
@@ -75,6 +95,12 @@ def test_strategies_produce_signals_on_a_trending_series(key: str) -> None:
         assert any("1D close" in r for r in s.reasons(first))
         # No signal during warm-up: the daily EMA50 needs 50 closed days (4,800 bars of 15m).
         assert not s.entry[: 50 * 96].any()
+    if strategy.spec.horizon == "long":
+        # No decision before 200 daily closes, and only at the close of a day.
+        assert not s.entry[: 200 * 96].any()
+        closes = frames[Timeframe.M15].close_time[s.entry]
+        assert np.all((closes + 1) % 86_400_000 == 0)
+        assert strategy.spec.category == "spot_long" and strategy.spec.warmup_days >= 200
     if strategy.spec.entry_timeframe is Timeframe.H1:
         closes = frames[Timeframe.M15].close_time[s.entry]
         assert np.all((closes + 1) % 3_600_000 == 0), "1H decisions sit on the 15m bar that closes the hour"

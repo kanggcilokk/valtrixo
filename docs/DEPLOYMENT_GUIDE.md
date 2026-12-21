@@ -96,18 +96,36 @@ If you want a firewall as well and SSH uses port 22:
 
 ### Updating
 
-Upload the new zip, then on the server:
-```bash
-rm -rf valtrixo && unzip -o valtrixo-phaseN.zip
-bash valtrixo/deploy/vps/install.sh            # the domain is remembered
-```
 With a GitHub clone, one command pulls and re-runs the installer:
 ```bash
 bash /root/valtrixo/deploy/vps/update.sh
 ```
-Either way, secrets, the database, AI keys, the Telegram token and downloaded history are kept; code is
-replaced, migrations run, the dashboard is rebuilt and the services restart. Take a backup first if you like:
-`/etc/cron.daily/valtrixo-backup`.
+Without a clone, upload the new zip, unzip it and run `bash valtrixo/deploy/vps/install.sh` (the domain is
+remembered). Either way, secrets, the database, AI keys, the Telegram token and downloaded history are kept;
+code is replaced, the dashboard is rebuilt and the services restart.
+
+**An update never applies database migrations.** If the new version brings migrations the database has not run,
+the installer stops before changing anything (exit code 2), lists them and leaves the running version and its
+database as they were. Review them, then:
+```bash
+bash /root/valtrixo/deploy/vps/migrate.sh --status   # database revision, waiting migrations, recent releases
+bash /root/valtrixo/deploy/vps/migrate.sh            # shows the migrations and their SQL, backs up, asks, installs
+```
+`migrate.sh` saves the SQL and a backup in `/var/backups/valtrixo/migrations/` (market candles are left out;
+they are downloaded again), asks you to type `migrate`, then installs this version with its migrations. Every
+finished install is recorded in `/var/lib/valtrixo/releases.log`.
+
+To go back to an earlier release:
+```bash
+bash /root/valtrixo/deploy/vps/migrate.sh --rollback <commit>
+```
+It lists the migrations it will undo (tables and columns they added are dropped with their data), takes a
+backup, asks you to type `rollback`, runs the downgrade with the installed version, then installs that commit.
+The clone keeps the newer code, so the next `update.sh` stops at its migrations again until you apply them.
+Restore a backup with `sudo -u postgres pg_restore --clean --if-exists -d valtrixo <file>.dump`.
+
+The first update to a version with this rule runs the old `update.sh`; it pulls the code and starts the new
+installer, so the rule already applies to that update.
 
 ### Backups
 
@@ -125,6 +143,7 @@ then, together with a private copy of `AI_KEY_ENCRYPTION_SECRET`. Restore:
 | Dashboard shows "Could not reach the Valtrixo API" | `systemctl status valtrixo-api`, `journalctl -u valtrixo-api -n 50` |
 | Scanner status shows an error | `journalctl -u valtrixo-worker -n 50`; `BinanceRestrictedLocationError` means the server's region is blocked by Binance |
 | The installer stops at the dashboard build | `/var/lib/valtrixo/last-build.log`; usually memory (the script adds swap on small servers) |
+| `update.sh` stops with "Database migrations waiting for your review" | Expected: nothing was changed. Read the listed migrations, then run `migrate.sh` (see Updating) |
 | You lost the dashboard password | `cat /root/valtrixo-credentials.txt`, or change `DASHBOARD_BASIC_AUTH` in `/opt/valtrixo/apps/web/.env.local` and `systemctl restart valtrixo-web` |
 
 The installer was run end to end in an Ubuntu 24.04 sandbox except for the package-repository and systemd steps
@@ -148,7 +167,8 @@ started by hand there with the generated settings and answered correctly.
    after creation. Background workers have no free instance type.
 2. Fill in the `sync: false` variables: `DATABASE_URL`, `API_READ_TOKEN`, `API_WRITE_TOKEN` (API),
    `API_ADMIN_TOKEN`, `API_WS_TICKET_SECRET`, and on the API `API_CORS_ORIGINS=https://<dashboard>.vercel.app`.
-3. The API runs `alembic upgrade head` before each deploy. Check `https://<api>.onrender.com/api/health`.
+3. The API runs `alembic upgrade head` before each deploy (on Render migrations are automatic; the review-first
+   rule with `migrate.sh` is for the VPS). Check `https://<api>.onrender.com/api/health`.
 
 ### Vercel
 1. Import the repository with **Root Directory** `apps/web`.
@@ -165,7 +185,7 @@ started by hand there with the generated settings and answered correctly.
 | Stop / start scanning | `curl -X POST -H "Authorization: Bearer $API_ADMIN_TOKEN" <api>/api/scanner/stop` (or `/start`); applied within 5 s. On the VPS, `<api>` is `http://127.0.0.1:8000`. |
 | Watch data quality | Dashboard → Settings (gaps, recovered minutes, rejected candles, reconciliation mismatches) and the worker logs (`data.reconcile_mismatch`, `engine.exchange_gap`). |
 | Rotate a secret | Update it in the backend `.env` (and the dashboard's for the read/write tokens), restart, rebuild the dashboard if a `NEXT_PUBLIC_` value changed. |
-| Roll back a migration | `alembic downgrade -1`, then deploy the previous release. |
+| Roll back a release | `bash /root/valtrixo/deploy/vps/migrate.sh --rollback <commit>`; recent releases and their commits are in `migrate.sh --status` (see Updating). |
 | Run a backtest from the shell | `cd services/engine && .venv/bin/python -m valtrixo.backtest run --strategy pullback --mode walk_forward --symbols ETHUSDT,SOLUSDT --start 2024-06-01 --end 2025-11-30` (the dashboard does the same through the worker) |
 | AI analyst | Dashboard → AI analyst: save a key, check it, ask. Failed requests show the provider's reason (invalid key, quota, timeout). Usage is billed to your provider account; the daily limit caps it. |
 | Live signals | Dashboard → Riset › Strategi → *Dipantau live*: tick a strategy (it starts with the next closed 15m candle). The top of Trading › Sinyal shows the last processed candle and any error; the worker log has `signals.processed` and `signals.process_failed`. |

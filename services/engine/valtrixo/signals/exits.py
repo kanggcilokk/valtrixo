@@ -16,6 +16,7 @@ StopMode = Literal["pct", "atr", "structure"]
 STOP_MODES: tuple[str, ...] = ("pct", "atr", "structure")
 MIN_STOP_DISTANCE = 0.003  # a stop closer than 0.3% is inside normal noise
 MAX_STOP_DISTANCE = 0.25
+MAX_HOLD_HOURS = 24 * 365  # long-term spot plans may hold up to a year
 STRUCTURE_BUFFER = 0.001  # stop goes 0.1% below the setup's low
 
 
@@ -60,8 +61,8 @@ class ExitPlan:
                 raise ValueError("trail_atr_mult must be between 0.5 and 20")
             if self.trail_pct is not None:
                 raise ValueError("use either trail_pct or trail_atr_mult, not both")
-        if not 0 < self.max_hold_hours <= 24 * 60:
-            raise ValueError("max_hold_hours must be between 0 and 1440")
+        if not 0 < self.max_hold_hours <= MAX_HOLD_HOURS:
+            raise ValueError(f"max_hold_hours must be between 0 and {MAX_HOLD_HOURS}")
 
     @property
     def trails(self) -> bool:
@@ -142,7 +143,9 @@ class ExitPlan:
             if self.trail_atr_mult
             else ""
         )
-        return ", ".join(x for x in (stop, tps, trail, f"maks {self.max_hold_hours:g} jam") if x)
+        h = self.max_hold_hours
+        hold = f"maks {h / 24:g} hari" if h >= 72 and h % 24 == 0 else f"maks {h:g} jam"
+        return ", ".join(x for x in (stop, tps, trail, hold) if x)
 
 
 PRESETS: dict[str, ExitPlan] = {
@@ -185,6 +188,16 @@ PRESETS: dict[str, ExitPlan] = {
         stop_mode="atr",
         atr_mult=2.0,
         targets_in_r=True,
+        breakeven_after_tp1=False,
+    ),
+    # Long-term spot: daily ATR stop, no target, a wide 4 x ATR trail, held up to six months.
+    "long_term": ExitPlan(
+        0.15,
+        (),
+        max_hold_hours=4320,
+        stop_mode="atr",
+        atr_mult=2.5,
+        trail_atr_mult=4.0,
         breakeven_after_tp1=False,
     ),
     # Trend following: no fixed target; the stop trails 3 x ATR behind the best price, so winners can run.

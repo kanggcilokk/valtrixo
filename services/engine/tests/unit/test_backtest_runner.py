@@ -227,6 +227,10 @@ def test_futures_shorts_with_funding(tmp_path: Path) -> None:
         publish_funding(srv, sym, bars, 0.0001)
     client = httpx.Client(transport=httpx.MockTransport(srv.handler))
     fut = BinanceArchive("https://data.binance.vision", tmp_path, client=client)
+    with pytest.raises(ValueError, match="hanya untuk market spot"):
+        BacktestRequest(
+            "golden_cross", ["ETHUSDT"], date(2024, 1, 1), date(2024, 6, 1), market="futures"
+        ).validate()
     with pytest.raises(ValueError, match="strategi short"):
         execute(req(strategy="pullback_1h_short"), fut, today=date(2025, 1, 1))
     out = execute(
