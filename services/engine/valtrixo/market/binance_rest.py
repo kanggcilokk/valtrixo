@@ -31,6 +31,8 @@ WEIGHT_EXCHANGE_INFO = 20
 WEIGHT_KLINES = 2
 WEIGHT_TICKER_24H_ALL = 80
 WEIGHT_BOOK_TICKER_ALL = 4
+WEIGHT_TICKER_PRICE_ONE = 2
+WEIGHT_TICKER_PRICE_MANY = 4
 
 
 class BinanceError(Exception):
@@ -232,6 +234,18 @@ class BinanceRestClient:
             )
             for b in data
         ]
+
+    async def ticker_prices(self, symbols: list[str]) -> dict[str, Decimal]:
+        """Latest trade price per symbol. Binance refuses the whole request if one symbol is unknown
+        (BinanceRequestError, code -1121)."""
+        if not symbols:
+            return {}
+        if len(symbols) == 1:
+            row = await self._get("/api/v3/ticker/price", {"symbol": symbols[0]}, WEIGHT_TICKER_PRICE_ONE)
+            return {row["symbol"]: Decimal(row["price"])}
+        listed = "[" + ",".join(f'"{sym}"' for sym in symbols) + "]"
+        rows = await self._get("/api/v3/ticker/price", {"symbols": listed}, WEIGHT_TICKER_PRICE_MANY)
+        return {r["symbol"]: Decimal(r["price"]) for r in rows}
 
     async def klines(
         self,

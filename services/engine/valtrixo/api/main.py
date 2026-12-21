@@ -22,6 +22,7 @@ from valtrixo.api.ratelimit import SlidingWindowLimiter
 from valtrixo.api.routes import router
 from valtrixo.api.routes_ai import router as ai_router
 from valtrixo.api.routes_backtest import router as backtest_router
+from valtrixo.api.routes_portfolio import router as portfolio_router
 from valtrixo.api.routes_signals import router as signals_router
 from valtrixo.api.routes_trading import router as trading_router
 from valtrixo.api.security import reads_are_open, ws_open_without_ticket
@@ -29,6 +30,7 @@ from valtrixo.api.ws import ws_router
 from valtrixo.core.config import Settings, get_settings
 from valtrixo.core.logging import configure_logging, ctx
 from valtrixo.db.session import create_engine, session_factory
+from valtrixo.portfolio.prices import BinancePriceSource, PriceSource
 
 log = logging.getLogger("valtrixo.api")
 
@@ -50,9 +52,12 @@ def _error(status_code: int, code: str, message: str, headers: dict[str, str] | 
 
 
 def create_app(
-    settings: Settings | None = None, sessions: async_sessionmaker[AsyncSession] | None = None
+    settings: Settings | None = None,
+    sessions: async_sessionmaker[AsyncSession] | None = None,
+    prices: PriceSource | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
+    price_source: PriceSource = prices or BinancePriceSource(settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -69,6 +74,8 @@ def create_app(
                 "api.ws_unauthenticated", extra=ctx(reason="API_WS_TICKET_SECRET empty (development only)")
             )
         yield
+        if prices is None:
+            await price_source.aclose()
         if engine is not None:
             await engine.dispose()
 
@@ -83,6 +90,7 @@ def create_app(
         openapi_url="/api/openapi.json" if settings.env != "production" else None,
     )
     app.state.settings = settings
+    app.state.prices = price_source  # public Binance prices for the portfolio; no exchange keys
     if sessions is not None:
         app.state.sessions = sessions
     limiter = SlidingWindowLimiter(settings.api_rate_limit_per_minute)
@@ -153,6 +161,7 @@ def create_app(
 
     app.include_router(router)
     app.include_router(trading_router)
+    app.include_router(portfolio_router)
     app.include_router(backtest_router)
     app.include_router(ai_router)
     app.include_router(signals_router)

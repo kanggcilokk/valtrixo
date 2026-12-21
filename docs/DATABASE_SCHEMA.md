@@ -44,6 +44,17 @@ Conventions:
 | `futures_symbols` | USDT-M perpetual contracts with their order rules (step size, minimum quantity and order value, tick size), refreshed by the worker every 12 hours | PK `symbol` | — |
 | `signal_engine_state` | Last processed 15m candle, last run, last error and that run's counts | PK `id = 1` (single row, seeded) | `CHECK id = 1` |
 
+### Spot portfolio (step 1, migration `0007`)
+
+| Table | Purpose | Key | Notable constraints |
+| --- | --- | --- | --- |
+| `portfolio_assets` | Coins in the Spot portfolio: tracked or not (off stops personal HOLD/SELL advice; transactions stay), the owner's note and optional invalidation price | PK `asset` | code `^[A-Z0-9]{1,20}$`; invalidation > 0 |
+| `portfolio_transactions` | BUY, SELL, DEPOSIT and WITHDRAW the owner recorded: quantity, USDT price, fee, fee coin, the fee's USDT value and where it came from (`usdt`, `coin`, `auto` from Binance at the trade's minute, `manual`), time, note, status | `id` | cash moves are USDT only; price for BUY/SELL only; quantity > 0; fee >= 0 with its coin; `status IN ('active','reversed')` with `reversed_at`; indexes `(asset, executed_at)` and `executed_at` |
+| `portfolio_transaction_audit` | Every create, edit and reversal with the row before and after, and the reason | `id`; FK transaction (restrict) | `action IN ('create','edit','reverse')`; append-only (trigger) |
+
+Holdings, average cost, P/L and the USDT balance are not stored: they are replayed from the active
+transactions on every read (docs/PORTFOLIO.md).
+
 ### AI analyst (phase 3)
 
 | Table | Purpose | Key | Notable constraints |
@@ -60,6 +71,9 @@ alternatives `STOPPED` and `EXPIRED`.
 - `market_candles` upsert: insert, or update only when values differ. A native Binance candle (`rest`/`ws`)
   replaces an `aggregated` one; an aggregated candle never replaces a native one. Forming candles are refused.
 - `signal_events` is never updated or deleted (enforced by trigger).
+- `portfolio_transactions` rows are never deleted: a mistake is reversed (`status = 'reversed'`) or edited, and
+  `portfolio_transaction_audit` (append-only, enforced by trigger) keeps the before and after. Only the
+  portfolio API writes them; signals never do.
 - `scanner_runs` referenced by a signal are never deleted by retention.
 
 ## Retention
@@ -106,7 +120,11 @@ alembic downgrade -1          # roll back one revision
 alembic check                 # fail if models and migrations differ
 alembic revision --autogenerate -m "describe change"   # then review the generated file by hand
 ```
-Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0006`
+Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0007`
 (`0002` journal checks, `0003` backtest jobs, `0004` AI analyst, `0005` live signals and alerts, `0006` futures:
 market and side on signals, live strategies and journal trades; leverage and funding on journal trades; futures
-risk settings; `futures_symbols`; short backtest trades).
+risk settings; `futures_symbols`; short backtest trades; `0007` Spot portfolio: three new tables, nothing else
+changed; its downgrade drops them with their data).
+
+On the VPS, migrations run only through `deploy/vps/migrate.sh` (backup and confirmation first; see
+DEPLOYMENT_GUIDE.md).

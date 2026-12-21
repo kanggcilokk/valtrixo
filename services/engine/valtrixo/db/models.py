@@ -656,3 +656,101 @@ class SignalEngineState(Base):
     details: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
 
     __table_args__ = (CheckConstraint("id = 1", name="singleton"),)
+
+
+# ------------------------------------------------------------------------------------------- portfolio
+ASSET_CODE_SQL = "~ '^[A-Z0-9]{1,20}$'"
+
+
+class PortfolioAsset(Base):
+    """A coin in the owner's Spot portfolio. ``tracked`` off stops personal HOLD/SELL advice for it; its
+    transactions stay. Rows appear with the first BUY."""
+
+    __tablename__ = "portfolio_assets"
+
+    asset: Mapped[str] = mapped_column(String(20), primary_key=True)
+    tracked: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    note: Mapped[str | None] = mapped_column(Text)  # the owner's reason for holding it
+    invalidation_price: Mapped[Decimal | None] = mapped_column(Numeric)  # optional, set by the owner
+    tracked_changed_at: Mapped[datetime | None] = _ts()
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint(f"asset {ASSET_CODE_SQL}", name="asset_code"),
+        CheckConstraint("invalidation_price IS NULL OR invalidation_price > 0", name="invalidation_positive"),
+    )
+
+
+class PortfolioTransaction(Base):
+    """One Spot transaction the owner recorded. Never deleted: a mistake is reversed (status ``reversed``)
+    or edited, and both are written to ``portfolio_transaction_audit``. Signals never write here."""
+
+    __tablename__ = "portfolio_transactions"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)
+    asset: Mapped[str] = mapped_column(String(20), nullable=False)  # coin for BUY/SELL, USDT for cash moves
+    quantity: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    price: Mapped[Decimal | None] = mapped_column(Numeric)  # USDT per unit, BUY and SELL only
+    fee: Mapped[Decimal] = mapped_column(Numeric, nullable=False, server_default=text("0"))
+    fee_asset: Mapped[str | None] = mapped_column(String(20))
+    fee_usdt: Mapped[Decimal | None] = mapped_column(Numeric)  # the fee's USDT value
+    # usdt: fee paid in USDT; coin: in the traded coin at the trade price; auto: converted from the fee coin's
+    # Binance price at the trade's minute; manual: the owner's own value
+    fee_usdt_source: Mapped[str | None] = mapped_column(String(8))
+    executed_at: Mapped[datetime] = _ts(nullable=False)
+    note: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(10), nullable=False, server_default=text("'active'"))
+    reversed_at: Mapped[datetime | None] = _ts()
+    reverse_reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint("kind IN ('BUY','SELL','DEPOSIT','WITHDRAW')", name="kind"),
+        CheckConstraint(f"asset {ASSET_CODE_SQL}", name="asset_code"),
+        CheckConstraint("(kind IN ('DEPOSIT','WITHDRAW')) = (asset = 'USDT')", name="cash_is_usdt"),
+        CheckConstraint("quantity > 0", name="quantity_positive"),
+        CheckConstraint(
+            "(kind IN ('BUY','SELL') AND price > 0) OR (kind IN ('DEPOSIT','WITHDRAW') AND price IS NULL)",
+            name="price",
+        ),
+        CheckConstraint("fee >= 0", name="fee_non_negative"),
+        CheckConstraint("fee = 0 OR fee_asset IS NOT NULL", name="fee_asset_given"),
+        CheckConstraint("fee_usdt IS NULL OR fee_usdt >= 0", name="fee_usdt_non_negative"),
+        CheckConstraint(
+            "fee_usdt_source IS NULL OR fee_usdt_source IN ('usdt','coin','auto','manual')",
+            name="fee_usdt_source",
+        ),
+        CheckConstraint("status IN ('active','reversed')", name="status"),
+        CheckConstraint("(status = 'reversed') = (reversed_at IS NOT NULL)", name="reversed_complete"),
+        Index("ix_portfolio_transactions_asset_time", "asset", "executed_at"),
+        Index("ix_portfolio_transactions_time", "executed_at"),
+    )
+
+
+class PortfolioTransactionAudit(Base):
+    """Every create, edit and reversal of a portfolio transaction, with the row before and after.
+    Append-only (a trigger refuses UPDATE, DELETE and TRUNCATE)."""
+
+    __tablename__ = "portfolio_transaction_audit"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    transaction_id: Mapped[int] = mapped_column(
+        ForeignKey("portfolio_transactions.id", ondelete="RESTRICT"), nullable=False
+    )
+    action: Mapped[str] = mapped_column(String(10), nullable=False)
+    before: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    after: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text)
+    at: Mapped[datetime] = _created()
+
+    __table_args__ = (
+        CheckConstraint("action IN ('create','edit','reverse')", name="action"),
+        Index("ix_portfolio_transaction_audit_tx", "transaction_id", "at"),
+    )

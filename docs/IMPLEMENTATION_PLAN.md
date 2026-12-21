@@ -257,6 +257,24 @@ synthetic data; the decision engine uses them only after a costed backtest on re
 were tested in a sandbox against a throwaway database (status, cancelled and confirmed apply, rollback with a
 real downgrade, the installer's check for every database state); systemd and the real VPS were not part of it.
 
+## Step 1: Spot portfolio — complete
+
+| Delivered | Where |
+| --- | --- |
+| Transactions the owner records (BUY, SELL, DEPOSIT, WITHDRAW), never deleted: edited or reversed, both audited with the values before and after | `portfolio/ledger.py`, `db/portfolio_repo.py`, `api/routes_portfolio.py`, migration `0007` |
+| Weighted average cost, realized and unrealized P/L, capital invested, USDT balance and total value, each separate; fees in USDT, in the traded coin or in BNB | `portfolio/ledger.py` (rules in PORTFOLIO.md) |
+| A sale larger than the holding at that moment refused, also when an older transaction is edited or reversed | `portfolio/ledger.py`, `api/routes_portfolio.py` |
+| BNB fees valued at Binance's price at the trade's minute, correctable by hand; prices from Binance's public ticker with stored candles as fallback | `portfolio/prices.py` |
+| Tracking per coin (off stops personal HOLD/SELL advice later; history stays), a note and an invalidation price | `api/routes_portfolio.py` |
+| Trading › Portfolio: summary, holdings, coins sold out, coin detail, transaction form, history with edit, reverse and audit trail; phone layout | `apps/web/src/app/portfolio` |
+
+Database: three new tables (`0007`), nothing else changed. Rollback: `migrate.sh --rollback <commit before this
+step>` drops the three tables (after a backup) and installs the earlier release.
+
+Checked with unit tests of the accounting rules, API tests against PostgreSQL with a stand-in for Binance prices,
+a downgrade and upgrade of `0007` with data present, and the page on laptop and phone widths against a local
+price stub. Not yet checked against real Binance prices from here.
+
 ## Later: one app with Porto (not scheduled)
 
 Signal history and indicators in Asset analysis, a watchlist, and integration with the Porto portfolio

@@ -729,3 +729,87 @@ export interface AlertSettings {
   encryption_ready: boolean;
   chat_name?: string;
 }
+
+// ------------------------------------------------------------------------------------------- portfolio
+export type PortfolioKind = "BUY" | "SELL" | "DEPOSIT" | "WITHDRAW";
+
+export interface PortfolioAudit {
+  action: "create" | "edit" | "reverse";
+  at: string;
+  reason: string | null;
+  before: Record<string, string | null> | null;
+  after: Record<string, string | null>;
+}
+
+/** One transaction the owner recorded. Never deleted: a mistake is reversed or edited, both audited. */
+export interface PortfolioTransaction {
+  id: number;
+  kind: PortfolioKind;
+  asset: string;
+  quantity: string;
+  price: string | null;
+  total: string | null;
+  fee: string;
+  fee_asset: string | null;
+  fee_usdt: string | null;
+  fee_usdt_source: "usdt" | "coin" | "auto" | "manual" | null;
+  executed_at: string;
+  note: string | null;
+  status: "active" | "reversed";
+  reversed_at: string | null;
+  reverse_reason: string | null;
+  created_at: string;
+  updated_at: string;
+  audit: PortfolioAudit[];
+}
+
+export interface PortfolioTransactionList {
+  transactions: PortfolioTransaction[];
+}
+
+export interface PortfolioHolding {
+  asset: string;
+  tracked: boolean;
+  quantity: string;
+  avg_cost: string | null;
+  cost: string;
+  price: string | null;
+  price_source: "binance" | "stored" | null;
+  price_at: string | null;
+  market_value: string | null;
+  unrealized_pnl: string | null;
+  unrealized_pct: string | null;
+  realized_pnl: string;
+  fees_usdt: string;
+  allocation_pct: string | null;
+  buys: number;
+  sells: number;
+  first_at: string | null;
+  last_at: string | null;
+  note: string | null;
+  invalidation_price: string | null;
+}
+
+export interface PortfolioOverview {
+  as_of: string;
+  invested: string;
+  market_value: string;
+  usdt_balance: string;
+  total_value: string;
+  realized_pnl: string;
+  unrealized_pnl: string;
+  unrealized_pct: string | null;
+  fees_usdt: string;
+  deposited: string;
+  withdrawn: string;
+  usdt_allocation_pct: string | null;
+  complete: boolean;
+  holdings: PortfolioHolding[];
+  closed: PortfolioHolding[];
+  warnings: { level: "info" | "warning"; message: string }[];
+}
+
+export interface PortfolioAssetDetail {
+  holding: PortfolioHolding;
+  transactions: PortfolioTransaction[];
+}

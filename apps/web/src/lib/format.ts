@@ -94,3 +94,11 @@ export function decimalsOf(tick: string | null | undefined, fallback = 2): numbe
   const t = trimDecimal(tick);
   return t.includes(".") ? t.split(".")[1].length : 0;
 }
+
+/** A computed price such as an average cost: 4 decimals from 1 upwards, 8 below 1, trailing zeros dropped. */
+export function avgPrice(value: string | null | undefined): string {
+  if (value == null || value === "") return "—";
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "—";
+  return price(n.toFixed(Math.abs(n) >= 1 ? 4 : 8));
+}

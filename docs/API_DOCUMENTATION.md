@@ -9,7 +9,7 @@ Base URL: the `valtrixo-api` service (locally `http://localhost:8000`). Interact
 - **Decimals are strings** (`"64123.45"`) so no precision is lost. Candle times are UTC milliseconds; other
   timestamps are ISO 8601 UTC.
 - **Authentication:** `Authorization: Bearer <token>`. Three roles, each including the ones before it:
-  `read` (`API_READ_TOKEN`), `write` (`API_WRITE_TOKEN`: journal, risk settings, backtests, AI keys and AI requests, live strategies, Telegram) and `admin`
+  `read` (`API_READ_TOKEN`), `write` (`API_WRITE_TOKEN`: journal, portfolio, risk settings, backtests, AI keys and AI requests, live strategies, Telegram) and `admin`
   (`API_ADMIN_TOKEN`: scanner control). In development with no tokens configured, read and write endpoints are open.
 - **Errors** use one shape:
   ```json
@@ -43,6 +43,14 @@ Base URL: the `valtrixo-api` service (locally `http://localhost:8000`). Interact
 | POST | `/api/journal` | write | Record a trade (open or already closed) |
 | PATCH | `/api/journal/{id}` | write | Edit, close or reopen a trade (additive endpoint) |
 | DELETE | `/api/journal/{id}` | write | Delete a mistaken entry (additive endpoint) |
+| GET | `/api/portfolio/overview` | read | Spot holdings at average cost and market value; capital invested, USDT balance, total value, realized and unrealized P/L, each separate |
+| GET | `/api/portfolio/transactions` | read | Transactions, newest first (`asset`, `include_reversed`, `limit` ≤ 1000), each with its audit history |
+| GET | `/api/portfolio/transactions/{id}` | read | One transaction with its audit history |
+| POST | `/api/portfolio/transactions` | write | Record a BUY, SELL, DEPOSIT or WITHDRAW; 409 when it would sell more than was held |
+| PUT | `/api/portfolio/transactions/{id}` | write | Edit; later transactions are recomputed; 409 when a later sale would no longer fit |
+| POST | `/api/portfolio/transactions/{id}/reverse` | write | Cancel; it stays in the history; 409 when a later sale depends on it |
+| GET | `/api/portfolio/assets/{asset}` | read | One coin's holding and every transaction that changed it (fees paid in it included) |
+| PATCH | `/api/portfolio/assets/{asset}` | write | Tracking on or off, note, invalidation price |
 | GET | `/api/strategies` | read | Strategies (group `category`: `spot_short`, `futures` or `spot_long`; allowed `markets`; their own grid when they have one), rules, exit presets, default grid, modes |
 | POST | `/api/backtest/run` | write | Queue a backtest (202); the worker runs it |
 | GET | `/api/backtest/runs` | read | Recent backtests with headline metrics |
@@ -209,6 +217,30 @@ reopen it with `{ "exit_time": null, "exit_price": null }`. The same rules apply
 
 ### DELETE /api/journal/{id}
 204 on success, 404 if it does not exist. Deletion is permanent.
+
+### POST /api/portfolio/transactions · PUT /api/portfolio/transactions/{id}
+```json
+{ "kind": "BUY", "asset": "ETH", "quantity": "0.3", "price": "3401.5", "fee": "0.0004", "fee_asset": "BNB",
+  "fee_usdt": null, "executed_at": "2026-11-05T20:40:00+07:00", "note": "optional" }
+```
+`kind` is `BUY`, `SELL` (a coin against USDT; `price` in USDT required) or `DEPOSIT`, `WITHDRAW` (USDT only, no
+price; `asset` may be left out). `fee_asset` defaults to USDT when a fee is given. A fee in a third coin (BNB) is
+valued at Binance's price at the trade's minute unless `fee_usdt` gives the value by hand; 503 when Binance
+cannot be asked and no value is given, 400 when that pair does not exist. A BUY or SELL of a pair Binance Spot
+does not list is refused (400), and so is a time more than five minutes ahead. Returns the transaction with
+`total` (quantity x price), `fee_usdt`, `fee_usdt_source` (`usdt`, `coin`, `auto`, `manual`) and `audit`. Writes
+are serialized, so two requests cannot both pass the oversell check.
+
+### POST /api/portfolio/transactions/{id}/reverse
+`{ "reason": "optional" }`. The row stays with `status: "reversed"`; an audit row records the reason.
+
+### GET /api/portfolio/overview
+`invested` (cost of what is still held), `market_value`, `usdt_balance`, `total_value` (market value + USDT),
+`realized_pnl`, `unrealized_pnl`, `unrealized_pct`, `fees_usdt`, `deposited`, `withdrawn`, `usdt_allocation_pct`,
+`complete` (every holding priced), `holdings` and `closed` (per coin: quantity, `avg_cost`, `cost`, `price` with
+`price_source` `binance` or `stored` and `price_at`, `market_value`, P/L, fees, `allocation_pct`, `tracked`, note,
+`invalidation_price`) and `warnings` (a negative USDT balance, missing prices, prices taken from stored candles).
+Prices come from Binance's public ticker (cached 15 s; one attempt, then 30 s on stored prices after a failure).
 
 ### POST /api/backtest/run
 ```json
