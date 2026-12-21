@@ -592,6 +592,64 @@ class AIPrediction(Base):
     )
 
 
+class AIOutlook(Base):
+    """An AI read of where one chart is heading (bullish, bearish or sideways) over the next candles, and
+    later what the price actually did."""
+
+    __tablename__ = "ai_outlooks"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    created_at: Mapped[datetime] = _created()
+    provider: Mapped[str] = mapped_column(String(20), nullable=False)
+    model: Mapped[str] = mapped_column(String(100), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(20), nullable=False)
+    asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id", ondelete="SET NULL"))
+    timeframe: Mapped[str] = mapped_column(String(4), nullable=False)
+    horizon_hours: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False)
+    data_as_of: Mapped[datetime | None] = _ts()  # close time of the newest closed chart candle sent
+    price_at_request: Mapped[Decimal | None] = mapped_column(Numeric)
+    band_pct: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))  # ATR(14) of the chart in %, for scoring
+    status: Mapped[str] = mapped_column(String(5), nullable=False)
+    direction: Mapped[str | None] = mapped_column(String(8))
+    confidence: Mapped[int | None] = mapped_column(SmallInteger)
+    summary: Mapped[str | None] = mapped_column(Text)
+    reasons: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    risks: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    support_levels: Mapped[list[Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    resistance_levels: Mapped[list[Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    invalidation_price: Mapped[Decimal | None] = mapped_column(Numeric)
+    invalidation: Mapped[str | None] = mapped_column(Text)
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
+    error: Mapped[str | None] = mapped_column(Text)
+    context_digest: Mapped[str | None] = mapped_column(String(64))
+    outcome: Mapped[str | None] = mapped_column(String(8))  # open, up, down, flat, no_data
+    correct: Mapped[bool | None] = mapped_column(Boolean)
+    outcome_at: Mapped[datetime | None] = _ts()
+    outcome_return_pct: Mapped[Decimal | None] = mapped_column(Numeric(10, 3))
+    max_up_pct: Mapped[Decimal | None] = mapped_column(Numeric(10, 3))
+    max_down_pct: Mapped[Decimal | None] = mapped_column(Numeric(10, 3))
+
+    __table_args__ = (
+        CheckConstraint("status IN ('ok','error')", name="status"),
+        CheckConstraint(
+            "direction IS NULL OR direction IN ('bullish','bearish','sideways')", name="direction"
+        ),
+        CheckConstraint(
+            "outcome IS NULL OR outcome IN ('open','up','down','flat','no_data')", name="outcome"
+        ),
+        CheckConstraint("timeframe IN ('15m','1h','4h','1d')", name="timeframe"),
+        Index("ix_ai_outlooks_created", text("created_at DESC")),
+        Index("ix_ai_outlooks_symbol_created", "symbol", text("created_at DESC")),
+        Index("ix_ai_outlooks_outcome", "outcome"),
+    )
+
+
 # ---------------------------------------------------------------------------------- live signals (phase 4)
 class LiveStrategy(Base):
     """Which strategies run on live candles, with which exit plan, and what happens on a signal."""

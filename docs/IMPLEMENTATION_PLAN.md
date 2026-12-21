@@ -207,6 +207,18 @@ Laptops get a sidebar; phones get a bottom bar with the four groups and tabs for
 summary to Sinyal and its scanner state to Sistem. Signals, backtests and journal entries stored before this
 update keep their English texts; new ones are in Indonesian.
 
+## AI chart outlook and long-term spot strategies — complete
+
+| Delivered | Where |
+| --- | --- |
+| AI outlook on Analisis koin: bullish, bearish or sideways for the chart on screen over its next 24 candles, with confidence, reasons, risks, support, resistance and invalidation drawn on the chart | `ai/context.py`, `ai/schema.py`, `ai/service.py`, `api/routes_ai.py`, `apps/web/src/app/analysis` |
+| Outlooks stored (`0007`) and settled by the worker after their horizon (a move of one ATR decides up, down or flat); hit rate per model against always naming the most common outcome | `ai/service.py`, `worker.py` |
+| Strategies grouped into Spot jangka pendek, Futures and Spot jangka panjang on Riset › Strategi and in the backtest form | `signals/strategies.py`, `apps/web/src/lib/strategies.ts` |
+| Three long-term spot strategies on the daily chart (golden cross, 55-day breakout, dip in a long-term uptrend), `long_term` exit preset and grid, holds up to a year allowed, 240 days of warmup | `signals/strategies.py`, `signals/exits.py`, `backtest/runner.py` |
+
+Not yet run against a real AI provider or real Binance history from here; the outlook was tested with a stand-in
+provider and the long-term strategies on synthetic data.
+
 ## Phase 5: one app with Porto
 
 Signal history and indicators in Asset analysis, a watchlist, and integration with the Porto portfolio

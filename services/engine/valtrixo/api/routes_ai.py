@@ -14,7 +14,8 @@ from valtrixo.ai.context import ContextError
 from valtrixo.ai.crypto import KeyBoxError
 from valtrixo.ai.providers import SUGGESTED_MODELS, AIClient, Provider, ProviderError
 from valtrixo.api.deps import ReadRole, SessionDep, SettingsDep, WriteRole
-from valtrixo.db.models import AIPrediction
+from valtrixo.core.timeframes import Timeframe
+from valtrixo.db.models import AIOutlook, AIPrediction
 
 router = APIRouter(prefix="/api/ai", tags=["ai"])
 
@@ -40,6 +41,12 @@ class KeyIn(BaseModel):
 
 class AnalyzeIn(BaseModel):
     symbol: str = Field(pattern=r"^[A-Z0-9]{2,20}USDT$")
+    provider: Literal["openai", "anthropic"] | None = None
+
+
+class OutlookIn(BaseModel):
+    symbol: str = Field(pattern=r"^[A-Z0-9]{2,20}USDT$")
+    timeframe: Literal["15m", "1h", "4h", "1d"] = "1h"
     provider: Literal["openai", "anthropic"] | None = None
 
 
@@ -83,6 +90,44 @@ def _prediction_out(p: AIPrediction) -> dict[str, Any]:
         "outcome_return_pct": s(p.outcome_return_pct),
         "mfe_pct": s(p.mfe_pct),
         "mae_pct": s(p.mae_pct),
+    }
+
+
+def _outlook_out(o: AIOutlook) -> dict[str, Any]:
+    def s(x: Any) -> str | None:
+        return format(x, "f") if x is not None else None
+
+    return {
+        "id": o.id,
+        "created_at": o.created_at,
+        "provider": o.provider,
+        "model": o.model,
+        "symbol": o.symbol,
+        "timeframe": o.timeframe,
+        "horizon_hours": float(o.horizon_hours),
+        "data_as_of": o.data_as_of,
+        "price_at_request": s(o.price_at_request),
+        "band_pct": float(o.band_pct) if o.band_pct is not None else None,
+        "status": o.status,
+        "direction": o.direction,
+        "confidence": o.confidence,
+        "summary": o.summary,
+        "reasons": o.reasons,
+        "risks": o.risks,
+        "support_levels": o.support_levels,
+        "resistance_levels": o.resistance_levels,
+        "invalidation_price": s(o.invalidation_price),
+        "invalidation": o.invalidation,
+        "input_tokens": o.input_tokens,
+        "output_tokens": o.output_tokens,
+        "latency_ms": o.latency_ms,
+        "error": o.error,
+        "outcome": o.outcome,
+        "correct": o.correct,
+        "outcome_at": o.outcome_at,
+        "outcome_return_pct": s(o.outcome_return_pct),
+        "max_up_pct": s(o.max_up_pct),
+        "max_down_pct": s(o.max_down_pct),
     }
 
 
@@ -210,3 +255,46 @@ async def get_prediction(prediction_id: int, session: SessionDep, _: ReadRole) -
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "prediction not found")
     return _prediction_out(row)
+
+
+@router.post("/outlook")
+async def create_outlook(
+    body: OutlookIn, request: Request, session: SessionDep, settings: SettingsDep, _: WriteRole
+) -> dict[str, Any]:
+    """Bullish, bearish or sideways over the next 24 candles of one chart, with key levels."""
+    client = _client(request, settings)
+    try:
+        row = await ai.outlook(
+            session, settings, client, body.symbol, Timeframe(body.timeframe), body.provider
+        )
+        await session.commit()
+    except ai.AIRequestFailedError as exc:
+        await session.commit()  # keep the failed request in the log
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+    except (ai.AIUnavailableError, KeyBoxError) as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    except ai.DailyLimitError as exc:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, str(exc)) from exc
+    except ContextError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    finally:
+        await client.aclose()
+    return _outlook_out(row)
+
+
+@router.get("/outlooks")
+async def list_outlooks(
+    session: SessionDep,
+    _: ReadRole,
+    limit: Annotated[int, Query(ge=1, le=500)] = 50,
+    symbol: Annotated[str | None, Query(pattern=r"^[A-Z0-9]{2,20}USDT$")] = None,
+) -> dict[str, Any]:
+    q = select(AIOutlook).order_by(desc(AIOutlook.created_at), desc(AIOutlook.id)).limit(limit)
+    if symbol:
+        q = q.where(AIOutlook.symbol == symbol)
+    rows = (await session.execute(q)).scalars().all()
+    return {
+        "outlooks": [_outlook_out(o) for o in rows],
+        "stats": await ai.outlook_stats(session),
+        "stats_symbol": await ai.outlook_stats(session, symbol) if symbol else None,
+    }

@@ -12,17 +12,33 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from valtrixo.ai.checks import CheckResult, check_prediction, score
-from valtrixo.ai.context import ContextError, build_context, check_fresh, system_prompt, user_prompt
+from valtrixo.ai.context import (
+    ContextError,
+    build_context,
+    check_fresh,
+    outlook_context,
+    outlook_horizon_hours,
+    outlook_system_prompt,
+    system_prompt,
+    user_prompt,
+)
 from valtrixo.ai.crypto import KeyBox, key_hint
 from valtrixo.ai.providers import PROVIDERS, AIClient, Provider, ProviderConfig, ProviderError
-from valtrixo.ai.schema import PREDICTION_SCHEMA, PredictionParseError, parse_prediction
+from valtrixo.ai.schema import (
+    OUTLOOK_SCHEMA,
+    PREDICTION_SCHEMA,
+    PredictionParseError,
+    parse_outlook,
+    parse_prediction,
+)
 from valtrixo.core.config import Settings
 from valtrixo.core.logging import ctx
 from valtrixo.core.timeframes import MINUTE_MS, Timeframe, ms_to_datetime
 from valtrixo.db import repositories as repo
 from valtrixo.db import trading_repo as trepo
-from valtrixo.db.models import AIPrediction, AIProviderKey, AISettings, Asset, MarketCandleForming
+from valtrixo.db.models import AIOutlook, AIPrediction, AIProviderKey, AISettings, Asset, MarketCandleForming
 from valtrixo.risk.sizing import CostModel, SymbolRules
+from valtrixo.signals import indicators as ind
 from valtrixo.signals.bars import Bars
 from valtrixo.signals.strategies import REQUIRED_TFS
 
@@ -118,9 +134,13 @@ async def decrypted_key(session: AsyncSession, settings: Settings, provider: Pro
 
 
 async def used_today(session: AsyncSession, now: datetime) -> int:
+    """AI requests made today (UTC): trade analyses and chart outlooks share one daily limit."""
     start = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
-    q = select(func.count()).select_from(AIPrediction).where(AIPrediction.created_at >= start)
-    return int((await session.execute(q)).scalar_one())
+    total = 0
+    for table in (AIPrediction, AIOutlook):
+        q = select(func.count()).select_from(table).where(table.created_at >= start)
+        total += int((await session.execute(q)).scalar_one())
+    return total
 
 
 # ---------------------------------------------------------------------------------------- analysis
@@ -141,15 +161,9 @@ async def _current_price(
     return float(frames[Timeframe.M15].close[-1])
 
 
-async def analyze(
-    session: AsyncSession,
-    settings: Settings,
-    client: AIClient,
-    symbol: str,
-    provider: Provider | None = None,
-    now: datetime | None = None,
-) -> AIPrediction:
-    now = now or datetime.now(UTC)
+async def _provider_and_key(
+    session: AsyncSession, settings: Settings, provider: Provider | None, now: datetime
+) -> tuple[AISettings, Provider, str, str]:
     cfg = await ai_settings(session)
     chosen: Provider | None = provider or cfg.active_provider  # type: ignore[assignment]
     if chosen not in PROVIDERS:
@@ -160,6 +174,19 @@ async def analyze(
         raise DailyLimitError(
             f"Jatah AI hari ini ({cfg.daily_request_limit} request) sudah habis. Reset jam 07.00 WIB."
         )
+    return cfg, chosen, key, model
+
+
+async def analyze(
+    session: AsyncSession,
+    settings: Settings,
+    client: AIClient,
+    symbol: str,
+    provider: Provider | None = None,
+    now: datetime | None = None,
+) -> AIPrediction:
+    now = now or datetime.now(UTC)
+    cfg, chosen, key, model = await _provider_and_key(session, settings, provider, now)
     asset = await trepo.asset_by_symbol(session, symbol)
     if asset is None:
         raise ContextError(f"{symbol} tidak dipantau scanner.")
@@ -244,6 +271,210 @@ async def analyze(
         extra=ctx(provider=chosen, symbol=symbol, action=prediction.action, status=row.status),
     )
     return row
+
+
+# ----------------------------------------------------------------------------------------- outlook
+OUTLOOK_TIMEFRAMES = REQUIRED_TFS  # 15m, 1h, 4h, 1d
+
+
+async def _forming(
+    session: AsyncSession, asset: Asset, tf: Timeframe, now: datetime
+) -> dict[str, Any] | None:
+    row = await session.get(MarketCandleForming, (asset.id, tf.value))
+    if row is None or now - row.updated_at > timedelta(minutes=2):
+        return None
+    return {
+        "open_utc": row.open_time.astimezone(UTC).strftime("%m-%d %H:%M"),
+        "open": float(row.open),
+        "high": float(row.high),
+        "low": float(row.low),
+        "close": float(row.close),
+        "volume": float(row.volume),
+        "earlier_minutes_missing": row.is_partial,
+    }
+
+
+async def outlook(
+    session: AsyncSession,
+    settings: Settings,
+    client: AIClient,
+    symbol: str,
+    timeframe: Timeframe,
+    provider: Provider | None = None,
+    now: datetime | None = None,
+) -> AIOutlook:
+    """Ask the AI where one chart is heading over its next 24 candles, and store the answer for scoring."""
+    if timeframe not in OUTLOOK_TIMEFRAMES:
+        raise ContextError("Prediksi AI tersedia untuk chart 15m, 1h, 4h dan 1d.")
+    now = now or datetime.now(UTC)
+    cfg, chosen, key, model = await _provider_and_key(session, settings, provider, now)
+    asset = await trepo.asset_by_symbol(session, symbol)
+    if asset is None:
+        raise ContextError(f"{symbol} tidak dipantau scanner.")
+    frames = await _frames(session, symbol)
+    now_ms = int(now.timestamp() * 1000)
+    problems = check_fresh(frames, now_ms)
+    if problems:
+        raise ContextError(
+            "Data pasar belum cukup baru, jadi tidak ada yang dikirim ke AI: " + "; ".join(problems)
+        )
+    price = await _current_price(session, asset, frames, now)
+    chart = frames[timeframe]
+    atr = float(ind.atr(chart.high, chart.low, chart.close, 14)[-1])
+    context = outlook_context(
+        symbol,
+        frames,
+        timeframe,
+        price=price,
+        now_ms=now_ms,
+        forming=await _forming(session, asset, timeframe, now),
+    )
+    user = user_prompt(context)
+    row = AIOutlook(
+        provider=chosen,
+        model=model,
+        symbol=symbol,
+        asset_id=asset.id,
+        timeframe=timeframe.value,
+        horizon_hours=Decimal(str(outlook_horizon_hours(timeframe))),
+        data_as_of=ms_to_datetime(int(chart.close_time[-1]) + 1),
+        price_at_request=Decimal(str(price)),
+        band_pct=Decimal(str(round(atr / price * 100, 4))) if atr > 0 and price > 0 else None,
+        context_digest=hashlib.sha256(user.encode()).hexdigest(),
+        status="error",
+    )
+    try:
+        reply = await client.complete_json(
+            chosen,
+            key,
+            model,
+            outlook_system_prompt(cfg.language, timeframe),
+            user,
+            OUTLOOK_SCHEMA,
+            cfg.max_output_tokens,
+            schema_name="chart_outlook",
+        )
+        row.input_tokens, row.output_tokens, row.latency_ms = (
+            reply.input_tokens,
+            reply.output_tokens,
+            reply.latency_ms,
+        )
+        view = parse_outlook(reply.text, price)
+    except (ProviderError, PredictionParseError) as exc:
+        row.error = str(exc)
+        session.add(row)
+        await session.flush()
+        log.warning("ai.outlook_failed", extra=ctx(provider=chosen, symbol=symbol, error=str(exc)))
+        raise AIRequestFailedError(str(exc), row.id) from exc
+    row.status, row.direction, row.confidence = "ok", view.direction, view.confidence
+    row.summary, row.reasons, row.risks = view.summary, view.reasons, view.risks
+    row.support_levels, row.resistance_levels = view.support_levels, view.resistance_levels
+    row.invalidation_price = (
+        Decimal(str(view.invalidation_price)) if view.invalidation_price is not None else None
+    )
+    row.invalidation = view.invalidation
+    row.outcome = "open"
+    session.add(row)
+    await session.flush()
+    log.info(
+        "ai.outlook",
+        extra=ctx(provider=chosen, symbol=symbol, timeframe=timeframe.value, direction=view.direction),
+    )
+    return row
+
+
+def outlook_result(
+    direction: str, price: float, band_pct: float, bars: Bars, horizon_end_ms: int
+) -> tuple[str, bool, float, float, float] | None:
+    """(outcome, correct, return %, max up %, max down %) from the 15m candles that closed by the horizon's
+    end; None when there are none. Up or down needs a move of at least one ATR of the chart (band_pct)."""
+    done = bars.close_time < horizon_end_ms
+    if not done.any():
+        return None
+    last = int(done.nonzero()[0][-1])
+    ret = (float(bars.close[last]) / price - 1) * 100
+    max_up = (float(bars.high[: last + 1].max()) / price - 1) * 100
+    max_down = (float(bars.low[: last + 1].min()) / price - 1) * 100
+    outcome = "up" if ret >= band_pct else "down" if ret <= -band_pct else "flat"
+    correct = {"bullish": "up", "bearish": "down", "sideways": "flat"}[direction] == outcome
+    return outcome, correct, ret, max_up, max_down
+
+
+async def score_outlooks(session: AsyncSession, now: datetime) -> int:
+    """Settle outlooks whose horizon has passed. Returns how many were settled."""
+    now_ms = int(now.timestamp() * 1000)
+    q = select(AIOutlook).where(AIOutlook.outcome == "open").order_by(AIOutlook.created_at).limit(200)
+    settled = 0
+    for o in (await session.execute(q)).scalars().all():
+        start_ms = int(o.created_at.timestamp() * 1000)
+        end_ms = start_ms + int(float(o.horizon_hours) * 3_600_000)
+        if now_ms < end_ms + 15 * MINUTE_MS:
+            continue  # the 15m candle that covers the horizon's end has not closed yet
+        candles = await repo.get_closed_candles(
+            session, o.symbol, Timeframe.M15, start_ms=start_ms, end_ms=end_ms, limit=5000
+        )
+        bars = Bars.from_candles(Timeframe.M15, candles)
+        res = (
+            outlook_result(
+                o.direction or "sideways",
+                float(o.price_at_request or 0),
+                float(o.band_pct or 0),
+                bars,
+                end_ms,
+            )
+            if o.price_at_request and len(bars)
+            else None
+        )
+        values: dict[str, Any]
+        if res is None:
+            if now_ms < end_ms + 24 * 3_600_000:
+                continue  # data may still arrive
+            values = {"outcome": "no_data", "outcome_at": now}
+        else:
+            outcome, correct, ret, up, down = res
+            values = {
+                "outcome": outcome,
+                "correct": correct,
+                "outcome_at": ms_to_datetime(end_ms),
+                "outcome_return_pct": Decimal(str(round(ret, 3))),
+                "max_up_pct": Decimal(str(round(up, 3))),
+                "max_down_pct": Decimal(str(round(down, 3))),
+            }
+        await session.execute(update(AIOutlook).where(AIOutlook.id == o.id).values(**values))
+        settled += 1
+    return settled
+
+
+async def outlook_stats(session: AsyncSession, symbol: str | None = None) -> dict[str, Any]:
+    """Per model: how many outlooks were right, against always naming the most common outcome."""
+    q = select(AIOutlook.provider, AIOutlook.model, AIOutlook.outcome, AIOutlook.correct)
+    q = q.where(AIOutlook.status == "ok")
+    if symbol:
+        q = q.where(AIOutlook.symbol == symbol)
+    by_model: dict[str, dict[str, Any]] = {}
+    for provider, model, outcome, correct in (await session.execute(q)).all():
+        m = by_model.setdefault(
+            f"{provider}/{model}",
+            {
+                "outlooks": 0,
+                "open": 0,
+                "settled": 0,
+                "correct": 0,
+                "outcomes": {"up": 0, "down": 0, "flat": 0},
+            },
+        )
+        m["outlooks"] += 1
+        if outcome == "open":
+            m["open"] += 1
+        elif outcome in ("up", "down", "flat"):
+            m["settled"] += 1
+            m["correct"] += bool(correct)
+            m["outcomes"][outcome] += 1
+    for m in by_model.values():
+        n = m["settled"]
+        m["hit_rate_pct"] = round(m["correct"] / n * 100, 1) if n else None
+        m["naive_hit_rate_pct"] = round(max(m["outcomes"].values()) / n * 100, 1) if n else None
+    return by_model
 
 
 # ----------------------------------------------------------------------------------------- scoring

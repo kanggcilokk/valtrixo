@@ -293,3 +293,66 @@ async def test_list_models() -> None:
     c = client(rec)
     assert await c.list_models("openai", KEY) == ["o5-mini", "gpt-6.3-astra"]
     assert await c.list_models("anthropic", KEY) == ["claude-sonnet-5-5", "claude-haiku-5-5"]
+
+
+def test_outlook_parsing_keeps_levels_on_the_right_side() -> None:
+    import json
+
+    from valtrixo.ai.schema import PredictionParseError, parse_outlook
+
+    o = parse_outlook(
+        json.dumps(
+            {
+                "direction": "Bearish",
+                "confidence": 140,
+                "summary": "s",
+                "reasons": ["a"],
+                "risks": [],
+                "support_levels": [95, 99, 101, 90, 80],
+                "resistance_levels": [104, 102, 98],
+                "invalidation_price": 105,
+                "invalidation": "close above 105",
+            }
+        ),
+        price=100,
+    )
+    assert o.direction == "bearish" and o.confidence == 100
+    assert o.support_levels == [99, 95, 90] and o.resistance_levels == [102, 104]
+    assert o.invalidation_price == 105
+    wrong_side = parse_outlook(
+        json.dumps(
+            {
+                "direction": "bullish",
+                "confidence": 50,
+                "summary": "",
+                "reasons": [],
+                "risks": [],
+                "support_levels": [],
+                "resistance_levels": [],
+                "invalidation_price": 105,
+                "invalidation": "",
+            }
+        ),
+        price=100,
+    )
+    assert wrong_side.invalidation_price is None
+    with pytest.raises(PredictionParseError, match="direction"):
+        parse_outlook(json.dumps({"direction": "up"}), price=100)
+
+
+def test_outlook_result_needs_a_move_of_one_atr() -> None:
+    import numpy as np
+
+    from tests.synthetic import manual_bars
+    from valtrixo.ai.service import outlook_result
+
+    bars = manual_bars([(100, 103, 99, 102), (102, 104, 101, 103), (103, 103, 96, 97)])
+    end = int(bars.close_time[1]) + 1  # the third candle closes after the horizon
+    up = outlook_result("bullish", 100.0, 2.0, bars, end)
+    assert up is not None and up[0] == "up" and up[1] and up[2] == pytest.approx(3.0)
+    assert up[3] == pytest.approx(4.0) and up[4] == pytest.approx(-1.0)
+    flat = outlook_result("bullish", 100.0, 5.0, bars, end)
+    assert flat is not None and flat[0] == "flat" and not flat[1]
+    assert outlook_result("sideways", 100.0, 5.0, bars, end)[1] is True  # type: ignore[index]
+    assert outlook_result("bearish", 100.0, 1.0, bars, int(bars.open_time[0])) is None
+    assert np.isfinite(up[2])

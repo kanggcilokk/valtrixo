@@ -39,10 +39,26 @@ class StrategySpec:
     default_preset: str = "standard"
     side: str = "long"  # "short" strategies need the futures market
     default_grid: Mapping[str, Any] | None = None  # exit plans to try by default (backtest form)
+    horizon: str = "short"  # "short": hours to days; "long": weeks to months (spot only)
+    warmup_days: int = 70  # history needed before the first decision (the daily EMA50)
 
     @property
     def sign(self) -> int:
         return 1 if self.side == "long" else -1
+
+    @property
+    def markets(self) -> tuple[str, ...]:
+        """Short strategies need futures; long-term ones are spot only (months of funding would eat them)."""
+        if self.side == "short":
+            return ("futures",)
+        return ("spot",) if self.horizon == "long" else ("spot", "futures")
+
+    @property
+    def category(self) -> str:
+        """Menu group: spot_short (short-term spot), futures (short strategies) or spot_long."""
+        if self.side == "short":
+            return "futures"
+        return "spot_long" if self.horizon == "long" else "spot_short"
 
 
 @dataclass
@@ -84,6 +100,14 @@ class SignalSet:
                 f"{tf} close {f['close']:.6g} tembus high {f['breakout_n']:.0f} candle "
                 f"{f['breakout_level']:.6g}"
             )
+        if "sma200" in f and f["close"] > f["sma200"]:
+            out.append(f"1D close {f['close']:.6g} di atas SMA200 {f['sma200']:.6g} (tren besar naik)")
+        if f.get("golden_cross_recent", 0) > 0:
+            out.append(f"Golden cross: SMA50 {f['sma50']:.6g} baru memotong ke atas SMA200")
+        if "rsi_low_5d" in f:
+            out.append(f"RSI 1D sempat {f['rsi_low_5d']:.1f}, sekarang {f['rsi']:.1f}")
+        if "btc_d1_sma200" in f and f["btc_d1_close"] > f["btc_d1_sma200"]:
+            out.append("BTC 1D di atas SMA200 (pasar crypto sehat)")
         if "btc_h4_close" in f and f["btc_h4_close"] > f.get("btc_h4_ema50", float("inf")):
             out.append("BTC 4H di atas EMA50 (pasar tidak sedang turun)")
         return out
@@ -207,6 +231,11 @@ def context_features(
         jb = align(b4, t)
         f["btc_h4_close"] = take(b4.close, jb)
         f["btc_h4_ema50"] = take(ind.ema(b4.close, 50), jb)
+    if btc is not None and Timeframe.D1 in btc:
+        bd = btc[Timeframe.D1]
+        jbd = align(bd, t)
+        f["btc_d1_close"] = take(bd.close, jbd)
+        f["btc_d1_sma200"] = take(ind.sma(bd.close, 200), jbd)
     return f
 
 
@@ -648,6 +677,122 @@ class TrendBreakdown1DV1(_Breakout):
     spec = _trend_spec("trend_1d_short", "Trend breakdown short (1D)", Timeframe.D1, 20, "short")
 
 
+# ------------------------------------------------------------------------ long-term spot (weeks to months)
+LONG_GRID: dict[str, Any] = {
+    "stop_mode": "atr",
+    "atr_mults": [2, 3],
+    "tp1_rs": [None],  # no fixed target: the trailing stop decides
+    "trail_pcts": [],
+    "trail_atr_mults": [3, 4, 5],
+    "max_hold_hours": [2160, 4320],  # 90 and 180 days
+}
+
+
+class _LongTerm(Strategy):
+    """Daily-chart entries in a long-term uptrend (close above the 200-day SMA, BTC above its own), held for
+    weeks to months behind a wide ATR trailing stop. Spot, long only."""
+
+    def extra_features(self, bars: Bars, f: dict[str, F64]) -> None:
+        sma50, sma200 = ind.sma(bars.close, 50), ind.sma(bars.close, 200)
+        f["sma50"], f["sma200"] = sma50, sma200
+        kind = self.spec.params["kind"]
+        if kind == 1:  # golden cross in the last 5 days
+            above = (sma50 > sma200).astype(np.float64)
+            above[np.isnan(sma200)] = np.nan
+            crossed = np.zeros(len(bars))
+            for k in range(5):
+                now = np.roll(above, k)
+                before = np.roll(above, k + 1)
+                crossed = np.maximum(crossed, np.nan_to_num((now == 1) & (before == 0)))
+            crossed[:6] = 0
+            f["golden_cross_recent"] = crossed
+        elif kind == 2:  # breakout above the previous n days
+            n = int(self.spec.params["breakout_days"])
+            f["breakout_level"] = np.concatenate(([NAN], ind.highest(bars.high, n)[:-1]))
+            f["breakout_n"] = np.full(len(bars), float(n))
+        else:  # dip in a long-term uptrend: daily RSI was low and turns back up
+            rsi = ind.rsi(bars.close, 14)
+            filled = np.where(np.isnan(rsi), np.inf, rsi)
+            low = np.full(len(bars), NAN)
+            if len(bars) > 5:  # lowest RSI of the 5 days before this one
+                low[5:] = np.lib.stride_tricks.sliding_window_view(filled, 5)[:-1].min(axis=1)
+            low[np.isinf(low)] = NAN
+            f["rsi_low_5d"] = low
+            f["rsi_prev"] = np.concatenate(([NAN], rsi[:-1]))
+
+    def rules(self, f: dict[str, F64]) -> dict[str, np.ndarray]:
+        kind = self.spec.params["kind"]
+        with np.errstate(invalid="ignore"):
+            rules = {"above_sma200": f["close"] > f["sma200"]}
+            if kind == 1:
+                rules["golden_cross"] = f["golden_cross_recent"] > 0
+            elif kind == 2:
+                rules["breakout"] = f["close"] > f["breakout_level"]
+            else:
+                rules["sma50_above_sma200"] = f["sma50"] > f["sma200"]
+                rules["rsi_dipped"] = f["rsi_low_5d"] < 40
+                rules["rsi_turns_up"] = (f["rsi"] > 45) & (f["rsi_prev"] <= 45)
+            if "btc_d1_close" in f:
+                rules["btc_above_sma200"] = f["btc_d1_close"] > f["btc_d1_sma200"]
+        return rules
+
+
+def _long_spec(
+    key: str, name: str, kind: int, description: str, rules: tuple[str, ...], **params: float
+) -> StrategySpec:
+    return StrategySpec(
+        key=key,
+        name=name,
+        version="1.0.0",
+        description=description
+        + " Ditahan berminggu-minggu sampai berbulan-bulan: tanpa target tetap, stop mengikuti beberapa "
+        "kali ATR harian di belakang harga terbaik.",
+        rules=(*rules, "BTC 1D close di atas SMA200 (pasar crypto sedang sehat)"),
+        params={"kind": kind, **params},
+        entry_timeframe=Timeframe.D1,
+        default_preset="long_term",
+        default_grid=LONG_GRID,
+        horizon="long",
+        warmup_days=240,
+    )
+
+
+class GoldenCrossV1(_LongTerm):
+    spec = _long_spec(
+        "golden_cross",
+        "Golden cross (1D)",
+        1,
+        "Beli saat SMA50 harian memotong ke atas SMA200 (golden cross), tanda tren besar berbalik naik.",
+        ("SMA50 1D memotong ke atas SMA200 dalam 5 hari terakhir", "1D close di atas SMA200"),
+    )
+
+
+class Breakout55DV1(_LongTerm):
+    spec = _long_spec(
+        "breakout_55d",
+        "Breakout 55 hari (1D)",
+        2,
+        "Beli saat harga harian close di atas high tertinggi 55 hari sebelumnya dalam tren besar naik "
+        "(ala Turtle Trading).",
+        ("1D close di atas high tertinggi 55 hari sebelumnya", "1D close di atas SMA200"),
+        breakout_days=55,
+    )
+
+
+class LongDipV1(_LongTerm):
+    spec = _long_spec(
+        "dip_long",
+        "Beli koreksi di tren besar (1D)",
+        3,
+        "Beli saat harga koreksi di dalam tren besar naik: RSI harian sempat di bawah 40 lalu naik lagi.",
+        (
+            "1D close di atas SMA200 dan SMA50 di atas SMA200",
+            "RSI 1D sempat di bawah 40 dalam 5 hari terakhir",
+            "RSI 1D naik melewati 45",
+        ),
+    )
+
+
 STRATEGIES: dict[str, Strategy] = {
     s.spec.key: s
     for s in (
@@ -663,6 +808,9 @@ STRATEGIES: dict[str, Strategy] = {
         TrendBreakout1DV1(),
         TrendBreakdown4HV1(),
         TrendBreakdown1DV1(),
+        GoldenCrossV1(),
+        Breakout55DV1(),
+        LongDipV1(),
     )
 }
 

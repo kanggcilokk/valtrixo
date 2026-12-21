@@ -4,8 +4,10 @@ import {
   CandlestickSeries,
   ColorType,
   HistogramSeries,
+  LineStyle,
   createChart,
   type IChartApi,
+  type IPriceLine,
   type ISeriesApi,
   type UTCTimestamp,
 } from "lightweight-charts";
@@ -38,14 +40,38 @@ export function toBar(c: CandleRow | FormingCandle, forming: boolean): ChartBar 
   };
 }
 
+/** A horizontal price line drawn across the chart (support, resistance, invalidation). */
+export interface ChartLevel {
+  price: number;
+  title: string;
+  kind: "support" | "resistance" | "invalidation";
+}
+
+const LEVEL_STYLE = {
+  support: { color: UP, lineStyle: LineStyle.Dashed },
+  resistance: { color: DOWN, lineStyle: LineStyle.Dashed },
+  invalidation: { color: "#c9a04a", lineStyle: LineStyle.Dotted },
+} as const;
+
 /** Candlestick + volume panes. `bars` must be sorted by time; the last bar may be forming. */
-export function CandleChart({ bars, precision, resetKey }: { bars: ChartBar[]; precision: number; resetKey: string }) {
+export function CandleChart({
+  bars,
+  precision,
+  resetKey,
+  levels = [],
+}: {
+  bars: ChartBar[];
+  precision: number;
+  resetKey: string;
+  levels?: ChartLevel[];
+}) {
   const host = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
   const candles = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const volume = useRef<ISeriesApi<"Histogram"> | null>(null);
   const lastKey = useRef<string>("");
   const lastTime = useRef<number>(0);
+  const lines = useRef<IPriceLine[]>([]);
 
   useEffect(() => {
     if (!host.current) return;
@@ -104,7 +130,9 @@ export function CandleChart({ bars, precision, resetKey }: { bars: ChartBar[]; p
     if (resetKey !== lastKey.current) {
       candles.current.setData(bars.map(toCandle));
       volume.current.setData(bars.map(toVol));
-      chart.current?.timeScale().fitContent();
+      // the most recent candles fill the view; older ones are a scroll away
+      if (bars.length > 160) chart.current?.timeScale().setVisibleLogicalRange({ from: bars.length - 160, to: bars.length + 4 });
+      else chart.current?.timeScale().fitContent();
       lastKey.current = resetKey;
       lastTime.current = bars.length ? bars[bars.length - 1].time : 0;
     } else {
@@ -118,5 +146,20 @@ export function CandleChart({ bars, precision, resetKey }: { bars: ChartBar[]; p
     }
   }, [bars, resetKey]);
 
-  return <div ref={host} className="h-[520px] w-full" aria-label="Chart candlestick dengan volume" role="img" />;
+  useEffect(() => {
+    const series = candles.current;
+    if (!series) return;
+    for (const l of lines.current) series.removePriceLine(l);
+    lines.current = levels.map((l) =>
+      series.createPriceLine({
+        price: l.price,
+        title: l.title,
+        lineWidth: 1,
+        axisLabelVisible: true,
+        ...LEVEL_STYLE[l.kind],
+      }),
+    );
+  }, [levels]);
+
+  return <div ref={host} className="h-[360px] w-full md:h-[520px]" aria-label="Chart candlestick dengan volume" role="img" />;
 }

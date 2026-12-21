@@ -115,6 +115,7 @@ class AIClient:
         user: str,
         schema: dict[str, Any],
         max_tokens: int,
+        schema_name: str = "trade_view",
     ) -> ProviderReply:
         started = time.perf_counter()
         if provider == "openai":
@@ -124,7 +125,7 @@ class AIClient:
                 "input": user,
                 "max_output_tokens": max_tokens,
                 "text": {
-                    "format": {"type": "json_schema", "name": "trade_view", "strict": True, "schema": schema}
+                    "format": {"type": "json_schema", "name": schema_name, "strict": True, "schema": schema}
                 },
             }
             data = await self._request(

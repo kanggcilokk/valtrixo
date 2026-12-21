@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from valtrixo.ai.providers import AIClient
-from valtrixo.ai.service import provider_config, score_pending
+from valtrixo.ai.service import provider_config, score_outlooks, score_pending
 from valtrixo.backtest.jobs import BacktestJobs
 from valtrixo.core.config import Settings, get_settings
 from valtrixo.core.logging import configure_logging, ctx
@@ -145,8 +145,9 @@ class Supervisor:
                 risk = await trepo.active_risk_settings(session)
                 cost = float(risk.fee_rate_pct) / 100 + float(risk.slippage_bps) / 10_000
                 n = await score_pending(session, datetime.now(UTC), cost)
-            if n:
-                log.info("worker.ai_scored", extra=ctx(resolved=n))
+                k = await score_outlooks(session, datetime.now(UTC))
+            if n or k:
+                log.info("worker.ai_scored", extra=ctx(resolved=n, outlooks=k))
         except Exception:
             log.exception("worker.ai_scoring_failed")
 

@@ -1,3 +1,5 @@
+import type { StrategyCategory } from "./strategies";
+
 // Mirrors services/engine/valtrixo/api/schemas.py. Decimal values arrive as strings.
 
 export type Timeframe = "1m" | "5m" | "15m" | "30m" | "1h" | "4h" | "1d" | "1w";
@@ -331,6 +333,7 @@ export interface StrategyInfo {
   markets: Market[];
   /** the strategy's own combinations to try, when it has them */
   grid?: GridSpecIn | null;
+  category?: StrategyCategory;
 }
 
 export interface StrategiesResponse {
@@ -549,6 +552,55 @@ export interface AISettings {
   providers: AIProviderStatus[];
 }
 
+export type OutlookDirection = "bullish" | "bearish" | "sideways";
+
+/** The AI's read of one chart over its next 24 candles, and later what the price did. */
+export interface AIOutlook {
+  id: number;
+  created_at: string;
+  provider: AIProvider;
+  model: string;
+  symbol: string;
+  timeframe: Timeframe;
+  horizon_hours: number;
+  data_as_of: string | null;
+  price_at_request: string | null;
+  band_pct: number | null;
+  status: "ok" | "error";
+  direction: OutlookDirection | null;
+  confidence: number | null;
+  summary: string | null;
+  reasons: string[];
+  risks: string[];
+  support_levels: number[];
+  resistance_levels: number[];
+  invalidation_price: string | null;
+  invalidation: string | null;
+  error: string | null;
+  outcome: "open" | "up" | "down" | "flat" | "no_data" | null;
+  correct: boolean | null;
+  outcome_at: string | null;
+  outcome_return_pct: string | null;
+  max_up_pct: string | null;
+  max_down_pct: string | null;
+}
+
+export interface AIOutlookStats {
+  outlooks: number;
+  open: number;
+  settled: number;
+  correct: number;
+  outcomes: { up: number; down: number; flat: number };
+  hit_rate_pct: number | null;
+  naive_hit_rate_pct: number | null;
+}
+
+export interface AIOutlookList {
+  outlooks: AIOutlook[];
+  stats: Record<string, AIOutlookStats>;
+  stats_symbol: Record<string, AIOutlookStats> | null;
+}
+
 export interface AIPrediction {
   id: number;
   created_at: string;
@@ -696,6 +748,7 @@ export interface LiveStrategy {
   side: Side;
   market: Market;
   markets: Market[];
+  category?: StrategyCategory;
   enabled: boolean;
   exit_plan: ExitPlan;
   exit_plan_label: string;

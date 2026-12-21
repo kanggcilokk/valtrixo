@@ -43,7 +43,7 @@ Base URL: the `valtrixo-api` service (locally `http://localhost:8000`). Interact
 | POST | `/api/journal` | write | Record a trade (open or already closed) |
 | PATCH | `/api/journal/{id}` | write | Edit, close or reopen a trade (additive endpoint) |
 | DELETE | `/api/journal/{id}` | write | Delete a mistaken entry (additive endpoint) |
-| GET | `/api/strategies` | read | Strategies (with their own grid when they have one), rules, exit presets, default grid, modes |
+| GET | `/api/strategies` | read | Strategies (group `category`: `spot_short`, `futures` or `spot_long`; allowed `markets`; their own grid when they have one), rules, exit presets, default grid, modes |
 | POST | `/api/backtest/run` | write | Queue a backtest (202); the worker runs it |
 | GET | `/api/backtest/runs` | read | Recent backtests with headline metrics |
 | GET | `/api/backtest/results/{id}` | read | Metrics, report, equity curve and trades |
@@ -56,6 +56,8 @@ Base URL: the `valtrixo-api` service (locally `http://localhost:8000`). Interact
 | POST | `/api/ai/analyze` | write | Ask the AI about one pair; returns the checked prediction |
 | GET | `/api/ai/predictions` | read | Prediction log and per-model track record |
 | GET | `/api/ai/predictions/{id}` | read | One prediction |
+| POST | `/api/ai/outlook` | write | Bullish / bearish / sideways for one chart over its next 24 candles, with levels |
+| GET | `/api/ai/outlooks` | read | Outlook log and per-model hit rate |
 | GET | `/api/signals` | read | Live signals (`status=open|closed|all`, `limit` ≤ 500) and results per strategy |
 | GET | `/api/signals/{id}` | read | One signal with its event history and indicator snapshot |
 | GET | `/api/live/strategies` | read | Which strategies run live, their exit plans, presets, engine status |
@@ -268,6 +270,21 @@ failed (the failed request is still logged). May take up to `AI_REQUEST_TIMEOUT_
 Query `limit` (≤ 500) and `symbol`. Returns `{ "predictions": [...], "stats": { "<provider>/<model>": {...} } }`
 with requests, BUYs passed and blocked, WAITs, errors, outcome counts, TP1 rate, average and total result, and
 the average confidence of winners and losers.
+
+### POST /api/ai/outlook
+```json
+{ "symbol": "ETHUSDT", "timeframe": "1h", "provider": null }
+```
+`timeframe` is `15m`, `1h` (default), `4h` or `1d`. Returns `direction` (`bullish`, `bearish`, `sideways`),
+`confidence`, `summary`, `reasons`, `risks`, `support_levels`, `resistance_levels`, `invalidation_price`,
+`invalidation`, `horizon_hours` (24 candles), `price_at_request`, `band_pct` (ATR(14) of the chart in %, the move
+needed to count as up or down) and, once settled, `outcome` (`up`, `down`, `flat`, `no_data`), `correct`,
+`outcome_return_pct`, `max_up_pct`, `max_down_pct`. Same errors as `/api/ai/analyze`; the daily limit is shared.
+
+### GET /api/ai/outlooks
+Query `limit` (≤ 500) and `symbol`. Returns `{ "outlooks": [...], "stats": {...}, "stats_symbol": {...} | null }`;
+per model: outlooks, open, settled, correct, outcome counts, `hit_rate_pct` and `naive_hit_rate_pct` (always
+naming the most common outcome).
 
 ### GET /api/signals
 Each signal: `id`, `symbol`, `strategy` (key), `strategy_name`, `strategy_version`, `state` (`ACTIVE`,

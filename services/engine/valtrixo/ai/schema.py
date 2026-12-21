@@ -118,3 +118,92 @@ def parse_prediction(text: str) -> Prediction:
         risks=_strings(d, "risks"),
         invalidation=str(d.get("invalidation", ""))[:500],
     )
+
+
+# ------------------------------------------------------------------------------------------ outlook
+OUTLOOK_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "direction": {"type": "string", "enum": ["bullish", "bearish", "sideways"]},
+        "confidence": {
+            "type": "integer",
+            "description": "0-100: chance that the direction is right over the horizon",
+        },
+        "summary": {"type": "string"},
+        "reasons": {"type": "array", "items": {"type": "string"}},
+        "risks": {"type": "array", "items": {"type": "string"}},
+        "support_levels": {"type": "array", "items": {"type": "number"}, "description": "below the price"},
+        "resistance_levels": {"type": "array", "items": {"type": "number"}, "description": "above the price"},
+        "invalidation_price": {
+            "type": "number",
+            "description": "price that proves the view wrong; 0 for sideways or when there is none",
+        },
+        "invalidation": {"type": "string"},
+    },
+    "required": [
+        "direction",
+        "confidence",
+        "summary",
+        "reasons",
+        "risks",
+        "support_levels",
+        "resistance_levels",
+        "invalidation_price",
+        "invalidation",
+    ],
+    "additionalProperties": False,
+}
+
+
+@dataclass
+class Outlook:
+    direction: str
+    confidence: int
+    summary: str = ""
+    reasons: list[str] = field(default_factory=list)
+    risks: list[str] = field(default_factory=list)
+    support_levels: list[float] = field(default_factory=list)
+    resistance_levels: list[float] = field(default_factory=list)
+    invalidation_price: float | None = None
+    invalidation: str = ""
+
+
+def _levels(d: dict[str, Any], key: str) -> list[float]:
+    v = d.get(key, [])
+    if not isinstance(v, list):
+        raise PredictionParseError(f"'{key}' must be a list of prices")
+    out = []
+    for x in v:
+        if isinstance(x, bool) or not isinstance(x, int | float):
+            raise PredictionParseError(f"'{key}' must be a list of prices")
+        out.append(float(x))
+    return out
+
+
+def parse_outlook(text: str, price: float) -> Outlook:
+    """Parse the answer and keep only levels on the right side of ``price``: supports below, resistances
+    above, an invalidation below the price for bullish and above it for bearish."""
+    try:
+        d = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise PredictionParseError("the AI did not return valid JSON") from exc
+    if not isinstance(d, dict):
+        raise PredictionParseError("the AI answer is not a JSON object")
+    direction = str(d.get("direction", "")).lower()
+    if direction not in ("bullish", "bearish", "sideways"):
+        raise PredictionParseError("'direction' must be bullish, bearish or sideways")
+    supports = sorted({x for x in _levels(d, "support_levels") if 0 < x < price}, reverse=True)[:3]
+    resistances = sorted({x for x in _levels(d, "resistance_levels") if x > price})[:3]
+    inv = _num(d, "invalidation_price")
+    valid_inv = (direction == "bullish" and 0 < inv < price) or (direction == "bearish" and inv > price)
+    return Outlook(
+        direction=direction,
+        confidence=max(0, min(100, int(_num(d, "confidence")))),
+        summary=str(d.get("summary", ""))[:1000],
+        reasons=_strings(d, "reasons"),
+        risks=_strings(d, "risks"),
+        support_levels=supports,
+        resistance_levels=resistances,
+        invalidation_price=inv if valid_inv else None,
+        invalidation=str(d.get("invalidation", ""))[:500],
+    )

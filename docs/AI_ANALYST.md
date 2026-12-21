@@ -44,6 +44,25 @@ analyst page is the only measurement that counts.
 Failed requests (invalid key, quota, timeout, refusal, cut-off answer) are logged too and count toward the daily
 limit.
 
+## Chart outlook: bullish, bearish or sideways
+
+On Pasar › Analisis koin, under the chart, *Prediksi arah chart* asks the AI where the chart on screen is heading
+over its next **24 candles** (15m chart: 6 hours, 1h: 24 hours, 4h: 4 days, 1d: 24 days). The AI receives that
+chart's last 120 closed candles, the candle still forming (marked as not closed), indicator readings for every
+timeframe and what the rule-based strategies see. Nothing is sent when the data is stale. The answer:
+
+- **direction** `bullish`, `bearish` or `sideways`, and a **confidence** from 0 to 100;
+- a summary, reasons and risks, in the answer language chosen under Pengaturan › AI;
+- up to three **support** levels below the price and three **resistance** levels above it, and an
+  **invalidation** price (below the price for bullish, above it for bearish). Levels on the wrong side are
+  dropped. They are drawn on the chart: support green, resistance red, invalidation gold.
+
+It uses the same key, model and daily request limit as the trade analysis. **Scoring:** when the 24 candles have
+passed, the worker takes the last 15m close before the horizon's end. The move counts as *up* or *down* only if it
+is at least one ATR(14) of that chart (in percent, stored at request time); otherwise it is *flat*. Bullish is
+right on up, bearish on down, sideways on flat. The panel shows each model's hit rate next to the hit rate of
+always naming the most common outcome: an AI is only useful if it clearly beats that, over dozens of outlooks.
+
 ## Second opinion on live signals
 
 Under Riset › Strategi each live strategy has a *Tanya AI* (ask the AI) switch. When it is on, every new signal for
@@ -83,4 +102,4 @@ per-token prices on the provider's pricing page; multiply by your daily limit fo
 
 See API_DOCUMENTATION.md: `GET/PUT /api/ai/settings`, `PUT/DELETE /api/ai/keys/{provider}`,
 `POST /api/ai/keys/{provider}/models`, `POST /api/ai/analyze`, `GET /api/ai/predictions`,
-`GET /api/ai/predictions/{id}`.
+`GET /api/ai/predictions/{id}`, `POST /api/ai/outlook`, `GET /api/ai/outlooks`.

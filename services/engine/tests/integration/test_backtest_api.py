@@ -86,13 +86,27 @@ async def test_strategies_listing(setup: tuple[httpx.AsyncClient, httpx.AsyncCli
         "trend_1d",
         "trend_4h_short",
         "trend_1d_short",
+        "golden_cross",
+        "breakout_55d",
+        "dip_long",
     }
+    groups: dict[str, set[str]] = {}
+    for st in data["strategies"]:
+        groups.setdefault(st["category"], set()).add(st["key"])
+    assert groups["spot_long"] == {"golden_cross", "breakout_55d", "dip_long"}
+    assert groups["futures"] == {
+        "pullback_1h_short",
+        "mean_reversion_short",
+        "trend_4h_short",
+        "trend_1d_short",
+    }
+    assert next(st for st in data["strategies"] if st["key"] == "dip_long")["markets"] == ["spot"]
     shorts = {s["key"]: s for s in data["strategies"] if s["side"] == "short"}
     assert set(shorts) == {"pullback_1h_short", "mean_reversion_short", "trend_4h_short", "trend_1d_short"}
     assert all(s["markets"] == ["futures"] for s in shorts.values())
     trend = next(s for s in data["strategies"] if s["key"] == "trend_4h")
     assert trend["default_preset"] == "trend" and trend["grid"]["tp1_rs"] == [None]
-    assert data["preset_labels"]["trend"] == "stop 2x ATR, trail 3x ATR, maks 336 jam"
+    assert data["preset_labels"]["trend"] == "stop 2x ATR, trail 3x ATR, maks 14 hari"
     assert {"quick", "standard", "patient", "atr", "structure", "reversion"} <= set(data["presets"])
     assert "walk_forward" in data["modes"] and "pattern_report" in data["modes"]
     by_key = {s["key"]: s for s in data["strategies"]}

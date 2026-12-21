@@ -6,6 +6,7 @@ import { useState } from "react";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorNote, Loading } from "@/components/States";
 import { apiSend } from "@/lib/send";
+import { byCategory } from "@/lib/strategies";
 import type { LiveStrategiesResponse, LiveStrategy, SignalList, SignalStats, StrategiesResponse } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 
@@ -17,12 +18,16 @@ const PRESET_NOTES: Record<string, string> = {
   structure: "Stop tepat di bawah low setup-nya; kalau low itu jebol, idenya salah.",
   reversion: "Untuk pantulan: exit cepat di 1R dan 2R, ditutup dalam sehari.",
   trend: "Tanpa target tetap: stop mengikuti 3× ATR di belakang harga terbaik, sampai 14 hari. Win rate rendah, profit besar sesekali.",
+  long_term: "Untuk jangka panjang: stop 2,5× ATR harian, tanpa target, trailing 4× ATR, ditahan sampai 6 bulan.",
 };
-const PRESET_ORDER = ["quick", "standard", "patient", "atr", "structure", "reversion", "trend"];
+const PRESET_ORDER = ["quick", "standard", "patient", "atr", "structure", "reversion", "trend", "long_term"];
 const TF_WORDS: Record<string, string> = { "15m": "15 menit", "1h": "1 jam", "4h": "4 jam", "1d": "harian" };
 
 function presetKeys(presets: Record<string, unknown>): string[] {
   return [...PRESET_ORDER.filter((k) => k in presets), ...Object.keys(presets).filter((k) => !PRESET_ORDER.includes(k))];
+}
+function holdText(hours: number): string {
+  return hours >= 72 ? `maks ${+(hours / 24).toFixed(0)} hari` : `maks ${hours} jam`;
 }
 function signed(v: number | null | undefined): { text: string; cls: string } {
   if (v === null || v === undefined) return { text: "—", cls: "" };
@@ -100,7 +105,9 @@ function StrategyRow({ s, presets, stats, onSaved }: {
               )}
             </>
           ) : (
-            TF_WORDS[s.entry_timeframe] ?? s.entry_timeframe
+            <>
+              {TF_WORDS[s.entry_timeframe] ?? s.entry_timeframe} · {holdText(s.exit_plan.max_hold_hours)}
+            </>
           )}
         </span>
       </div>
@@ -149,15 +156,21 @@ function LiveStrategies({ data, stats, onSaved }: {
   stats: Record<string, SignalStats>;
   onSaved: () => void;
 }) {
-  const on = data.strategies.filter((s) => s.enabled);
-  const off = data.strategies.filter((s) => !s.enabled);
   return (
-    <div className="space-y-4">
-      <ul className="border-t border-rule">
-        {[...on, ...off].map((s) => (
-          <StrategyRow key={s.key} s={s} presets={data.presets} stats={stats[s.key]} onSaved={onSaved} />
-        ))}
-      </ul>
+    <div className="space-y-8">
+      {byCategory(data.strategies).map((g) => (
+        <div key={g.key}>
+          <h3 className="font-semibold">
+            {g.label} <span className="font-normal text-muted">· {g.items.filter((s) => s.enabled).length} dipantau</span>
+          </h3>
+          <p className="mt-1 max-w-prose text-xs text-faint">{g.note}</p>
+          <ul className="mt-2 border-t border-rule">
+            {[...g.items.filter((s) => s.enabled), ...g.items.filter((s) => !s.enabled)].map((s) => (
+              <StrategyRow key={s.key} s={s} presets={data.presets} stats={stats[s.key]} onSaved={onSaved} />
+            ))}
+          </ul>
+        </div>
+      ))}
       <p className="max-w-prose text-xs text-faint">
         Nyalakan hanya strategi yang backtest walk-forward-nya (di market yang sama, dengan 6 bulan terakhir
         disisihkan) tetap di atas nol setelah biaya, dan menang dari masuk acak. Paper trade masuk di open 15m
@@ -205,8 +218,10 @@ export function StrategyLabView() {
               timeframe strategi; trade dimulai di open candle 15 menit berikutnya. Mengubah aturan atau angka
               membuat versi baru, jadi backtest lama tetap bisa dibandingkan.
             </p>
-            <div>
-              {meta.data.strategies.map((s) => (
+            {byCategory(meta.data.strategies).map((g) => (
+            <div key={g.key} className="pt-2">
+              <h3 className="pb-1 font-semibold">{g.label}</h3>
+              {g.items.map((s) => (
                 <details key={s.key} className="group border-b border-rule">
                   <summary className="flex cursor-pointer list-none flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-3">
                     <span>
@@ -237,6 +252,7 @@ export function StrategyLabView() {
                 </details>
               ))}
             </div>
+            ))}
           </section>
 
           <section aria-labelledby="exit-heading" className="space-y-3">

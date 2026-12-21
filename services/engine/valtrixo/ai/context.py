@@ -169,3 +169,65 @@ Decide whether there is a clear long setup for the next one to two days.
 
 def user_prompt(context: Mapping[str, Any]) -> str:
     return "Market data (JSON):\n" + json.dumps(context, separators=(",", ":"))
+
+
+# ------------------------------------------------------------------------------------------ outlook
+OUTLOOK_CANDLES = 24  # the outlook covers the next 24 candles of the chart's timeframe
+OUTLOOK_RECENT = 120  # closed candles of the chart's timeframe sent in full
+
+
+def outlook_horizon_hours(tf: Timeframe) -> float:
+    return tf.milliseconds * OUTLOOK_CANDLES / 3_600_000
+
+
+def outlook_context(
+    symbol: str,
+    frames: Mapping[Timeframe, Bars],
+    chart_tf: Timeframe,
+    *,
+    price: float,
+    now_ms: int,
+    forming: Mapping[str, float] | None,
+) -> dict[str, Any]:
+    chart = frames[chart_tf]
+    hours = outlook_horizon_hours(chart_tf)
+    return {
+        "symbol": symbol,
+        "market": "Binance Spot, quoted in USDT",
+        "now_utc": datetime.fromtimestamp(now_ms / 1000, UTC).isoformat(timespec="minutes"),
+        "current_price": sig(price),
+        "chart_timeframe": chart_tf.value,
+        "horizon": f"the next {OUTLOOK_CANDLES} candles of {chart_tf.value} (about {hours:g} hours)",
+        "chart": {
+            "indicators": timeframe_summary(chart),
+            "columns": ["open_utc", "open", "high", "low", "close", "volume"],
+            "recent_closed_candles": recent_candles(chart, OUTLOOK_RECENT),
+            "forming_candle_not_closed": dict(forming) if forming else None,
+        },
+        "other_timeframes": {
+            tf.value: timeframe_summary(frames[tf]) for tf in REQUIRED_TFS if tf != chart_tf
+        },
+        "rule_based_strategies": rule_verdicts(frames),
+    }
+
+
+def outlook_system_prompt(language: str, chart_tf: Timeframe) -> str:
+    lang = LANGUAGES.get(language, LANGUAGES["en"])
+    hours = outlook_horizon_hours(chart_tf)
+    return f"""You are a careful crypto chart analyst. You get the live {chart_tf.value} chart of one Binance
+USDT pair (recent closed candles, the candle still forming, indicator readings) plus a summary of the
+other timeframes and what rule-based strategies see.
+
+Say where the price is more likely to go over the next {OUTLOOK_CANDLES} candles of {chart_tf.value} (about
+{hours:g} hours): bullish (up), bearish (down) or sideways (no clear move, roughly within one ATR).
+- Use only the data given. Do not assume news or anything you cannot see.
+- The forming candle is not closed yet: it can still change, so weigh it lightly.
+- Sideways is a valid answer when the chart is mixed; do not force a direction.
+- confidence: your honest estimate from 0 to 100 that the direction is right. Markets are noisy: above 75
+  should be rare. Do not inflate it.
+- support_levels: up to 3 prices below current_price where buyers stepped in before (swing lows, EMAs,
+  ranges), nearest first. resistance_levels: up to 3 prices above current_price, nearest first.
+- invalidation_price: for bullish, a price below current_price that would prove the view wrong; for
+  bearish, a price above it; 0 for sideways.
+- Write summary, reasons, risks and invalidation in {lang}. Keep each reason to one sentence and refer to
+  the actual numbers.""".strip()

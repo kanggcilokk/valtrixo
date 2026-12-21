@@ -51,6 +51,7 @@ Conventions:
 | `ai_provider_keys` | Your OpenAI / Anthropic key, AES-256-GCM encrypted, with the last four characters and the chosen model | PK `provider` | `provider IN ('openai','anthropic')` |
 | `ai_settings` | Default provider, answer language, daily request limit, answer length limit | PK `id = 1` (single row, seeded) | language `id`/`en`; limit 1–1000; tokens 256–32000 |
 | `ai_predictions` | Every AI request: model, pair, time of the newest candle sent, price, answer, rule checks, sizing, tokens, latency, error, hash of the data sent, and the forward outcome | `id`; optional FK asset (set null) | status `accepted/rejected/wait/error`; action `BUY/WAIT`; indexes on `created_at DESC` and `(outcome, status)` |
+| `ai_outlooks` | Every chart outlook: pair, chart timeframe, horizon (24 candles), price, ATR band, direction, confidence, reasons, risks, support and resistance levels, invalidation, tokens, error, hash of the data sent, and what the price did after the horizon (outcome, right or wrong, return, largest rise and fall) | `id`; optional FK asset (set null) | status `ok/error`; direction `bullish/bearish/sideways`; outcome `open/up/down/flat/no_data`; timeframe `15m/1h/4h/1d`; indexes on `created_at DESC`, `(symbol, created_at DESC)`, `outcome` |
 
 Signal states: `WAIT → CANDIDATE → ACTIVE → TRIGGERED → TP1 → TP2 → TP3 → COMPLETED`, with terminal
 alternatives `STOPPED` and `EXPIRED`.
@@ -106,7 +107,7 @@ alembic downgrade -1          # roll back one revision
 alembic check                 # fail if models and migrations differ
 alembic revision --autogenerate -m "describe change"   # then review the generated file by hand
 ```
-Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0006`
+Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0007`
 (`0002` journal checks, `0003` backtest jobs, `0004` AI analyst, `0005` live signals and alerts, `0006` futures:
 market and side on signals, live strategies and journal trades; leverage and funding on journal trades; futures
-risk settings; `futures_symbols`; short backtest trades).
+risk settings; `futures_symbols`; short backtest trades; `0007` AI chart outlooks, `ai_outlooks`).

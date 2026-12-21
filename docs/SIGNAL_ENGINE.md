@@ -48,7 +48,15 @@ decision time (`signals/bars.align`), never from a forming candle.
 
 ## Strategies (versioned)
 
-Eight are long strategies (Spot or futures); four are short strategies for USDT-M futures only. The shared
+Fifteen strategies in three groups (the `category` the API returns and the dashboard shows):
+
+- **Spot jangka pendek** (`spot_short`): eight long strategies held hours to two weeks, on Spot or futures.
+- **Futures** (`futures`): four short strategies, USDT-M futures only.
+- **Spot jangka panjang** (`spot_long`): three long strategies on the daily chart, held weeks to months, Spot
+  only (months of funding would eat a futures position). They need 240 days of history before the first
+  decision, so backtests load that much before the start.
+
+The shared
 long **trend filter** is: 1D close above EMA50; 4H EMA20 above EMA50
 and 4H close above EMA50; 1H close above EMA50; BTC 4H close above its EMA50 (no new longs while BTC is falling).
 
@@ -66,6 +74,9 @@ and 4H close above EMA50; 1H close above EMA50; BTC 4H close above its EMA50 (no
 | `trend_1d` | Trend breakout (1D) 1.0.0 | 1D | its own filter: 1D close above EMA50; BTC 4H close above its EMA50; daily close above the highest high of the previous 20 days | trend |
 | `trend_4h_short` | Trend breakdown short (4H) 1.0.0 | 4H | the mirror of `trend_4h`: 1D close below EMA50; BTC 4H below its EMA50; 4H close below the lowest low of the previous 30 4H bars | trend |
 | `trend_1d_short` | Trend breakdown short (1D) 1.0.0 | 1D | the mirror of `trend_1d`: daily close below the lowest low of the previous 20 days | trend |
+| `golden_cross` | Golden cross (1D) 1.0.0 | 1D | **its own filter:** daily SMA50 crossed above SMA200 in the last 5 days; close above SMA200; BTC daily close above its SMA200 | long_term |
+| `breakout_55d` | Breakout 55 hari (1D) 1.0.0 | 1D | daily close above the highest high of the previous 55 days; close above SMA200; BTC daily above its SMA200 | long_term |
+| `dip_long` | Beli koreksi di tren besar (1D) 1.0.0 | 1D | close above SMA200 and SMA50 above SMA200; daily RSI(14) below 40 in the last 5 days and now crossing above 45; BTC daily above its SMA200 | long_term |
 
 The trend strategies are classic channel (Donchian) breakouts. They win rarely but let winners run: the default
 `trend` plan has no fixed target, only a stop that trails 3 × ATR behind the best price, and a two-week time
@@ -113,6 +124,7 @@ percentages above the entry, or multiples of the risk (R, where 1R is the entry-
 | structure | stop below the setup's low, +1.5R sell 50%, +3R sell 30%, trail 4%, max 48 h |
 | reversion | stop 2 × ATR, +1R sell 60%, +2R sell 40%, max 24 h |
 | trend | stop 2 × ATR, no target, trail 3 × ATR, max 336 h |
+| long_term | stop 2.5 × daily ATR, no target, trail 4 × ATR, max 180 days |
 
 The size always follows from the risk per trade, so a wider stop trades a smaller position. Walk-forward
 backtesting with a holdout is the intended way to choose a plan.

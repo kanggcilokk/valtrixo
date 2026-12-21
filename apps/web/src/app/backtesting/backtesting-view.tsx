@@ -9,6 +9,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { Empty, ErrorNote, Loading } from "@/components/States";
 import { day, when } from "@/lib/format";
 import { apiSend } from "@/lib/send";
+import { byCategory } from "@/lib/strategies";
 import type {
   Asset,
   BacktestBenchmarks,
@@ -208,6 +209,8 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
   const today = new Date();
   const defaultPreset = (key: string) => meta.strategies.find((s) => s.key === key)?.default_preset ?? "standard";
   const firstStrategy = params.get("strategy") ?? meta.strategies[0]?.key ?? "pullback";
+  const firstSpec = meta.strategies.find((s) => s.key === firstStrategy);
+  const firstMarket = firstSpec && firstSpec.markets.length === 1 ? firstSpec.markets[0] : "spot";
   const gridFor = (key: string) => gridToDraft(meta.strategies.find((s) => s.key === key)?.grid ?? meta.default_grid);
   const [d, setD] = useState<Draft>(() => ({
     strategy: firstStrategy,
@@ -220,8 +223,8 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
     equity: "1000",
     risk: "1",
     positions: "3",
-    fee: "0.1",
-    market: "spot",
+    fee: firstMarket === "futures" ? "0.05" : "0.1",
+    market: firstMarket,
     makerFee: "0.02",
     maxLev: "3",
     slippage: "5",
@@ -250,21 +253,21 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
       const plan = x.preset === "default" ? meta.presets[defaultPreset(key)] : undefined;
       const spec = meta.strategies.find((s) => s.key === key);
       const before = meta.strategies.find((s) => s.key === x.strategy);
-      const shortOnly = spec?.side === "short";
+      const only = spec && spec.markets.length === 1 ? spec.markets[0] : null;
       // trend strategies bring their own combinations (no fixed target, ATR trailing); switching back resets them
       const grid = spec?.grid || before?.grid ? gridFor(key) : {};
-      const market = shortOnly ? "futures" : x.market;
+      const market = only ?? x.market;
       return {
         ...x,
         strategy: key,
         market,
-        fee: market !== x.market ? "0.05" : x.fee,
+        fee: market !== x.market ? (market === "futures" ? "0.05" : "0.1") : x.fee,
         ...(plan ? planToDraft(plan) : {}),
         ...grid,
       };
     });
   };
-  const shortStrategy = meta.strategies.find((s) => s.key === d.strategy)?.side === "short";
+  const oneMarket = (meta.strategies.find((s) => s.key === d.strategy)?.markets.length ?? 2) === 1;
   const presetLabel = d.preset === "custom" ? null : (meta.preset_labels?.[resolved(d.preset, d.strategy)] ?? null);
 
   const submit = async () => {
@@ -351,11 +354,14 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
             className={select}
             disabled={d.mode === "pattern_report"}
           >
-            {meta.strategies.map((s) => (
-              <option key={s.key} value={s.key}>
-                {s.name} v{s.version}
-                {s.side === "short" ? " (futures)" : ""}
-              </option>
+            {byCategory(meta.strategies).map((g) => (
+              <optgroup key={g.key} label={g.label}>
+                {g.items.map((s) => (
+                  <option key={s.key} value={s.key}>
+                    {s.name} v{s.version}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </select>
         </label>
@@ -365,7 +371,7 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
             value={d.market}
             onChange={(e) => chooseMarket(e.target.value as "spot" | "futures")}
             className={select}
-            disabled={shortStrategy}
+            disabled={oneMarket}
           >
             <option value="spot">Spot</option>
             <option value="futures">Futures (USDT-M)</option>

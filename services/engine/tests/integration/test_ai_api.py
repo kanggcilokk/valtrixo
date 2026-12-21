@@ -134,6 +134,7 @@ async def env(sessions: async_sessionmaker[AsyncSession]) -> AsyncIterator[dict[
         yield {"r": r, "w": w, "fake": fake, "m15": m15, "price": price, "sessions": sessions}
     async with sessions() as s, s.begin():
         await s.execute(text("DELETE FROM ai_predictions"))
+        await s.execute(text("DELETE FROM ai_outlooks"))
 
 
 async def save_key(w: httpx.AsyncClient) -> dict[str, Any]:
@@ -256,3 +257,115 @@ async def test_forward_scoring(env: dict[str, Any]) -> None:
         assert [x.outcome for x in rows] == ["tp1", "stop", "expired", "wait_reviewed"]
         assert rows[0].outcome_return_pct is not None and rows[3].mfe_pct is not None
         assert rows[2].outcome_at == created + timedelta(minutes=1) + timedelta(hours=2)
+
+
+OUTLOOK = {
+    "direction": "bullish",
+    "confidence": 62,
+    "summary": "Higher low di 1h, harga di atas EMA20.",
+    "reasons": ["Close 1h di atas EMA20 dan EMA50"],
+    "risks": ["Volume menurun"],
+    "support_levels": [],
+    "resistance_levels": [],
+    "invalidation_price": 0,
+    "invalidation": "Close 1h di bawah swing low terakhir",
+}
+
+
+async def test_outlook_from_the_live_chart(env: dict[str, Any]) -> None:
+    r, w, fake = env["r"], env["w"], env["fake"]
+    price = env["price"]
+    await save_key(w)
+    fake.reply = OUTLOOK | {
+        "support_levels": [round(price * 0.98, 4), round(price * 1.02, 4)],  # the second is on the wrong side
+        "resistance_levels": [round(price * 1.03, 4)],
+        "invalidation_price": round(price * 0.97, 4),
+    }
+    res = await w.post("/api/ai/outlook", json={"symbol": "ETHUSDT", "timeframe": "1h"})
+    assert res.status_code == 200, res.text
+    o = res.json()
+    assert o["direction"] == "bullish" and o["confidence"] == 62 and o["outcome"] == "open"
+    assert o["timeframe"] == "1h" and o["horizon_hours"] == 24 and o["band_pct"] > 0
+    assert o["support_levels"] == [round(price * 0.98, 4)] and o["resistance_levels"] == [
+        round(price * 1.03, 4)
+    ]
+    assert float(o["invalidation_price"]) == pytest.approx(price * 0.97, rel=1e-6)
+    sent = json.loads(fake.requests[-1].content)
+    assert sent["output_config"]["format"]["schema"]["properties"]["direction"]["enum"] == [
+        "bullish",
+        "bearish",
+        "sideways",
+    ]
+    data = json.loads(sent["messages"][0]["content"].split("\n", 1)[1])
+    assert data["chart_timeframe"] == "1h" and len(data["chart"]["recent_closed_candles"]) == 120
+    assert set(data["other_timeframes"]) == {"15m", "4h", "1d"} and "next 24 candles of 1h" in sent["system"]
+
+    listing = (await r.get("/api/ai/outlooks", params={"symbol": "ETHUSDT"})).json()
+    assert listing["outlooks"][0]["id"] == o["id"]
+    assert listing["stats"]["anthropic/claude-sonnet-5-5"]["open"] == 1
+    # outlooks share the daily AI limit with trade analyses
+    assert (await r.get("/api/ai/settings")).json()["used_today"] == 1
+    bad_tf = await w.post("/api/ai/outlook", json={"symbol": "ETHUSDT", "timeframe": "1m"})
+    assert bad_tf.status_code == 422
+    stale = await w.post("/api/ai/outlook", json={"symbol": "SOLUSDT", "timeframe": "1h"})
+    assert stale.status_code == 409
+
+
+async def test_outlooks_are_settled_after_their_horizon(env: dict[str, Any]) -> None:
+    from valtrixo.ai.service import outlook_stats, score_outlooks
+    from valtrixo.db.models import AIOutlook
+
+    m15: Bars = env["m15"]
+    i = len(m15) - 200  # 50 hours ago; a 1h outlook covers 24 hours
+    created = ms_to_datetime(int(m15.open_time[i]))
+    price = float(m15.open[i])
+    end = int(m15.open_time[i]) + 24 * 3_600_000
+    after = float(m15.close[(m15.close_time < end).nonzero()[0][-1]])
+    move = (after / price - 1) * 100
+    actual = "up" if move >= 0.5 else "down" if move <= -0.5 else "flat"
+    async with env["sessions"]() as s, s.begin():
+        for direction in ("bullish", "bearish", "sideways"):
+            s.add(
+                AIOutlook(
+                    provider="anthropic",
+                    model="m",
+                    symbol="ETHUSDT",
+                    timeframe="1h",
+                    horizon_hours=Decimal(24),
+                    price_at_request=Decimal(str(price)),
+                    band_pct=Decimal("0.5"),
+                    status="ok",
+                    direction=direction,
+                    confidence=50,
+                    outcome="open",
+                    created_at=created,
+                )
+            )
+        s.add(  # still running: created an hour ago
+            AIOutlook(
+                provider="anthropic",
+                model="m",
+                symbol="ETHUSDT",
+                timeframe="1h",
+                horizon_hours=Decimal(24),
+                price_at_request=Decimal(str(price)),
+                band_pct=Decimal("0.5"),
+                status="ok",
+                direction="bullish",
+                confidence=50,
+                outcome="open",
+                created_at=datetime.now(UTC) - timedelta(hours=1),
+            )
+        )
+    async with env["sessions"]() as s, s.begin():
+        assert await score_outlooks(s, datetime.now(UTC)) == 3
+    async with env["sessions"]() as s:
+        rows = (await s.execute(select(AIOutlook).order_by(AIOutlook.id))).scalars().all()
+        settled = {o.direction: o for o in rows if o.outcome != "open"}
+        assert {o.outcome for o in settled.values()} == {actual}
+        assert sum(bool(o.correct) for o in settled.values()) == 1
+        assert float(settled["bullish"].outcome_return_pct or 0) == pytest.approx(move, abs=0.01)
+        assert float(settled["bullish"].max_up_pct or 0) >= float(settled["bullish"].outcome_return_pct or 0)
+        stats = (await outlook_stats(s))["anthropic/m"]
+        assert stats["settled"] == 3 and stats["open"] == 1 and stats["hit_rate_pct"] == pytest.approx(33.3)
+        assert stats["naive_hit_rate_pct"] == 100.0

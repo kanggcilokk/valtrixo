@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 
-import { CandleChart, toBar, type ChartBar } from "@/components/CandleChart";
+import { CandleChart, toBar, type ChartBar, type ChartLevel } from "@/components/CandleChart";
 import { useLiveData } from "@/components/LiveData";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorNote, Loading } from "@/components/States";
@@ -12,6 +12,8 @@ import { bps, compactNumber, decimalsOf, direction, percent, price, utcTime } fr
 import { type Asset, type CandleRow, type Candles, type FormingCandle, type MarketStreamMessage, type Timeframe } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 import { useMarketStream } from "@/lib/useMarketStream";
+
+import { AIOutlookPanel } from "./ai-outlook";
 
 interface LiveState {
   key: string;
@@ -41,6 +43,7 @@ export function AnalysisView() {
   };
 
   const [live, setLive] = useState<LiveState>({ key: "", closed: new Map(), forming: null });
+  const [levels, setLevels] = useState<ChartLevel[]>([]);
   const onMessage = useCallback(
     (m: MarketStreamMessage) => {
       if (`${m.symbol}|${m.timeframe}` !== key) return;
@@ -121,7 +124,7 @@ export function AnalysisView() {
         <div className="min-w-0 border border-rule">
           {restData || bars.length ? (
             bars.length ? (
-              <CandleChart bars={bars} precision={precision} resetKey={`${key}|${restData ? 1 : 0}`} />
+              <CandleChart bars={bars} precision={precision} resetKey={`${key}|${restData ? 1 : 0}`} levels={levels} />
             ) : (
               <p className="p-6 text-muted">Belum ada candle {tf} yang tersimpan untuk {symbol}.</p>
             )
@@ -193,6 +196,10 @@ export function AnalysisView() {
             .
           </p>
         </aside>
+      </div>
+
+      <div className="mt-10 max-w-5xl">
+        <AIOutlookPanel symbol={symbol} timeframe={tf} onLevels={setLevels} />
       </div>
     </div>
   );
