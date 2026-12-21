@@ -96,7 +96,7 @@ def test_grid_ranks_and_warns(archive: BinanceArchive) -> None:
     scores = [r["score"] for r in out["grid"]]
     assert scores == sorted(scores, reverse=True)
     assert out["chosen_label"] == out["grid"][0]["label"]
-    assert any("optimistic" in n for n in out["notes"])
+    assert any("terlalu optimis" in n for n in out["notes"])
 
 
 def test_out_of_sample_and_walk_forward(archive: BinanceArchive) -> None:
@@ -129,11 +129,14 @@ def test_request_validation() -> None:
             req(**bad).validate()
     r = BacktestRequest.from_dict(req(preset="patient").to_dict())
     assert r.plan() == PRESETS["patient"] and r.config().exit_plan.max_hold_hours == 168
-    with pytest.raises(ValueError, match="combinations"):
+    with pytest.raises(ValueError, match="kombinasi"):
         GridSpec(
             stop_pcts=tuple(x / 100 for x in range(1, 21)), tp1_pcts=tuple(x / 100 for x in range(1, 21))
         ).plans()
-    assert summarize_plan(PRESETS["standard"]) == "stop -5%, +5% sell 50%, +10% sell 30%, trail 4%, max 48h"
+    assert (
+        summarize_plan(PRESETS["standard"])
+        == "stop -5%, +5% tutup 50%, +10% tutup 30%, trail 4%, maks 48 jam"
+    )
 
 
 def test_cli_run_writes_json(
@@ -196,20 +199,20 @@ def test_new_strategies_holdout_and_pattern_report(archive: BinanceArchive) -> N
     hold = wf["holdout"]
     assert hold["end_ms"] - hold["start_ms"] == 30 * 86_400_000
     assert all(t.entry_time < hold["start_ms"] for t in wf["result"].trades)
-    assert "ATR" in hold["plan_label"] and any("kept out" in n for n in wf["notes"])
+    assert "ATR" in hold["plan_label"] and any("tidak dipakai untuk memilih" in n for n in wf["notes"])
     rep = execute(
         req(strategy="candle", mode="pattern_report", options={"barrier_pct": 2, "horizon_hours": 24}),
         archive,
         today=date(2025, 1, 1),
     )
     rows = rep["pattern_report"]["rows"]
-    assert rows[0]["pattern"] == "every hour (baseline)" and rows[0]["count"] > 1000
+    assert rows[0]["pattern"] == "setiap jam (pembanding)" and rows[0]["count"] > 1000
     assert any(r["pattern"] == "bullish engulfing" for r in rows)
     assert (
         rep["result"].trades == []
         and rep["metrics"]["patterns_found"] == rep["pattern_report"]["patterns_found"]
     )
-    with pytest.raises(ValueError, match="60 days"):
+    with pytest.raises(ValueError, match="60 hari"):
         execute(
             req(mode="grid", grid=SMALL_GRID, options={"holdout_days": 150}), archive, today=date(2025, 1, 1)
         )
@@ -224,7 +227,7 @@ def test_futures_shorts_with_funding(tmp_path: Path) -> None:
         publish_funding(srv, sym, bars, 0.0001)
     client = httpx.Client(transport=httpx.MockTransport(srv.handler))
     fut = BinanceArchive("https://data.binance.vision", tmp_path, client=client)
-    with pytest.raises(ValueError, match="short strategy"):
+    with pytest.raises(ValueError, match="strategi short"):
         execute(req(strategy="pullback_1h_short"), fut, today=date(2025, 1, 1))
     out = execute(
         req(strategy="pullback_1h_short", preset="default", market="futures"), fut, today=date(2025, 1, 1)

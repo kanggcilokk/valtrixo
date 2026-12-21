@@ -52,9 +52,9 @@ test("percent, bps, direction and compact volume", () => {
 });
 
 test("relative and UTC time", () => {
-  assert.equal(ago(3), "just now");
-  assert.equal(ago(42), "42 s ago");
-  assert.equal(ago(600), "10 min ago");
+  assert.equal(ago(3), "baru saja");
+  assert.equal(ago(42), "42 dtk lalu");
+  assert.equal(ago(600), "10 mnt lalu");
   assert.equal(ago(null), "—");
   assert.equal(secondsSince("2026-01-01T00:00:00Z", Date.parse("2026-01-01T00:01:00Z")), 60);
   assert.equal(secondsSince("2026-01-01T00:00:00Z", null), null);

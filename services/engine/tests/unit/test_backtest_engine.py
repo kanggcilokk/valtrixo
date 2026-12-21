@@ -135,13 +135,13 @@ def test_missing_next_bar_cancels_entry() -> None:
         b.volume,
     )
     res = run([], [0], cfg(), bars=gappy)
-    assert res.trades == [] and res.skipped == {"next bar missing (data gap)": 1}
+    assert res.trades == [] and res.skipped == {"candle berikutnya tidak ada (data bolong)": 1}
 
 
 def test_daily_loss_limit_blocks_more_entries() -> None:
     rows = [FLAT, FLAT, (100, 100, 94, 95), FLAT, FLAT, FLAT]
     res = run(rows, [0, 3], cfg(daily_loss_limit_pct=0.5))
-    assert len(res.trades) == 1 and res.skipped == {"daily loss limit reached": 1}
+    assert len(res.trades) == 1 and res.skipped == {"batas rugi harian tercapai": 1}
 
 
 def test_position_limit_prefers_stronger_volume() -> None:
@@ -154,7 +154,7 @@ def test_position_limit_prefers_stronger_volume() -> None:
     data = {s: {Timeframe.M15: b} for s in signals}
     res = run_backtest(None, data, cfg(max_open_positions=1), signals=signals)
     assert [t.symbol for t in res.trades] == ["BBBUSDT"]
-    assert res.skipped == {"position limit reached": 1}
+    assert res.skipped == {"batas jumlah posisi tercapai": 1}
 
 
 def test_no_look_ahead_trades_before_cut_are_identical() -> None:
@@ -197,7 +197,7 @@ def test_metrics_on_known_trades() -> None:
     assert m["profit_factor"] == pytest.approx(win.pnl / -loss.pnl, rel=1e-3)
     assert m["target_hit_rate_pct"] == {"tp1": 50.0, "tp2": 50.0}
     assert m["exit_reasons"] == {"tp2": 1, "stop": 1}
-    assert any("Only 2 trades" in w for w in m["warnings"])
+    assert any("Cuma 2 trade" in w for w in m["warnings"])
     assert m["total_fees"] == pytest.approx(win.fees + loss.fees, abs=0.01)
 
 
@@ -225,11 +225,11 @@ def test_zero_trades_are_explained() -> None:
     res = run(rows, [0, 3], cfg(initial_equity=10.0, exit_plan=wide))
     m = compute_metrics(res)
     assert m["trades"] == 0 and m["signals_found"] == 2
-    assert m["skipped_signals"] == {"order below Binance's minimum order value": 2}
-    assert m["warnings"][0].startswith("2 entry signals were found but none was traded")
-    assert m["warnings"][0].endswith("Raise the starting balance or the risk per trade.")
+    assert m["skipped_signals"] == {"order di bawah minimum Binance": 2}
+    assert m["warnings"][0].startswith("Ditemukan 2 sinyal entry tapi tidak ada yang diambil")
+    assert m["warnings"][0].endswith("Naikkan saldo awal atau risiko per trade.")
     none = compute_metrics(run(rows, [], cfg()))
-    assert none["signals_found"] == 0 and "found no entry signal" in none["warnings"][0]
+    assert none["signals_found"] == 0 and "tidak menemukan sinyal entry" in none["warnings"][0]
 
 
 def test_small_orders_are_flagged_when_some_trades_happen() -> None:
@@ -243,16 +243,16 @@ def test_small_orders_are_flagged_when_some_trades_happen() -> None:
         "max_consecutive_losses": 2,
         "signals_found": 60,
     }
-    small = "order below Binance's minimum order value"
-    w = warnings_for(base | {"skipped_signals": {small: 12, "position limit reached": 8}})
+    small = "order di bawah minimum Binance"
+    w = warnings_for(base | {"skipped_signals": {small: 12, "batas jumlah posisi tercapai": 8}})
     assert w == [
-        "12 signals were skipped because the order would be below Binance's minimum order value. "
-        "Raise the starting balance or the risk per trade."
+        "12 sinyal dilewati karena nilai order-nya di bawah minimum Binance. "
+        "Naikkan saldo awal atau risiko per trade."
     ]
 
 
 def test_starting_balance_typed_with_a_thousands_dot_is_rejected() -> None:
-    with pytest.raises(ValueError, match=r"1000, not 1\.000"):
+    with pytest.raises(ValueError, match=r"1000, bukan 1\.000"):
         cfg(initial_equity=1.0)
 
 
@@ -280,10 +280,10 @@ def test_gross_versus_net_and_cost_warning() -> None:
         "skipped_signals": {},
     }
     assert any(
-        "Before costs" in w for w in warnings_for(base | {"expectancy_r": -0.05, "expectancy_r_gross": 0.03})
+        "Sebelum biaya" in w for w in warnings_for(base | {"expectancy_r": -0.05, "expectancy_r_gross": 0.03})
     )
     assert any(
-        "Even before costs" in w
+        "Bahkan sebelum biaya" in w
         for w in warnings_for(base | {"expectancy_r": -0.1, "expectancy_r_gross": -0.04})
     )
 
@@ -319,6 +319,6 @@ def test_atr_and_structure_stops_with_targets_in_r() -> None:
         signals={"X": SignalSet(b.open_time, sig, {}, no_ref)},
     )
     assert res.trades == [] and list(res.skipped) == [
-        "stop could not be placed (too close, too far or no reference)"
+        "stop tidak bisa dipasang (terlalu dekat, terlalu jauh atau tidak ada acuan)"
     ]
-    assert atr_plan.label() == "stop 2x ATR, +1R sell 100%, max 48h"
+    assert atr_plan.label() == "stop 2x ATR, +1R tutup 100%, maks 48 jam"

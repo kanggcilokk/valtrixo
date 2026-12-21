@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-export function Loading({ label = "Loading" }: { label?: string }) {
+export function Loading({ label = "Memuat" }: { label?: string }) {
   return (
     <p className="py-6 text-muted" role="status">
       {label}…

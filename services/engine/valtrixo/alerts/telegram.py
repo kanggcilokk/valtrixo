@@ -28,16 +28,16 @@ class TelegramClient:
         try:
             r = await client.post(f"{self.base_url}/bot{token}/{method}", json=payload or {})
         except httpx.HTTPError as exc:
-            raise TelegramError(f"could not reach Telegram ({type(exc).__name__})") from None
+            raise TelegramError(f"Telegram tidak bisa dihubungi ({type(exc).__name__})") from None
         finally:
             if own:
                 await client.aclose()
         try:
             body = r.json()
         except ValueError:
-            raise TelegramError(f"Telegram answered HTTP {r.status_code}") from None
+            raise TelegramError(f"Telegram membalas HTTP {r.status_code}") from None
         if r.status_code == 401:
-            raise TelegramError("the bot token was rejected; copy it again from @BotFather")
+            raise TelegramError("token bot ditolak; salin ulang dari @BotFather")
         if not body.get("ok"):
             desc = str(body.get("description", f"HTTP {r.status_code}"))[:200]
             if "chat not found" in desc.lower():

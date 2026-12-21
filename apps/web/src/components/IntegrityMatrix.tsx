@@ -13,15 +13,15 @@ const CELL: Record<TimeframeStatus | "none", string> = {
 };
 
 const LABEL: Record<TimeframeStatus | "none", string> = {
-  ok: "current",
-  stale: "stale",
-  missing: "missing",
-  none: "not tracked",
+  ok: "terbaru",
+  stale: "telat",
+  missing: "hilang",
+  none: "tidak dipantau",
 };
 
 /**
  * Every universe asset against every timeframe: is the newest stored closed candle as recent as it
- * should be? This is the precondition for any signal, so it sits at the top of the overview.
+ * should be? This is the precondition for any signal.
  */
 export function IntegrityMatrix({ tickers, timeframes }: { tickers: Ticker[]; timeframes: Timeframe[] }) {
   const counts = { ok: 0, stale: 0, missing: 0, none: 0 };
@@ -33,16 +33,16 @@ export function IntegrityMatrix({ tickers, timeframes }: { tickers: Ticker[]; ti
     <section aria-labelledby="integrity-heading">
       <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-rule pb-2">
         <h2 id="integrity-heading" className="heading">
-          Data integrity
+          Kesehatan data per koin
         </h2>
         <p className="num text-muted">
-          {counts.ok} current, {counts.stale} stale, {counts.missing} missing across {tickers.length} assets and{" "}
-          {timeframes.length} timeframes
+          {counts.ok} terbaru, {counts.stale} telat, {counts.missing} hilang dari {tickers.length} koin ×{" "}
+          {timeframes.length} timeframe
         </p>
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-muted" aria-hidden>
-        <span className="dense">Columns: {timeframes.join("  ")}</span>
+        <span className="dense">Kolom: {timeframes.join("  ")}</span>
         {(["ok", "stale", "missing"] as const).map((k) => (
           <span key={k} className="flex items-center gap-1.5">
             <span className={`inline-block h-2.5 w-2.5 ${CELL[k]}`} />
@@ -51,7 +51,7 @@ export function IntegrityMatrix({ tickers, timeframes }: { tickers: Ticker[]; ti
         ))}
         <span className="flex items-center gap-1.5">
           <span className="inline-block h-2.5 w-2.5 bg-up/80 opacity-60" />
-          forming candle incomplete
+          candle berjalan belum lengkap
         </span>
       </div>
 
@@ -73,7 +73,7 @@ export function IntegrityMatrix({ tickers, timeframes }: { tickers: Ticker[]; ti
                   return (
                     <span
                       key={tf}
-                      title={`${t.symbol} ${tf}: ${LABEL[st]}${h?.last_closed_open_time ? `, last closed candle opened ${utcTime(h.last_closed_open_time)}` : ""}${h?.forming_partial ? ", forming candle incomplete" : ""}`}
+                      title={`${t.symbol} ${tf}: ${LABEL[st]}${h?.last_closed_open_time ? `, candle tutup terakhir buka ${utcTime(h.last_closed_open_time)}` : ""}${h?.forming_partial ? ", candle berjalan belum lengkap" : ""}`}
                       className={`block h-3 w-[9px] ${CELL[st]} ${h?.forming_partial ? "opacity-60" : ""}`}
                     />
                   );

@@ -205,7 +205,7 @@ def test_leverage_caps_reduce_the_size() -> None:
         portfolio=PortfolioState(),
     )
     assert tight.leverage == 3 and tight.notional == D("999.90") and "leverage" in tight.caps_applied
-    assert tight.risk_amount < D(10) and "maximum leverage is 3x" in tight.warnings[0]
+    assert tight.risk_amount < D(10) and "leverage maksimalmu 3x" in tight.warnings[0]
     assert safe_leverage(D("0.04"), D("0.01"), D(2)) == 11
     # liquidation stays at least twice as far as the stop at the safe cap
     wide = plan_futures_position(
@@ -236,8 +236,8 @@ def test_leverage_caps_reduce_the_size() -> None:
         rules=SymbolRules(D("0.001")),
         portfolio=PortfolioState(open_positions=1, open_exposure=D(1000)),
     )
-    assert full.status == "blocked" and "No margin left" in full.reasons[0]
-    with pytest.raises(ValueError, match="above it for a short"):
+    assert full.status == "blocked" and "Margin habis" in full.reasons[0]
+    with pytest.raises(ValueError, match="di atas entry untuk short"):
         plan_futures_position(
             capital=D(1000),
             entry=D(100),
@@ -254,7 +254,7 @@ def test_leverage_caps_reduce_the_size() -> None:
 
 def test_atr_trailing_stop_without_targets_long_and_short() -> None:
     plan = ExitPlan(0.05, (), stop_mode="atr", atr_mult=2.0, trail_atr_mult=3.0, breakeven_after_tp1=False)
-    assert plan.label() == "stop 2x ATR, trail 3x ATR, max 48h"
+    assert plan.label() == "stop 2x ATR, trail 3x ATR, maks 48 jam"
     assert ExitPlan.from_dict(plan.to_dict()) == plan
     with pytest.raises(ValueError, match="not both"):
         ExitPlan(0.05, (), trail_pct=0.04, trail_atr_mult=3.0)
@@ -314,4 +314,4 @@ def test_trend_grid_tries_no_target_and_atr_trails() -> None:
     assert len(plans) == 12 and len(set(labels)) == 12
     assert all(p.trail_atr_mult for p in plans)
     assert all(not p.take_profits for p in plans)
-    assert "stop 3x ATR, trail 4x ATR, max 336h" in labels
+    assert "stop 3x ATR, trail 4x ATR, maks 336 jam" in labels

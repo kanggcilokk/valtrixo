@@ -11,7 +11,7 @@ is reported as **blocked** with the reasons; it is never resized past a limit wi
 
 ## Settings
 
-Stored in `risk_settings` (one active profile), edited on the Risk management page or with
+Stored in `risk_settings` (one active profile), edited under Pengaturan › Modal & risiko or with
 `PUT /api/settings/risk`.
 
 | Setting | Default | Notes |

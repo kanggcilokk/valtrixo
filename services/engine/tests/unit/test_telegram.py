@@ -23,7 +23,7 @@ async def test_send_detect_and_errors_never_echo_the_token() -> None:
 
     with pytest.raises(TelegramError) as bad:
         await tg.bot_name("999:wrong-token-wrong-token-wrong")
-    assert "rejected" in str(bad.value) and "wrong-token" not in str(bad.value)
+    assert "ditolak" in str(bad.value) and "wrong-token" not in str(bad.value)
 
     fake.fail_send = "Bad Request: chat not found"
     with pytest.raises(TelegramError, match="send any message to your bot first"):

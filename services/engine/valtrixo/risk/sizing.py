@@ -127,15 +127,15 @@ def plan_long_position(
     portfolio: PortfolioState,
 ) -> PositionPlan:
     if capital <= 0:
-        raise ValueError("trading capital must be greater than zero; set it in the risk settings")
+        raise ValueError("modal trading harus lebih dari nol; isi di Pengaturan > Modal & risiko")
     if entry <= 0 or stop <= 0:
-        raise ValueError("entry and stop must be greater than zero")
+        raise ValueError("entry dan stop loss harus lebih dari nol")
     if stop >= entry:
-        raise ValueError("spot positions are long only: the stop must be below the entry")
+        raise ValueError("posisi spot hanya long: stop loss harus di bawah entry")
     if any(t <= entry for t in targets):
-        raise ValueError("every take-profit must be above the entry")
+        raise ValueError("semua take profit harus di atas entry")
     if targets != sorted(targets):
-        raise ValueError("take-profits must be in ascending order (TP1 < TP2 < TP3)")
+        raise ValueError("take profit harus urut naik (TP1 < TP2 < TP3)")
 
     c = costs.per_fill
     reasons: list[str] = []
@@ -149,41 +149,42 @@ def plan_long_position(
     exposure_room = capital * limits.max_portfolio_exposure_pct / HUNDRED - portfolio.open_exposure
     if exposure_room <= 0:
         quantity = ZERO
-        reasons.append("Maximum portfolio exposure is already reached.")
+        reasons.append("Eksposur portofolio maksimal sudah tercapai.")
     elif quantity * entry > exposure_room:
         quantity = round_down(exposure_room / entry, rules.step_size)
         caps.append("max_portfolio_exposure")
         warnings.append(
-            "Size reduced to stay within the maximum portfolio exposure; this trade risks less than planned."
+            "Ukuran dikurangi supaya tetap di bawah eksposur maksimal; risiko trade ini lebih kecil dari "
+            "rencana."
         )
 
     if portfolio.open_positions >= limits.max_open_positions:
         reasons.append(
-            f"{portfolio.open_positions} positions are open; the limit is {limits.max_open_positions}."
+            f"Sudah ada {portfolio.open_positions} posisi terbuka; batasnya {limits.max_open_positions}."
         )
 
     daily_limit = capital * limits.daily_loss_limit_pct / HUNDRED
     loss_today = max(ZERO, -portfolio.realized_pnl_today)
     if loss_today >= daily_limit:
         reasons.append(
-            f"Daily loss limit reached: {money(loss_today)} lost today, limit {money(daily_limit)}."
+            f"Batas rugi harian tercapai: rugi {money(loss_today)} hari ini, batasnya {money(daily_limit)}."
         )
 
     notional = quantity * entry
     if quantity <= 0 and not reasons:
-        reasons.append("The position size rounds down to zero at this stop distance.")
+        reasons.append("Ukuran posisi jadi nol setelah dibulatkan, pada jarak stop ini.")
     if rules.min_qty is not None and 0 < quantity < rules.min_qty:
         reasons.append(
-            f"Quantity {quantity.normalize()} is below the exchange minimum {rules.min_qty.normalize()}."
+            f"Jumlah {quantity.normalize()} di bawah minimum exchange {rules.min_qty.normalize()}."
         )
     if rules.min_notional is not None and 0 < notional < rules.min_notional:
         reasons.append(
-            f"Order value {money(notional)} is below the exchange minimum {rules.min_notional.normalize()}."
+            f"Nilai order {money(notional)} di bawah minimum exchange {rules.min_notional.normalize()}."
         )
 
     risk_amount = quantity * loss_per_unit
     if loss_today < daily_limit and loss_today + risk_amount > daily_limit:
-        warnings.append("If this trade is stopped out, today's loss would exceed the daily loss limit.")
+        warnings.append("Kalau trade ini kena stop, rugi hari ini akan melewati batas rugi harian.")
 
     target_plans: list[TargetPlan] = []
     for t in targets:
@@ -193,10 +194,10 @@ def plan_long_position(
         )
     primary = target_plans[0].risk_reward if target_plans else None
     if primary is None:
-        warnings.append("No take-profit given, so risk/reward is not checked.")
+        warnings.append("Take profit tidak diisi, jadi risk/reward tidak dicek.")
     elif primary < limits.min_risk_reward:
         reasons.append(
-            f"Risk/reward to TP1 is 1:{primary}; the minimum is 1:{limits.min_risk_reward.normalize()}."
+            f"Risk/reward ke TP1 cuma 1:{primary}; minimalnya 1:{limits.min_risk_reward.normalize()}."
         )
 
     if rules.tick_size:
@@ -208,12 +209,13 @@ def plan_long_position(
         ]
         if off_tick:
             warnings.append(
-                f"{', '.join(off_tick)} not a multiple of the tick size {rules.tick_size.normalize()}; "
-                "the exchange will reject or round those prices."
+                f"{', '.join(off_tick)} bukan kelipatan tick size {rules.tick_size.normalize()}; "
+                "exchange akan menolak atau membulatkan harga itu."
             )
     if portfolio.consecutive_losses >= limits.consecutive_loss_warning:
         warnings.append(
-            f"{portfolio.consecutive_losses} losing trades in a row. Consider pausing before the next one."
+            f"Sudah kalah {portfolio.consecutive_losses} kali beruntun. Pertimbangkan istirahat dulu "
+            "sebelum trade berikutnya."
         )
 
     return PositionPlan(

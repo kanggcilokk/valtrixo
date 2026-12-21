@@ -189,6 +189,24 @@ trend grid, benchmarks that repeat exactly on a rerun, and benchmarks stored wit
 `mypy --strict` (69 files), no model drift; dashboard lint, types, tests and build clean; preview in headless
 Chrome with synthetic data. **Not yet run on real Binance history** (the sandbox cannot reach the archive).
 
+## Dashboard regrouped, in Indonesian — complete
+
+Ten flat menu items and setup screens mixed into daily pages made the dashboard hard to use. The menu now has
+four groups, and every page and server message is in Indonesian (trading terms such as stop loss, take profit,
+long, short and leverage stay in English).
+
+| Group | Pages | Address |
+| --- | --- | --- |
+| Trading | Sinyal (home: open signals, today's risk, signal history), Jurnal, Kalkulator posisi | `/`, `/journal`, `/risk` |
+| Riset | Backtest (tabs *Hasil* and *Tes baru*), Strategi (which strategies run live, signal results, rules, exit plans) | `/backtesting`, `/strategy-lab` |
+| Pasar | Scanner (with the day's biggest movers), Analisis koin, AI analyst | `/scanner`, `/analysis`, `/ai` |
+| Pengaturan | Modal & risiko, Telegram, AI keys, Sistem (scanner state, data health, scan history) | `/settings`, `/settings/telegram`, `/settings/ai`, `/settings/system` |
+
+Laptops get a sidebar; phones get a bottom bar with the four groups and tabs for the pages inside a group.
+`/signals` redirects to `/`. The old Overview page is gone: its market movers moved to Scanner, its risk
+summary to Sinyal and its scanner state to Sistem. Signals, backtests and journal entries stored before this
+update keep their English texts; new ones are in Indonesian.
+
 ## Phase 5: one app with Porto
 
 Signal history and indicators in Asset analysis, a watchlist, and integration with the Porto portfolio

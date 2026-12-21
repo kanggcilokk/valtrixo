@@ -67,25 +67,25 @@ class SignalSet:
                 f"{tf} {candles.PATTERN_NAMES.get(int(f['pattern']), 'pattern')} (low {f['pattern_low']:.6g})"
             )
         if "d1_close" in f and f["d1_close"] > f.get("d1_ema50", float("inf")):
-            out.append(f"1D close {f['d1_close']:.6g} above EMA50 {f['d1_ema50']:.6g}")
+            out.append(f"1D close {f['d1_close']:.6g} di atas EMA50 {f['d1_ema50']:.6g}")
         if "h4_ema20" in f and f["h4_ema20"] > f.get("h4_ema50", float("inf")):
-            out.append(f"4H uptrend: EMA20 {f['h4_ema20']:.6g} above EMA50 {f['h4_ema50']:.6g}")
+            out.append(f"4H uptrend: EMA20 {f['h4_ema20']:.6g} di atas EMA50 {f['h4_ema50']:.6g}")
         if "h1_close" in f and f["h1_close"] > f.get("h1_ema50", float("inf")):
-            out.append(f"1H close {f['h1_close']:.6g} above EMA50 {f['h1_ema50']:.6g}")
+            out.append(f"1H close {f['h1_close']:.6g} di atas EMA50 {f['h1_ema50']:.6g}")
         if "rsi2" in f:
             out.append(
-                f"{tf} RSI(2) {f['rsi2']:.1f}, close {f['close']:.6g} under the lower Bollinger band "
+                f"{tf} RSI(2) {f['rsi2']:.1f}, close {f['close']:.6g} di bawah Bollinger band bawah "
                 f"{f['bb_lower']:.6g}"
             )
         if "rsi" in f and "vol_ratio" in f:
-            out.append(f"{tf} RSI {f['rsi']:.1f}, volume {f['vol_ratio']:.2f}x its 20-bar average")
+            out.append(f"{tf} RSI {f['rsi']:.1f}, volume {f['vol_ratio']:.2f}x rata-rata 20 candle")
         if "breakout_level" in f:
             out.append(
-                f"{tf} close {f['close']:.6g} above the {f['breakout_n']:.0f}-bar high "
+                f"{tf} close {f['close']:.6g} tembus high {f['breakout_n']:.0f} candle "
                 f"{f['breakout_level']:.6g}"
             )
         if "btc_h4_close" in f and f["btc_h4_close"] > f.get("btc_h4_ema50", float("inf")):
-            out.append("BTC 4H above its EMA50 (market not in a downtrend)")
+            out.append("BTC 4H di atas EMA50 (pasar tidak sedang turun)")
         return out
 
     def _short_reasons(self, i: int) -> list[str]:
@@ -94,25 +94,25 @@ class SignalSet:
         tf = self.entry_label
         inf = float("inf")
         if "d1_close" in f and f["d1_close"] < f.get("d1_ema50", -inf):
-            out.append(f"1D close {f['d1_close']:.6g} below EMA50 {f['d1_ema50']:.6g}")
+            out.append(f"1D close {f['d1_close']:.6g} di bawah EMA50 {f['d1_ema50']:.6g}")
         if "h4_ema20" in f and f["h4_ema20"] < f.get("h4_ema50", -inf):
-            out.append(f"4H downtrend: EMA20 {f['h4_ema20']:.6g} below EMA50 {f['h4_ema50']:.6g}")
+            out.append(f"4H downtrend: EMA20 {f['h4_ema20']:.6g} di bawah EMA50 {f['h4_ema50']:.6g}")
         if "h1_close" in f and f["h1_close"] < f.get("h1_ema50", -inf):
-            out.append(f"1H close {f['h1_close']:.6g} below EMA50 {f['h1_ema50']:.6g}")
+            out.append(f"1H close {f['h1_close']:.6g} di bawah EMA50 {f['h1_ema50']:.6g}")
         if "rsi2" in f and "bb_upper" in f:
             out.append(
-                f"{tf} RSI(2) {f['rsi2']:.1f}, close {f['close']:.6g} above the upper Bollinger band "
+                f"{tf} RSI(2) {f['rsi2']:.1f}, close {f['close']:.6g} di atas Bollinger band atas "
                 f"{f['bb_upper']:.6g}"
             )
         elif "breakout_level" in f:
             out.append(
-                f"{tf} close {f['close']:.6g} below the {f['breakout_n']:.0f}-bar low "
+                f"{tf} close {f['close']:.6g} jebol low {f['breakout_n']:.0f} candle "
                 f"{f['breakout_level']:.6g}"
             )
         elif "rsi" in f and "vol_ratio" in f:
-            out.append(f"{tf} RSI {f['rsi']:.1f}, volume {f['vol_ratio']:.2f}x its 20-bar average")
+            out.append(f"{tf} RSI {f['rsi']:.1f}, volume {f['vol_ratio']:.2f}x rata-rata 20 candle")
         if "btc_h4_close" in f and f["btc_h4_close"] < f.get("btc_h4_ema50", -inf):
-            out.append("BTC 4H below its EMA50 (market not rising)")
+            out.append("BTC 4H di bawah EMA50 (pasar tidak sedang naik)")
         return out
 
 
@@ -226,18 +226,18 @@ class PullbackV1(Strategy):
         key="pullback",
         name="Trend pullback",
         version="1.0.0",
-        description="Buy a dip to the 15m EMA20 inside an established 1D/4H/1H uptrend, once momentum "
-        "turns back up.",
+        description="Beli saat harga koreksi ke EMA20 15m di dalam uptrend 1D/4H/1H yang sudah jelas, begitu "
+        "momentum berbalik naik.",
         rules=(
-            "1D close above EMA50",
-            "4H EMA20 above EMA50 and 4H close above EMA50",
-            "1H close above EMA50",
-            "BTC 4H close above its EMA50",
-            "Within the last 6 bars, a 15m low came within 0.3% of the 15m EMA20",
-            "15m close back above EMA20",
-            "15m RSI dipped below 45 in the last 6 bars and now crosses back above 50",
-            "15m volume at least its 20-bar average",
-            "Close no more than 1 ATR above EMA20 (no chasing)",
+            "1D close di atas EMA50",
+            "4H EMA20 di atas EMA50 dan 4H close di atas EMA50",
+            "1H close di atas EMA50",
+            "BTC 4H close di atas EMA50",
+            "Dalam 6 candle terakhir, low 15m sempat mendekati EMA20 15m (jarak ≤ 0,3%)",
+            "15m close kembali di atas EMA20",
+            "RSI 15m sempat di bawah 45 dalam 6 candle terakhir dan sekarang naik lagi melewati 50",
+            "Volume 15m minimal rata-rata 20 candle",
+            "Close paling jauh 1 ATR di atas EMA20 (tidak mengejar harga)",
         ),
         params={
             "touch_band": 0.003,
@@ -272,17 +272,17 @@ class BreakoutV1(Strategy):
         key="breakout",
         name="Range breakout",
         version="1.0.0",
-        description="Buy a strong 15m close above the previous 12-hour high on heavy volume, with the higher "
-        "timeframes trending up.",
+        description="Beli saat candle 15m close kuat menembus high 12 jam terakhir dengan volume besar, dan "
+        "timeframe besar sedang uptrend.",
         rules=(
-            "1D close above EMA50",
-            "4H EMA20 above EMA50 and 4H close above EMA50",
-            "1H close above EMA50",
-            "BTC 4H close above its EMA50",
-            "15m close above the highest high of the previous 48 bars (12 hours)",
-            "15m volume at least 1.5x its 20-bar average",
-            "Close in the top 30% of the bar's range",
-            "Close no more than 2.5 ATR above EMA20",
+            "1D close di atas EMA50",
+            "4H EMA20 di atas EMA50 dan 4H close di atas EMA50",
+            "1H close di atas EMA50",
+            "BTC 4H close di atas EMA50",
+            "15m close di atas high tertinggi 48 candle sebelumnya (12 jam)",
+            "Volume 15m minimal 1,5x rata-rata 20 candle",
+            "Close di 30% teratas range candle",
+            "Close paling jauh 2,5 ATR di atas EMA20",
         ),
         params={"lookback": 48, "min_volume": 1.5, "close_position": 0.7, "max_extension_atr": 2.5},
     )
@@ -315,17 +315,18 @@ class PullbackH1V1(Strategy):
         key="pullback_1h",
         name="Trend pullback (1H)",
         version="1.0.0",
-        description="Buy a 1H dip to EMA20 inside a 1D/4H uptrend once 1H momentum turns back up. "
-        "Larger moves than on 15m, so costs weigh less; the stop follows volatility (ATR).",
+        description="Beli saat harga 1H koreksi ke EMA20 di dalam uptrend 1D/4H, begitu momentum 1H "
+        "berbalik naik. Gerakannya lebih besar dari 15m jadi biaya terasa lebih ringan; stop mengikuti "
+        "volatilitas (ATR).",
         rules=(
-            "1D close above EMA50",
-            "4H EMA20 above EMA50 and 4H close above EMA50",
-            "1H close above EMA50",
-            "BTC 4H close above its EMA50",
-            "Within the last 3 bars, a 1H low came within 0.3% of the 1H EMA20",
-            "1H close back above EMA20",
-            "1H RSI dipped below 45 in the last 6 bars and now crosses back above 50",
-            "1H volume at least its 20-bar average",
+            "1D close di atas EMA50",
+            "4H EMA20 di atas EMA50 dan 4H close di atas EMA50",
+            "1H close di atas EMA50",
+            "BTC 4H close di atas EMA50",
+            "Dalam 3 candle terakhir, low 1H sempat mendekati EMA20 1H (jarak ≤ 0,3%)",
+            "1H close kembali di atas EMA20",
+            "RSI 1H sempat di bawah 45 dalam 6 candle terakhir dan sekarang naik lagi melewati 50",
+            "Volume 1H minimal rata-rata 20 candle",
         ),
         params={
             "touch_band": 0.003,
@@ -360,13 +361,13 @@ class MeanReversionV1(Strategy):
         key="mean_reversion",
         name="Mean reversion (1H)",
         version="1.0.0",
-        description="In a daily uptrend, buy a sharp short-term drop on 1H (very low RSI(2), close under the "
-        "lower Bollinger band) and sell into the bounce within a day.",
+        description="Saat uptrend harian, beli penurunan tajam jangka pendek di 1H (RSI(2) sangat rendah, "
+        "close di bawah Bollinger band bawah) lalu jual saat memantul, dalam sehari.",
         rules=(
-            "1D close above EMA50 (long-term uptrend)",
-            "1H close above its EMA200 (not a collapse)",
-            "1H RSI(2) below 10",
-            "1H close below the lower Bollinger band (20, 2)",
+            "1D close di atas EMA50 (uptrend jangka panjang)",
+            "1H close di atas EMA200 (bukan sedang ambruk)",
+            "RSI(2) 1H di bawah 10",
+            "1H close di bawah Bollinger band bawah (20, 2)",
         ),
         params={"rsi2_max": 10, "bb_period": 20, "bb_k": 2.0},
         entry_timeframe=Timeframe.H1,
@@ -401,11 +402,11 @@ class _CandleBase(Strategy):
 class CandleV1(_CandleBase):
     spec = StrategySpec(
         key="candle",
-        name="Candle pattern (alone)",
+        name="Pola candle (tanpa filter)",
         version="1.0.0",
-        description="Buy on any bullish 1H candle pattern with no other filter. Mainly a baseline: it shows "
-        "whether the patterns carry information by themselves. Stop just below the pattern's low.",
-        rules=("A bullish pattern closes on 1H: engulfing, hammer, morning star or inside-bar breakout",),
+        description="Beli di setiap pola candle bullish 1H tanpa filter lain. Terutama sebagai pembanding: "
+        "menunjukkan apakah polanya sendiri punya informasi. Stop tepat di bawah low pola.",
+        rules=("Pola bullish close di 1H: engulfing, hammer, morning star atau inside-bar breakout",),
         params={},
         entry_timeframe=Timeframe.H1,
         default_preset="structure",
@@ -418,17 +419,17 @@ class CandleV1(_CandleBase):
 class CandleTrendV1(_CandleBase):
     spec = StrategySpec(
         key="candle_trend",
-        name="Candle pattern in an uptrend",
+        name="Pola candle saat uptrend",
         version="1.0.0",
-        description="A bullish 1H candle pattern only where it should matter: in a 1D/4H uptrend, after a "
-        "dip to the 1H EMA20 or EMA50, with normal or higher volume. Stop just below the pattern's low.",
+        description="Pola candle bullish 1H hanya di tempat yang masuk akal: di uptrend 1D/4H, setelah "
+        "koreksi ke EMA20 atau EMA50 1H, dengan volume normal atau lebih. Stop tepat di bawah low pola.",
         rules=(
             "1D close above EMA50",
             "4H EMA20 above EMA50 and 4H close above EMA50",
             "BTC 4H close above its EMA50",
-            "A bullish pattern closes on 1H: engulfing, hammer, morning star or inside-bar breakout",
-            "Within the last 3 bars, a 1H low came within 0.5% of the 1H EMA20 or EMA50",
-            "1H volume at least its 20-bar average",
+            "Pola bullish close di 1H: engulfing, hammer, morning star atau inside-bar breakout",
+            "Dalam 3 candle terakhir, low 1H sempat mendekati EMA20 atau EMA50 1H (jarak ≤ 0,5%)",
+            "Volume 1H minimal rata-rata 20 candle",
         ),
         params={"touch_band": 0.005, "touch_bars": 3, "min_volume": 1.0},
         entry_timeframe=Timeframe.H1,
@@ -479,17 +480,17 @@ class PullbackH1ShortV1(_ShortBase):
         key="pullback_1h_short",
         name="Trend pullback short (1H)",
         version="1.0.0",
-        description="Futures only. Sell a 1H bounce to EMA20 inside a 1D/4H downtrend once 1H momentum turns "
-        "back down; the mirror image of Trend pullback (1H). Stop above, ATR-based.",
+        description="Khusus futures. Short saat harga 1H memantul ke EMA20 di dalam downtrend 1D/4H, begitu "
+        "momentum 1H berbalik turun; kebalikan dari Trend pullback (1H). Stop di atas, berbasis ATR.",
         rules=(
-            "1D close below EMA50",
-            "4H EMA20 below EMA50 and 4H close below EMA50",
-            "1H close below EMA50",
-            "BTC 4H close below its EMA50",
-            "Within the last 3 bars, a 1H high came within 0.3% of the 1H EMA20",
-            "1H close back below EMA20",
-            "1H RSI rose above 55 in the last 6 bars and now crosses back below 50",
-            "1H volume at least its 20-bar average",
+            "1D close di bawah EMA50",
+            "4H EMA20 di bawah EMA50 dan 4H close di bawah EMA50",
+            "1H close di bawah EMA50",
+            "BTC 4H close di bawah EMA50",
+            "Dalam 3 candle terakhir, high 1H sempat mendekati EMA20 1H (jarak ≤ 0,3%)",
+            "1H close kembali di bawah EMA20",
+            "RSI 1H sempat di atas 55 dalam 6 candle terakhir dan sekarang turun lagi melewati 50",
+            "Volume 1H minimal rata-rata 20 candle",
         ),
         params={
             "touch_band": 0.003,
@@ -527,13 +528,13 @@ class MeanReversionShortV1(_ShortBase):
         key="mean_reversion_short",
         name="Mean reversion short (1H)",
         version="1.0.0",
-        description="Futures only. In a daily downtrend, sell a sharp short-term spike on 1H (very high "
-        "RSI(2), close above the upper Bollinger band) and buy back into the drop within a day.",
+        description="Khusus futures. Saat downtrend harian, short lonjakan tajam jangka pendek di 1H (RSI(2) "
+        "sangat tinggi, close di atas Bollinger band atas) lalu tutup saat turun lagi, dalam sehari.",
         rules=(
-            "1D close below EMA50 (long-term downtrend)",
-            "1H close below its EMA200 (not a breakout into a new uptrend)",
-            "1H RSI(2) above 90",
-            "1H close above the upper Bollinger band (20, 2)",
+            "1D close di bawah EMA50 (downtrend jangka panjang)",
+            "1H close di bawah EMA200 (bukan awal uptrend baru)",
+            "RSI(2) 1H di atas 90",
+            "1H close di atas Bollinger band atas (20, 2)",
         ),
         params={"rsi2_min": 90, "bb_period": 20, "bb_k": 2.0},
         entry_timeframe=Timeframe.H1,
@@ -603,25 +604,25 @@ class _Breakout(Strategy):
 
 
 def _trend_spec(key: str, name: str, tf: Timeframe, n: int, side: str) -> StrategySpec:
-    span = {Timeframe.H4: f"{n} 4H bars ({n * 4 // 24} days)", Timeframe.D1: f"{n} days"}[tf]
+    span = {Timeframe.H4: f"{n} candle 4H ({n * 4 // 24} hari)", Timeframe.D1: f"{n} hari"}[tf]
     long = side == "long"
     return StrategySpec(
         key=key,
         name=name,
         version="1.0.0",
         description=(
-            ("" if long else "Futures only. ")
-            + f"Trend following: {'buy' if long else 'sell short'} when the {tf.value.upper()} close "
-            f"breaks the {'highest high' if long else 'lowest low'} of the previous {span}, with the daily "
-            "trend and BTC "
-            f"{'up' if long else 'down'}. No fixed target: a stop trailing a multiple of ATR behind the best "
-            "price lets winners run for days to weeks."
+            ("" if long else "Khusus futures. ")
+            + f"Ikut tren: {'beli' if long else 'short'} saat close {tf.value.upper()} "
+            f"{'menembus high tertinggi' if long else 'menjebol low terendah'} {span} sebelumnya, "
+            f"dengan tren harian dan BTC sedang {'naik' if long else 'turun'}. Tanpa target tetap: stop "
+            "mengikuti beberapa kali ATR di belakang harga terbaik, jadi trade yang menang bisa jalan "
+            "berhari-hari sampai berminggu-minggu."
         ),
         rules=(
-            f"1D close {'above' if long else 'below'} EMA50",
-            f"{tf.value.upper()} close {'above the highest high' if long else 'below the lowest low'} of the "
-            f"previous {span}",
-            f"BTC 4H close {'above' if long else 'below'} its EMA50",
+            f"1D close {'di atas' if long else 'di bawah'} EMA50",
+            f"Close {tf.value.upper()} {'di atas high tertinggi' if long else 'di bawah low terendah'} "
+            f"{span} sebelumnya",
+            f"BTC 4H close {'di atas' if long else 'di bawah'} EMA50",
         ),
         params={"breakout_bars": n},
         entry_timeframe=tf,

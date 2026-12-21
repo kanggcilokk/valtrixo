@@ -19,7 +19,8 @@ interface LiveState {
   forming: FormingCandle | null;
 }
 
-const STREAM_TEXT = { off: "Polling every 5 s", connecting: "Connecting", live: "Live", retrying: "Reconnecting" };
+const FRESH: Record<string, string> = { ok: "terbaru", stale: "telat", missing: "hilang", incomplete: "tidak lengkap" };
+const STREAM_TEXT = { off: "Update tiap 5 dtk", connecting: "Menyambung", live: "Live", retrying: "Menyambung ulang" };
 
 export function AnalysisView() {
   const params = useSearchParams();
@@ -84,7 +85,7 @@ export function AnalysisView() {
 
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3 pb-4">
         <label className="flex items-center gap-3">
-          <span className="text-muted">Asset</span>
+          <span className="text-muted">Koin</span>
           <select
             value={symbol}
             onChange={(e) => select({ symbol: e.target.value })}
@@ -122,11 +123,11 @@ export function AnalysisView() {
             bars.length ? (
               <CandleChart bars={bars} precision={precision} resetKey={`${key}|${restData ? 1 : 0}`} />
             ) : (
-              <p className="p-6 text-muted">No closed {tf} candles stored for {symbol} yet.</p>
+              <p className="p-6 text-muted">Belum ada candle {tf} yang tersimpan untuk {symbol}.</p>
             )
           ) : (
             <div className="p-6">
-              <Loading label="Loading candles" />
+              <Loading label="Memuat candle" />
             </div>
           )}
         </div>
@@ -134,23 +135,23 @@ export function AnalysisView() {
         <aside className="space-y-8">
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3 xl:grid-cols-1">
             <div>
-              <dt className="text-muted">Last price</dt>
+              <dt className="text-muted">Harga terakhir</dt>
               <dd className="num text-lg">{price(ticker?.last_price)}</dd>
             </div>
             <div>
-              <dt className="text-muted">24h change</dt>
+              <dt className="text-muted">Perubahan 24 jam</dt>
               <dd className={`num ${dir === "up" ? "text-up" : dir === "down" ? "text-down" : ""}`}>
                 {percent(ticker?.price_change_pct_24h)}
               </dd>
             </div>
             <div>
-              <dt className="text-muted">24h range</dt>
+              <dt className="text-muted">Rentang 24 jam</dt>
               <dd className="num">
-                {price(ticker?.low_24h)} to {price(ticker?.high_24h)}
+                {price(ticker?.low_24h)} – {price(ticker?.high_24h)}
               </dd>
             </div>
             <div>
-              <dt className="text-muted">24h volume</dt>
+              <dt className="text-muted">Volume 24 jam</dt>
               <dd className="num">{compactNumber(ticker?.quote_volume_24h)} USDT</dd>
             </div>
             <div>
@@ -160,32 +161,34 @@ export function AnalysisView() {
           </dl>
 
           <div className="border-t border-rule pt-4">
-            <h2 className="heading pb-2">{tf} data</h2>
+            <h2 className="heading pb-2">Data {tf}</h2>
             <dl className="space-y-2">
               <div className="flex justify-between gap-3">
-                <dt className="text-muted">Freshness</dt>
-                <dd className={restData?.data_status === "ok" ? "" : "text-brass"}>{restData?.data_status ?? "—"}</dd>
+                <dt className="text-muted">Kesegaran</dt>
+                <dd className={restData?.data_status === "ok" ? "" : "text-brass"}>
+                  {restData ? (FRESH[restData.data_status] ?? restData.data_status) : "—"}
+                </dd>
               </div>
               <div className="flex justify-between gap-3">
-                <dt className="text-muted">Last closed</dt>
+                <dt className="text-muted">Candle tutup terakhir</dt>
                 <dd className="num">{utcTime(lastCandle?.open_time)}</dd>
               </div>
               <div className="flex justify-between gap-3">
-                <dt className="text-muted">Source</dt>
-                <dd>{lastCandle ? (lastCandle.source === "aggregated" ? "built from 1m, awaiting check" : "Binance kline") : "—"}</dd>
+                <dt className="text-muted">Sumber</dt>
+                <dd>{lastCandle ? (lastCandle.source === "aggregated" ? "dari candle 1m, menunggu cek" : "kline Binance") : "—"}</dd>
               </div>
             </dl>
             {forming?.is_partial ? (
               <p className="mt-3 text-xs text-brass">
-                The forming candle is missing earlier minutes; it is shown faded and is never used for signals.
+                Candle yang sedang berjalan kehilangan beberapa menit awal; ditampilkan pudar dan tidak pernah dipakai untuk sinyal.
               </p>
             ) : null}
           </div>
 
           <p className="border-t border-rule pt-4 text-muted">
-            Strategy signals for this pair, with their full history, are on{" "}
-            <Link href="/signals" className="underline decoration-faint underline-offset-4 hover:decoration-paper">
-              Trading signals
+            Sinyal strategi untuk pair ini, lengkap dengan riwayatnya, ada di{" "}
+            <Link href="/" className="underline decoration-faint underline-offset-4 hover:decoration-paper">
+              Trading › Sinyal
             </Link>
             .
           </p>

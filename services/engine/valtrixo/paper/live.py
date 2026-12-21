@@ -447,7 +447,7 @@ class SignalEngine:
                 "btc_with_trade": (feats.get("btc_h4_close", 0) - feats.get("btc_h4_ema50", 0)) * side > 0,
             },
             indicator_snapshot=snapshot,
-            explanation="; ".join(sig.reasons(i)) or "All rules passed.",
+            explanation="; ".join(sig.reasons(i)) or "Semua aturan terpenuhi.",
             invalidation={"stop": stop, "max_hold_hours": plan.max_hold_hours},
             data_as_of=ms_to_datetime(bar + BAR_MS),
             # the time limit; never before now (the table requires expires_at > created_at)
@@ -467,8 +467,8 @@ class SignalEngine:
             "ACTIVE",
             bar + BAR_MS,
             price,
-            f"All rules of {strategy.spec.name} passed on the closed "
-            f"{strategy.spec.entry_timeframe.value} candle",
+            f"Semua aturan {strategy.spec.name} terpenuhi di candle "
+            f"{strategy.spec.entry_timeframe.value} yang sudah tutup",
         )
         return row
 
@@ -636,7 +636,7 @@ class SignalEngine:
                         signal,
                         run.bar + BAR_MS,
                         None,
-                        "No candle arrived to enter on; signal expired",
+                        "Tidak ada candle untuk entry; sinyal kedaluwarsa",
                     )
                     summary["closed"] += 1
                 continue
@@ -657,7 +657,7 @@ class SignalEngine:
                             signal,
                             t,
                             o,
-                            "The candle after the signal is missing (data gap); no entry",
+                            "Candle setelah sinyal tidak ada (data bolong); tidak entry",
                         )
                         summary["closed"] += 1
                         break
@@ -672,7 +672,7 @@ class SignalEngine:
                         run.alerts.append(
                             (
                                 "exit",
-                                f"<b>{esc(asset.symbol)}</b> {word}entered at {_px(pos.entry_price)} "
+                                f"<b>{esc(asset.symbol)}</b> {word}masuk di {_px(pos.entry_price)} "
                                 f"(stop {_px(pos.stop)}).",
                             )
                         )
@@ -688,17 +688,17 @@ class SignalEngine:
                             new,
                             t,
                             fill.price,
-                            f"{new} filled at {_px(fill.price)}",
+                            f"{new} terisi di {_px(fill.price)}",
                         )
                         signal.state = new
                         if notify and reason is None:
                             run.alerts.append(
                                 (
                                     "exit",
-                                    f"<b>{esc(asset.symbol)}</b> {new} hit at {_px(fill.price)} "
+                                    f"<b>{esc(asset.symbol)}</b> {new} tercapai di {_px(fill.price)} "
                                     f"({side * (fill.price / pos.entry_price - 1) * 100:+.2f}%)."
                                     + (
-                                        " Stop moved to entry."
+                                        " Stop dipindah ke entry."
                                         if new == "TP1" and plan.breakeven_after_tp1
                                         else ""
                                     ),
@@ -712,7 +712,7 @@ class SignalEngine:
                         run.alerts.append(
                             (
                                 "exit",
-                                f"<b>{esc(asset.symbol)}</b> {word}closed ({esc(_reason_words(reason))}) at "
+                                f"<b>{esc(asset.symbol)}</b> {word}ditutup ({esc(_reason_words(reason))}) di "
                                 f"{_px(tr.exit_price)}: {tr.pnl_pct:+.2f}% ({tr.r_multiple:+.2f}R).",
                             )
                         )
@@ -761,7 +761,7 @@ class SignalEngine:
         levels = plan.levels(entry, atr=snap.get("atr"), structure_stop=snap.get("structure_stop"), side=side)
         if levels is None:
             self._expire(
-                session, signal, t, o, "At the entry price the stop could not be placed sensibly; no entry"
+                session, signal, t, o, "Di harga entry, stop tidak bisa dipasang dengan wajar; tidak entry"
             )
             return None
         stop, targets = levels
@@ -769,7 +769,7 @@ class SignalEngine:
             run, asset, signal.market, side, entry, stop, targets, PortfolioState(), live_limits=False
         )
         if not sized or Decimal(sized["quantity"]) <= 0:
-            self._expire(session, signal, t, o, "Position size rounds to zero; no entry")
+            self._expire(session, signal, t, o, "Ukuran posisi jadi nol; tidak entry")
             return None
         qty = float(sized["quantity"])
         pos = open_position(
@@ -803,7 +803,7 @@ class SignalEngine:
             "TRIGGERED",
             t,
             entry,
-            f"Paper {'buy' if side > 0 else 'sell'} at the open {_px(o)} with costs = {_px(entry)}",
+            f"Paper {'beli' if side > 0 else 'short'} di open {_px(o)}, termasuk biaya = {_px(entry)}",
         )
         signal.state = "TRIGGERED"
         if live is None or live.paper_trading:
@@ -824,7 +824,7 @@ class SignalEngine:
                     "take_profit": _f(targets[0]) if targets else None,
                     "fees": _f(pos.entry_fee, 8) or Decimal(0),
                     "setup": (strategy.spec.name if strategy else signal.setup_key.split(":")[0])[:80],
-                    "notes": "Opened automatically by the signal engine (paper trade).",
+                    "notes": "Dibuka otomatis oleh mesin sinyal (paper trade).",
                     "tags": ["auto-paper"],
                 },
             )
@@ -841,7 +841,7 @@ class SignalEngine:
             final,
             t,
             tr.exit_price,
-            f"Closed: {_reason_words(reason)} at {_px(tr.exit_price)} ({tr.r_multiple:+.2f}R)",
+            f"Ditutup: {_reason_words(reason)} di {_px(tr.exit_price)} ({tr.r_multiple:+.2f}R)",
         )
         signal.state = final
         signal.position = pos.to_state() | {"last_bar": t}
@@ -895,14 +895,14 @@ class SignalEngine:
         side = 1 if signal.side == "long" else -1
         price = float(signal.current_price) if signal.current_price else 0.0
         title = (
-            f"{'LONG' if side > 0 else 'SHORT'} signal (futures): {esc(symbol)}"
+            f"Sinyal {'LONG' if side > 0 else 'SHORT'} (futures): {esc(symbol)}"
             if futures
-            else f"BUY signal: {esc(symbol)}"
+            else f"Sinyal BUY: {esc(symbol)}"
         )
         lines = [
             f"<b>{title}</b>",
             f"{esc(strategy.spec.name)} v{esc(strategy.spec.version)}",
-            f"Entry: market at the next open (about {_px(price)}{', mark price' if futures else ''})",
+            f"Entry: market di open berikutnya (sekitar {_px(price)}{', mark price' if futures else ''})",
         ]
         if signal.stop_loss and price:
             stop = float(signal.stop_loss)
@@ -910,30 +910,30 @@ class SignalEngine:
         for n, tp in enumerate((signal.tp1, signal.tp2, signal.tp3), 1):
             if tp is not None and n <= len(plan.take_profits) and price:
                 frac = plan.take_profits[n - 1].fraction * 100
-                word = "sell" if side > 0 else "close"
+                word = "jual" if side > 0 else "tutup"
                 lines.append(f"TP{n}: {_px(float(tp))} ({_pct(float(tp), price)}, {word} {frac:g}%)")
         s = signal.sizing or {}
         if futures and s.get("leverage"):
             lines.append(
                 f"Leverage: {s['leverage']}x isolated · margin {s['margin']} USDT · "
-                f"liquidation ≈ {_px(float(s['liquidation_price']))}"
+                f"likuidasi ≈ {_px(float(s['liquidation_price']))}"
             )
         if s.get("quantity"):
-            note = " (nominal 1,000 USDT capital)" if s.get("nominal_capital") else ""
+            note = " (dari modal contoh 1.000 USDT)" if s.get("nominal_capital") else ""
             lines.append(
-                f"Size at your risk: {s['quantity']} (~{s['notional']} USDT, "
-                f"risk {s['risk_amount']} USDT){note}"
+                f"Ukuran posisi: {s['quantity']} (~{s['notional']} USDT, "
+                f"risiko {s['risk_amount']} USDT){note}"
             )
             if s.get("status") == "blocked":
-                lines.append("Your limits would block this trade: " + esc("; ".join(s.get("reasons", []))))
+                lines.append("Batas risikomu akan menolak trade ini: " + esc("; ".join(s.get("reasons", []))))
         if futures and s.get("funding_rate") is not None:
             rate = float(s["funding_rate"])
-            who = "longs pay" if rate > 0 else "shorts pay" if rate < 0 else "nobody pays"
-            lines.append(f"Funding now: {rate * 100:.4f}% per settlement ({who})")
-        lines.append(f"Hold at most {plan.max_hold_hours:g} h")
-        lines.append("Why: " + esc(signal.explanation)[:600])
+            who = "long bayar" if rate > 0 else "short bayar" if rate < 0 else "tidak ada yang bayar"
+            lines.append(f"Funding sekarang: {rate * 100:.4f}% per settlement ({who})")
+        lines.append(f"Tahan maksimal {plan.max_hold_hours:g} jam")
+        lines.append("Alasan: " + esc(signal.explanation)[:600])
         if live.paper_trading:
-            lines.append("A paper trade opens at the next candle.")
+            lines.append("Paper trade dibuka di candle berikutnya.")
         return "\n".join(lines)
 
     async def alert(self, text: str, kind: str = "signal") -> bool:
@@ -967,13 +967,13 @@ class SignalEngine:
                 if sig is not None:
                     sig.ai_prediction_id = pred.id
                 text = (
-                    f"<b>AI on {esc(symbol)}</b> ({esc(pred.model)}): {esc(pred.action)} "
+                    f"<b>AI soal {esc(symbol)}</b> ({esc(pred.model)}): {esc(pred.action)} "
                     f"{pred.confidence}/100. {esc(pred.summary or '')}"[:900]
                 )
             await self.alert(text)
         except Exception as exc:
             log.warning("signals.ai_failed", extra=ctx(symbol=symbol, error=str(exc)))
-            await self.alert(f"AI second opinion on {esc(symbol)} failed: {esc(str(exc))[:200]}")
+            await self.alert(f"Pendapat AI untuk {esc(symbol)} gagal: {esc(str(exc))[:200]}")
         finally:
             await client.aclose()
 
@@ -981,9 +981,9 @@ class SignalEngine:
 def _reason_words(reason: str) -> str:
     return {
         "stop": "stop loss",
-        "breakeven": "stop at entry after TP1",
+        "breakeven": "stop di entry setelah TP1",
         "trail": "trailing stop",
-        "time": "time limit",
+        "time": "batas waktu",
         "tp1": "TP1",
         "tp2": "TP2",
         "tp3": "TP3",

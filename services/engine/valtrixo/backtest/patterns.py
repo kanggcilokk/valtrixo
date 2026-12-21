@@ -18,7 +18,7 @@ from valtrixo.signals import candles
 from valtrixo.signals.bars import Bars
 from valtrixo.signals.strategies import context_features
 
-BASELINE = "every hour (baseline)"
+BASELINE = "setiap jam (pembanding)"
 
 
 def barrier_outcome(
@@ -121,10 +121,10 @@ def pattern_report(
         "patterns_found": patterns,
         "rows": rows,
         "how_to_read": (
-            f"Entry at the next 15m open after the 1H pattern closes; +{barrier * 100:g}% or "
-            f"-{barrier * 100:g}% within {horizon_hours:g} hours decides the outcome (loss first if both "
-            "in one bar). A pattern only carries information if it reaches the upper barrier first clearly "
-            "more often than the baseline, over hundreds of cases, and its average result after costs is "
-            "above zero."
+            f"Entry di open 15m berikutnya setelah pola 1H close; +{barrier * 100:g}% atau "
+            f"-{barrier * 100:g}% dalam {horizon_hours:g} jam menentukan hasilnya (dianggap rugi kalau "
+            "keduanya terjadi di satu candle). Pola baru berarti kalau lebih sering kena batas atas "
+            "duluan dibanding pembanding, dari ratusan kasus, dan rata-rata hasilnya setelah biaya di "
+            "atas nol."
         ),
     }

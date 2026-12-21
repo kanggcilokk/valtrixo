@@ -95,21 +95,21 @@ def test_accepted_buy_is_sized() -> None:
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        ({"entry": 101.5}, "above the current price"),
-        ({"entry": 97.0, "stop_loss": 95.0}, "below the current price"),
-        ({"stop_loss": 101.0}, "not below the entry"),
-        ({"stop_loss": 100.0}, "only"),
-        ({"stop_loss": 70.0}, "the limit is 20%"),
+        ({"entry": 101.5}, "di atas harga sekarang"),
+        ({"entry": 97.0, "stop_loss": 95.0}, "di bawah harga sekarang"),
+        ({"stop_loss": 101.0}, "tidak di bawah entry"),
+        ({"stop_loss": 100.0}, "cuma"),
+        ({"stop_loss": 70.0}, "batasnya 20%"),
         (
             {"take_profits": [{"price": 115, "sell_percent": 50}, {"price": 109, "sell_percent": 50}]},
-            "ascending",
+            "urut naik",
         ),
         (
             {"take_profits": [{"price": 109, "sell_percent": 80}, {"price": 115, "sell_percent": 40}]},
-            "at most 100%",
+            "maksimal 100%",
         ),
-        ({"take_profits": []}, "without a take-profit"),
-        ({"max_hold_hours": 300}, "Holding time"),
+        ({"take_profits": []}, "tanpa take profit"),
+        ({"max_hold_hours": 300}, "Lama tahan"),
         ({"take_profits": [{"price": 101, "sell_percent": 100}]}, "Risk/reward"),
     ],
 )
@@ -123,7 +123,7 @@ def test_wait_and_missing_capital() -> None:
     assert (
         check(answer(action="WAIT", entry=0, stop_loss=0, take_profits=[], max_hold_hours=0)).status == "wait"
     )
-    assert "trading capital" in check(answer(), capital=0).reasons[0]
+    assert "modal trading" in check(answer(), capital=0).reasons[0]
 
 
 # ------------------------------------------------------------------------------------------ scoring
@@ -167,7 +167,7 @@ def test_context_freshness_and_content() -> None:
     frames = frames_from_15m(m15)
     now = int(m15.open_time[-1]) + M15 + 60_000
     assert check_fresh(frames, now) == []
-    assert any("out of date" in p for p in check_fresh(frames, now + 2 * HOUR_MS))
+    assert any("sudah telat" in p for p in check_fresh(frames, now + 2 * HOUR_MS))
     ctx = build_context(
         "ETHUSDT",
         frames,
@@ -186,7 +186,7 @@ def test_context_freshness_and_content() -> None:
     assert "Bahasa Indonesia" in system_prompt("id") and "English" in system_prompt("en")
     assert len(user_prompt(ctx)) < 40_000
     frames.pop(Timeframe.D1)
-    assert "1d: no closed candles stored" in check_fresh(frames, now)
+    assert "1d: belum ada candle tutup yang tersimpan" in check_fresh(frames, now)
     assert np.isfinite(ctx["current_price"])
 
 

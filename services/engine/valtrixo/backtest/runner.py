@@ -42,24 +42,25 @@ class BacktestRequest:
     def validate(self) -> None:
         strategy = get_strategy(self.strategy)
         if self.market not in ("spot", "futures"):
-            raise ValueError("market must be spot or futures")
+            raise ValueError("market harus spot atau futures")
         if strategy.spec.side == "short" and self.market != "futures":
-            raise ValueError(f"{strategy.spec.name} is a short strategy; test it on the futures market")
+            raise ValueError(f"{strategy.spec.name} adalah strategi short; tes di market futures")
         if self.mode not in MODES:
-            raise ValueError(f"mode must be one of {', '.join(MODES)}")
+            raise ValueError(f"metode harus salah satu dari {', '.join(MODES)}")
         if not self.symbols:
-            raise ValueError("choose at least one symbol")
+            raise ValueError("pilih minimal satu pair")
         if len(self.symbols) > 60:
-            raise ValueError("at most 60 symbols per backtest")
+            raise ValueError("maksimal 60 pair per backtest")
         if any(not s.isalnum() or not s.endswith("USDT") or s != s.upper() for s in self.symbols):
-            raise ValueError("symbols must be Binance Spot USDT pairs such as BTCUSDT")
+            raise ValueError("pair harus pair USDT Binance, misalnya BTCUSDT")
         if self.end < self.start:
-            raise ValueError("the end date must not be before the start date")
+            raise ValueError("tanggal akhir tidak boleh sebelum tanggal mulai")
         if (self.end - self.start).days > 3 * 366:
-            raise ValueError("a backtest can cover at most three years")
+            raise ValueError("backtest maksimal tiga tahun")
         if self.exit_plan is None and self.preset not in (*PRESETS, "default"):
             raise ValueError(
-                f"unknown preset; use one of {', '.join(PRESETS)}, default or a custom exit plan"
+                f"preset tidak dikenal; pakai salah satu dari {', '.join(PRESETS)}, default atau "
+                "exit plan custom"
             )
         self.plan()
         self.config()
@@ -100,7 +101,7 @@ class BacktestRequest:
         }
         unknown = set(self.risk) - allowed
         if unknown:
-            raise ValueError(f"unknown settings: {', '.join(sorted(unknown))}")
+            raise ValueError(f"setelan tidak dikenal: {', '.join(sorted(unknown))}")
         kwargs: dict[str, Any] = {
             k: (int(v) if k in ("max_open_positions", "cooldown_bars", "max_leverage") else float(v))
             for k, v in self.risk.items()
@@ -178,7 +179,7 @@ def execute(
     futures = req.market == "futures"
     funding: dict[str, tuple[Any, Any]] = {}
     for sym in dict.fromkeys([*req.symbols, REGIME_SYMBOL]):
-        say(f"Loading {sym} {'futures ' if futures else ''}15m from {load_from} to {req.end}")
+        say(f"Memuat {sym} {'futures ' if futures else ''}15m dari {load_from} sampai {req.end}")
         bars, report = archive.load(sym, ENTRY_TF, load_from, req.end, today=today, market=req.market)
         reports.append(report)
         if len(bars) == 0:
@@ -192,27 +193,27 @@ def execute(
     traded = {s: f for s, f in data.items() if s in req.symbols}
     notes: list[str] = []
     if btc is None:
-        notes.append("No BTCUSDT data, so the BTC market filter was off for this run.")
+        notes.append("Tidak ada data BTCUSDT, jadi filter pasar BTC tidak aktif di tes ini.")
     no_data = [s for s in req.symbols if s not in traded]
     if no_data:
-        notes.append(f"No archive data for {', '.join(no_data)} in this period; they were skipped.")
+        notes.append(f"Tidak ada data arsip untuk {', '.join(no_data)} di periode ini; pair itu dilewati.")
     if not traded:
-        raise ValueError("none of the chosen symbols has data in this period")
+        raise ValueError("tidak ada pair yang punya data di periode ini")
     gaps = sum(r.missing_bars for r in reports if r.symbol in traded)
     if gaps:
-        notes.append(f"{gaps} missing 15m bars across the data; entries next to a gap are skipped.")
+        notes.append(f"{gaps} candle 15m hilang di data; entry di dekat data bolong dilewati.")
     if futures:
         missing_funding = sorted({m for r in reports if r.interval == "fundingRate" for m in r.files_missing})
         notes.append(
-            "Futures: USDT-M perpetual prices, taker fee on market orders and stops, maker fee on targets, "
-            "funding paid or received at each settlement."
+            "Futures: harga perpetual USDT-M, taker fee untuk market order dan stop, maker fee untuk target, "
+            "funding dibayar atau diterima di setiap settlement."
         )
         if missing_funding:
             notes.append(
-                f"{len(missing_funding)} monthly funding files are not published yet (usually the current "
-                "month); no funding was charged for those days."
+                f"{len(missing_funding)} file funding bulanan belum terbit (biasanya bulan berjalan); "
+                "funding untuk hari-hari itu tidak dihitung."
             )
-    say(f"Running {req.mode} on {len(traded)} symbols")
+    say(f"Menjalankan {req.mode} di {len(traded)} pair")
     config = req.config()
     if futures:
         config = replace(config, funding_events=funding)

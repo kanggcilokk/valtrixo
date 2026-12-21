@@ -140,7 +140,7 @@ async def get_signal(signal_id: int, session: SessionDep, _: ReadRole) -> dict[s
     )
     row = (await session.execute(q)).first()
     if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "signal not found")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "sinyal tidak ditemukan")
     events = (
         (
             await session.execute(
@@ -215,13 +215,13 @@ async def put_live_strategy(
     key: str, body: LiveStrategyIn, session: SessionDep, r: ReadRole, _: WriteRole
 ) -> dict[str, Any]:
     if key not in STRATEGIES:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown strategy")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "strategi tidak dikenal")
     rows = await ensure_live_rows(session)
     row = rows[key]
     market = body.market or row.market
     if STRATEGIES[key].spec.side == "short" and market != "futures":
         raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, "short strategies run on the futures market only"
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "strategi short hanya jalan di market futures"
         )
     row.market = market
     if body.exit_plan is not None:
@@ -232,7 +232,7 @@ async def put_live_strategy(
     elif body.preset is not None:
         name = STRATEGIES[key].spec.default_preset if body.preset == "default" else body.preset
         if name not in PRESETS:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"unknown preset {body.preset}")
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"preset {body.preset} tidak dikenal")
         row.exit_plan = PRESETS[name].to_dict()
     row.enabled, row.paper_trading = body.enabled, body.paper_trading
     row.ai_second_opinion, row.alerts = body.ai_second_opinion, body.alerts
@@ -299,7 +299,7 @@ async def put_telegram(
     if body.chat_id is not None:
         row.telegram_chat_id = body.chat_id
     if body.enabled and not row.telegram_token_encrypted:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "save the bot token first")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "simpan token bot dulu")
     row.enabled, row.notify_signals, row.notify_exits = body.enabled, body.notify_signals, body.notify_exits
     await session.commit()
     return await alert_settings(session, settings, r)
@@ -308,7 +308,7 @@ async def put_telegram(
 async def _token(session: SessionDep, settings: Any) -> tuple[AlertSettings, str]:
     row = await _alert_row(session)
     if not row.telegram_token_encrypted:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "save the bot token first")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "simpan token bot dulu")
     try:
         return row, _box(settings).decrypt("telegram", row.telegram_token_encrypted)
     except KeyBoxError as exc:
@@ -327,8 +327,8 @@ async def detect_chat(
     if found is None:
         raise HTTPException(
             status.HTTP_404_NOT_FOUND,
-            "no message found: open your bot in Telegram, send it any "
-            "message (for example /start), then try again",
+            "belum ada pesan: buka bot kamu di Telegram, kirim pesan apa saja "
+            "(misalnya /start), lalu coba lagi",
         )
     row.telegram_chat_id = found[0]
     await session.commit()
@@ -341,10 +341,10 @@ async def test_telegram(
 ) -> dict[str, Any]:
     row, token = await _token(session, settings)
     if not row.telegram_chat_id:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "detect or enter the chat id first")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "cari chat dulu (langkah 2)")
     try:
         await _telegram(request).send(
-            token, row.telegram_chat_id, "Valtrixo test alert: Telegram is connected."
+            token, row.telegram_chat_id, "Tes notifikasi Valtrixo: Telegram sudah terhubung."
         )
     except TelegramError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc

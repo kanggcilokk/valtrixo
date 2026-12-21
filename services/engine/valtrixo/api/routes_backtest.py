@@ -135,7 +135,8 @@ async def queue_backtest(body: BacktestRunIn, session: SessionDep, _: WriteRole)
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     if await brepo.active_job_count(session) >= MAX_ACTIVE_JOBS:
         raise HTTPException(
-            status.HTTP_409_CONFLICT, "three backtests are already queued or running; wait for one"
+            status.HTTP_409_CONFLICT,
+            "sudah ada tiga backtest yang antre atau berjalan; tunggu salah satu selesai",
         )
     strategy_id = await brepo.ensure_strategy(session, get_strategy(req.strategy).spec)
     run = await brepo.create_run(session, req, strategy_id)
@@ -158,7 +159,7 @@ async def backtest_result(
 ) -> dict[str, Any]:
     found = await brepo.get_run(session, run_id)
     if found is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "backtest not found")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "backtest tidak ditemukan")
     run, strategy = found
     trades, total = await brepo.run_trades(session, run_id, trades_limit)
     return _run_summary(run, strategy) | {
@@ -192,6 +193,6 @@ async def backtest_result(
 @router.delete("/backtest/runs/{run_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["backtest"])
 async def delete_backtest(run_id: int, session: SessionDep, _: WriteRole) -> Response:
     if not await brepo.delete_run(session, run_id):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "backtest not found or still running")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "backtest tidak ditemukan atau masih berjalan")
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

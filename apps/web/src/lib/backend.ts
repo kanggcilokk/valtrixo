@@ -92,7 +92,7 @@ export async function backendFetch(
   } catch (err) {
     const message = err instanceof Error ? err.message : "request failed";
     return Response.json(
-      { error: { code: "backend_unreachable", message: `Could not reach the Valtrixo API (${message})` } },
+      { error: { code: "backend_unreachable", message: `API Valtrixo tidak bisa dihubungi (${message})` } },
       { status: 502 },
     );
   }

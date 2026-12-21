@@ -3,29 +3,23 @@
 import Link from "next/link";
 import { useState } from "react";
 
-import { Button, Field, Message } from "@/components/Form";
+import { Button, Message } from "@/components/Form";
 import { PageHeader } from "@/components/PageHeader";
 import { Empty, ErrorNote, Loading } from "@/components/States";
-import { price } from "@/lib/format";
+import { price, when } from "@/lib/format";
 import { apiSend } from "@/lib/send";
 import type { AIModelStats, AIPrediction, AIPredictionList, AIProvider, AISettings, Asset } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 
 const NAMES: Record<AIProvider, string> = { openai: "OpenAI", anthropic: "Claude (Anthropic)" };
-const PLACEHOLDER: Record<AIProvider, string> = { openai: "sk-...", anthropic: "sk-ant-..." };
 const OUTCOMES: Record<string, string> = {
-  open: "Running",
-  tp1: "TP1 hit",
-  stop: "Stopped out",
-  expired: "Time limit",
-  no_entry: "No valid entry",
-  wait_reviewed: "Reviewed",
+  open: "Berjalan",
+  tp1: "TP1 tercapai",
+  stop: "Kena stop loss",
+  expired: "Waktu habis",
+  no_entry: "Tidak ada entry valid",
+  wait_reviewed: "Sudah ditinjau",
 };
-
-function when(iso: string | null): string {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleString(undefined, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
-}
 
 function pct(v: number | string | null | undefined, digits = 2): string {
   if (v === null || v === undefined) return "—";
@@ -38,212 +32,18 @@ function tone(v: number | string | null | undefined): string {
   return Number(v) > 0 ? "text-up" : Number(v) < 0 ? "text-down" : "";
 }
 
-/* ------------------------------------------------------------------------------------ provider keys */
-function ProviderCard({ p, encryptionReady, onSaved }: {
-  p: AISettings["providers"][number];
-  encryptionReady: boolean;
-  onSaved: () => void;
-}) {
-  const [key, setKey] = useState("");
-  const [model, setModel] = useState(p.model ?? p.suggested_models[0] ?? "");
-  const [models, setModels] = useState<string[]>(p.suggested_models);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
-
-  const save = async () => {
-    setMsg(null);
-    if (!p.configured && !key.trim()) return setMsg({ tone: "error", text: "Paste the API key first." });
-    if (!model.trim()) return setMsg({ tone: "error", text: "Choose a model." });
-    setBusy(true);
-    try {
-      await apiSend("PUT", `ai/keys/${p.provider}`, { api_key: key.trim() || null, model: model.trim() });
-      setKey("");
-      setMsg({ tone: "ok", text: "Saved. The key is stored encrypted on your server." });
-      onSaved();
-    } catch (err) {
-      setMsg({ tone: "error", text: err instanceof Error ? err.message : "Could not save." });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const check = async () => {
-    setMsg(null);
-    setBusy(true);
-    try {
-      const res = await apiSend<{ models: string[] }>("POST", `ai/keys/${p.provider}/models`);
-      setModels(res.models);
-      setMsg({ tone: "ok", text: `Key works. ${res.models.length} models available to it.` });
-    } catch (err) {
-      setMsg({ tone: "error", text: err instanceof Error ? err.message : "Check failed." });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const remove = async () => {
-    if (!window.confirm(`Remove the saved ${NAMES[p.provider]} key from the server?`)) return;
-    try {
-      await apiSend("DELETE", `ai/keys/${p.provider}`);
-      onSaved();
-    } catch (err) {
-      setMsg({ tone: "error", text: err instanceof Error ? err.message : "Could not remove." });
-    }
-  };
-
-  return (
-    <form
-      className="space-y-3 border-t border-rule pt-4"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save();
-      }}
-    >
-      <div className="flex items-baseline justify-between gap-3">
-        <h3 className="font-semibold">{NAMES[p.provider]}</h3>
-        <span className={p.configured ? "text-paper" : "text-muted"}>
-          {p.configured ? `Key ••••${p.key_hint}` : "No key saved"}
-        </span>
-      </div>
-      <Field
-        label={p.configured ? "Replace API key (leave empty to keep the current one)" : "API key"}
-        type="password"
-        autoComplete="off"
-        spellCheck={false}
-        placeholder={PLACEHOLDER[p.provider]}
-        value={key}
-        onChange={(e) => setKey(e.target.value)}
-        disabled={!encryptionReady}
-      />
-      <label className="block">
-        <span className="block text-muted">Model</span>
-        <input
-          list={`models-${p.provider}`}
-          value={model}
-          onChange={(e) => setModel(e.target.value)}
-          className="mt-1 w-full rounded-sm border border-rule-strong bg-panel px-2.5 py-1.5 outline-none focus:border-paper"
-          placeholder={p.provider === "openai" ? "Check the key to list your models" : "claude-sonnet-5-5"}
-        />
-        <datalist id={`models-${p.provider}`}>
-          {models.map((m) => (
-            <option key={m} value={m} />
-          ))}
-        </datalist>
-      </label>
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={busy || !encryptionReady}>
-          Save
-        </Button>
-        {p.configured ? (
-          <>
-            <Button variant="quiet" onClick={() => void check()} disabled={busy}>
-              Check key and list models
-            </Button>
-            <Button variant="danger" onClick={() => void remove()} disabled={busy}>
-              Remove key
-            </Button>
-          </>
-        ) : null}
-      </div>
-      {msg ? <Message tone={msg.tone}>{msg.text}</Message> : null}
-    </form>
-  );
-}
-
-function SettingsForm({ s, onSaved }: { s: AISettings; onSaved: () => void }) {
-  const [active, setActive] = useState<AIProvider | "">(s.active_provider ?? "");
-  const [language, setLanguage] = useState(s.language);
-  const [limit, setLimit] = useState(String(s.daily_request_limit));
-  const [tokens, setTokens] = useState(String(s.max_output_tokens));
-  const [msg, setMsg] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
-  const configured = s.providers.filter((p) => p.configured);
-
-  const save = async () => {
-    setMsg(null);
-    try {
-      await apiSend("PUT", "ai/settings", {
-        active_provider: active || null,
-        language,
-        daily_request_limit: Number(limit),
-        max_output_tokens: Number(tokens),
-      });
-      setMsg({ tone: "ok", text: "Saved." });
-      onSaved();
-    } catch (err) {
-      setMsg({ tone: "error", text: err instanceof Error ? err.message : "Could not save." });
-    }
-  };
-
-  return (
-    <form
-      className="space-y-3 border-t border-rule pt-4"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save();
-      }}
-    >
-      <h3 className="font-semibold">Preferences</h3>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="block">
-          <span className="block text-muted">Default AI</span>
-          <select
-            value={active}
-            onChange={(e) => setActive(e.target.value as AIProvider | "")}
-            className="mt-1 w-full rounded-sm border border-rule-strong bg-panel px-2 py-1.5"
-          >
-            <option value="">None</option>
-            {configured.map((p) => (
-              <option key={p.provider} value={p.provider}>
-                {NAMES[p.provider]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="block">
-          <span className="block text-muted">Answer language</span>
-          <select
-            value={language}
-            onChange={(e) => setLanguage(e.target.value as "id" | "en")}
-            className="mt-1 w-full rounded-sm border border-rule-strong bg-panel px-2 py-1.5"
-          >
-            <option value="id">Bahasa Indonesia</option>
-            <option value="en">English</option>
-          </select>
-        </label>
-        <Field
-          label="Requests per day"
-          inputMode="numeric"
-          value={limit}
-          onChange={(e) => setLimit(e.target.value)}
-          hint={`${s.used_today} used today. Each request is billed to your own account.`}
-        />
-        <Field
-          label="Answer length limit"
-          inputMode="numeric"
-          value={tokens}
-          suffix="tokens"
-          onChange={(e) => setTokens(e.target.value)}
-          hint="Reasoning models need room to think; 4000 is a safe start."
-        />
-      </div>
-      <Button type="submit">Save preferences</Button>
-      {msg ? <Message tone={msg.tone}>{msg.text}</Message> : null}
-    </form>
-  );
-}
-
 /* ---------------------------------------------------------------------------------------- results */
 function PredictionCard({ p }: { p: AIPrediction }) {
   const buy = p.action === "BUY";
   const accepted = p.status === "accepted";
   const verdict =
     p.status === "error"
-      ? { text: "Request failed", cls: "border-down" }
+      ? { text: "Request gagal", cls: "border-down" }
       : buy
         ? accepted
-          ? { text: "BUY setup, passed every check", cls: "border-up" }
-          : { text: "BUY suggested, blocked by your rules", cls: "border-brass" }
-        : { text: "WAIT: no trade now", cls: "border-rule-strong" };
+          ? { text: "Setup BUY, lolos semua cek", cls: "border-up" }
+          : { text: "AI bilang BUY, ditolak aturanmu", cls: "border-brass" }
+        : { text: "WAIT: jangan masuk sekarang", cls: "border-rule-strong" };
   const tp = p.sizing?.targets ?? [];
   const journalHref =
     buy && accepted && p.entry && p.stop_loss && p.sizing
@@ -279,7 +79,7 @@ function PredictionCard({ p }: { p: AIPrediction }) {
             <dd className="text-md">{price(p.entry)}</dd>
           </div>
           <div>
-            <dt className="text-muted">Stop</dt>
+            <dt className="text-muted">Stop loss</dt>
             <dd className="text-md text-down">
               {price(p.stop_loss)} <span className="text-sm">({pct(-(p.sizing?.stop_pct ?? 0))})</span>
             </dd>
@@ -287,7 +87,7 @@ function PredictionCard({ p }: { p: AIPrediction }) {
           {tp.map((t, i) => (
             <div key={t.price}>
               <dt className="text-muted">
-                TP{i + 1} · sell {p.take_profits[i]?.sell_percent ?? "—"}%
+                TP{i + 1} · jual {p.take_profits[i]?.sell_percent ?? "—"}%
               </dt>
               <dd className="text-md text-up">
                 {price(t.price)} <span className="text-sm">({pct(t.pct)}, 1:{t.risk_reward})</span>
@@ -295,17 +95,17 @@ function PredictionCard({ p }: { p: AIPrediction }) {
             </div>
           ))}
           <div>
-            <dt className="text-muted">Size for your risk</dt>
+            <dt className="text-muted">Ukuran posisi</dt>
             <dd className="text-md">
-              {p.sizing ? `${p.sizing.quantity} (${p.sizing.risk_amount} USDT at risk)` : "—"}
+              {p.sizing ? `${p.sizing.quantity} (risiko ${p.sizing.risk_amount} USDT)` : "—"}
             </dd>
           </div>
           <div>
-            <dt className="text-muted">Hold at most</dt>
-            <dd className="text-md">{p.max_hold_hours ? `${Number(p.max_hold_hours)} h` : "—"}</dd>
+            <dt className="text-muted">Tahan maksimal</dt>
+            <dd className="text-md">{p.max_hold_hours ? `${Number(p.max_hold_hours)} jam` : "—"}</dd>
           </div>
           <div>
-            <dt className="text-muted">AI confidence</dt>
+            <dt className="text-muted">Keyakinan AI</dt>
             <dd className="text-md">{p.confidence ?? "—"} / 100</dd>
           </div>
         </dl>
@@ -315,7 +115,7 @@ function PredictionCard({ p }: { p: AIPrediction }) {
         <div className="mt-4 grid gap-6 md:grid-cols-2">
           {p.reasons.length ? (
             <div>
-              <h4 className="text-muted">Why</h4>
+              <h4 className="text-muted">Alasan</h4>
               <ul className="mt-1 list-disc space-y-1 pl-5">
                 {p.reasons.map((r) => (
                   <li key={r}>{r}</li>
@@ -325,7 +125,7 @@ function PredictionCard({ p }: { p: AIPrediction }) {
           ) : null}
           {p.risks.length ? (
             <div>
-              <h4 className="text-muted">Risks</h4>
+              <h4 className="text-muted">Risiko</h4>
               <ul className="mt-1 list-disc space-y-1 pl-5">
                 {p.risks.map((r) => (
                   <li key={r}>{r}</li>
@@ -337,18 +137,18 @@ function PredictionCard({ p }: { p: AIPrediction }) {
       ) : null}
       {p.invalidation ? (
         <p className="mt-3">
-          <span className="text-muted">Idea is wrong if: </span>
+          <span className="text-muted">Ide ini salah kalau: </span>
           {p.invalidation}
         </p>
       ) : null}
       {p.check_warnings.length ? <p className="mt-2 text-brass">{p.check_warnings.join(" ")}</p> : null}
       <p className="mt-3 text-xs text-faint">
-        Based on closed candles up to {when(p.data_as_of)} at price {price(p.price_at_request)}.
-        {p.input_tokens ? ` ${p.input_tokens + (p.output_tokens ?? 0)} tokens, ${((p.latency_ms ?? 0) / 1000).toFixed(1)} s.` : ""}
+        Berdasarkan candle yang tutup sampai {when(p.data_as_of)} di harga {price(p.price_at_request)}.
+        {p.input_tokens ? ` ${p.input_tokens + (p.output_tokens ?? 0)} token, ${((p.latency_ms ?? 0) / 1000).toFixed(1)} dtk.` : ""}
       </p>
       {journalHref ? (
         <Link href={journalHref} className="mt-3 inline-block underline decoration-faint underline-offset-4 hover:decoration-paper">
-          I entered this trade: record it in the journal
+          Saya ambil trade ini: catat di jurnal
         </Link>
       ) : null}
     </article>
@@ -372,14 +172,23 @@ function Ask({ settings, onDone }: { settings: AISettings; onDone: (p: AIPredict
       const p = await apiSend<AIPrediction>("POST", "ai/analyze", { symbol, provider: provider || null });
       onDone(p);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "The AI request failed.");
+      setError(err instanceof Error ? err.message : "Request ke AI gagal.");
       onDone(null);
     } finally {
       setBusy(false);
     }
   };
 
-  if (!configured.length) return <Empty>Save an OpenAI or Claude key below to start asking.</Empty>;
+  if (!configured.length)
+    return (
+      <Empty>
+        Belum ada key AI.{" "}
+        <Link href="/settings/ai" className="text-paper underline decoration-faint underline-offset-4">
+          Simpan key OpenAI atau Claude di Pengaturan › AI
+        </Link>
+        .
+      </Empty>
+    );
   return (
     <form
       className="flex flex-wrap items-end gap-3"
@@ -403,7 +212,7 @@ function Ask({ settings, onDone }: { settings: AISettings; onDone: (p: AIPredict
         </select>
       </label>
       <label className="block">
-        <span className="block text-muted">Ask</span>
+        <span className="block text-muted">Tanya ke</span>
         <select
           value={provider}
           onChange={(e) => setProvider(e.target.value as AIProvider)}
@@ -417,9 +226,9 @@ function Ask({ settings, onDone }: { settings: AISettings; onDone: (p: AIPredict
         </select>
       </label>
       <Button type="submit" disabled={busy || !symbol}>
-        {busy ? "Waiting for the AI…" : "Analyse with AI"}
+        {busy ? "Menunggu AI…" : "Analisis dengan AI"}
       </Button>
-      {busy ? <span className="text-muted">This can take up to two minutes.</span> : null}
+      {busy ? <span className="text-muted">Bisa sampai dua menit.</span> : null}
       {error ? (
         <div className="basis-full">
           <Message tone="error">{error}</Message>
@@ -439,14 +248,14 @@ function Track({ stats }: { stats: Record<string, AIModelStats> }) {
       <thead>
         <tr>
           <th>Model</th>
-          <th className="r">Requests</th>
-          <th className="r">BUY passed</th>
-          <th className="r">BUY blocked</th>
+          <th className="r">Request</th>
+          <th className="r">BUY lolos</th>
+          <th className="r">BUY ditolak</th>
           <th className="r">WAIT</th>
-          <th className="r">Resolved</th>
-          <th className="r">TP1 first</th>
-          <th className="r">Avg result</th>
-          <th className="r">Confidence: winners / losers</th>
+          <th className="r">Selesai</th>
+          <th className="r">TP1 duluan</th>
+          <th className="r">Rata-rata hasil</th>
+          <th className="r">Keyakinan: menang / kalah</th>
         </tr>
       </thead>
       <tbody className="num">
@@ -472,22 +281,22 @@ function Track({ stats }: { stats: Record<string, AIModelStats> }) {
 }
 
 function History({ list, onPick }: { list: AIPrediction[]; onPick: (p: AIPrediction) => void }) {
-  if (!list.length) return <Empty>No AI requests yet.</Empty>;
+  if (!list.length) return <Empty>Belum ada request AI.</Empty>;
   return (
     <div className="overflow-x-auto">
       <table className="grid-table">
         <thead>
           <tr>
-            <th>Time</th>
+            <th>Waktu</th>
             <th>Pair</th>
             <th>Model</th>
-            <th>Answer</th>
-            <th className="r">Conf.</th>
+            <th>Jawaban</th>
+            <th className="r">Yakin</th>
             <th className="r">Entry</th>
             <th className="r">Stop</th>
             <th className="r">TP1</th>
-            <th>Outcome</th>
-            <th className="r">Result</th>
+            <th>Akhir</th>
+            <th className="r">Hasil</th>
           </tr>
         </thead>
         <tbody className="num">
@@ -498,10 +307,10 @@ function History({ list, onPick }: { list: AIPrediction[]; onPick: (p: AIPredict
               <td className="text-muted">{p.model}</td>
               <td>
                 {p.status === "error" ? (
-                  <span className="text-down">Failed</span>
+                  <span className="text-down">Gagal</span>
                 ) : p.action === "BUY" ? (
                   <span className={p.status === "accepted" ? "text-up" : "text-brass"}>
-                    BUY{p.status === "rejected" ? " (blocked)" : ""}
+                    BUY{p.status === "rejected" ? " (ditolak)" : ""}
                   </span>
                 ) : (
                   "WAIT"
@@ -530,94 +339,63 @@ export function AIView() {
   const s = settings.data;
 
   return (
-    <div className="space-y-12">
+    <div className="max-w-5xl space-y-12">
       <PageHeader title="AI analyst">
-        <span>Your own OpenAI or Claude key reads the market data and proposes a trade. Your rules decide.</span>
+        <span>
+          AI (pakai key-mu sendiri) membaca data pasar dan mengusulkan trade. Aturanmu yang memutuskan.{" "}
+          <Link href="/settings/ai" className="underline decoration-faint underline-offset-4 hover:text-paper">
+            Atur key AI
+          </Link>
+        </span>
       </PageHeader>
 
       {settings.error ? <ErrorNote message={settings.error} /> : null}
       {settings.loading && !s ? <Loading /> : null}
 
       {s ? (
-        <div className="grid grid-cols-1 gap-12 xl:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]">
-          <div className="min-w-0 space-y-10">
-            <section aria-labelledby="ask-heading">
-              <h2 id="ask-heading" className="heading border-b border-rule pb-2">
-                Ask about a pair
-              </h2>
-              <p className="mt-3 max-w-prose text-muted">
-                The AI receives the last closed candles on 1D, 4H, 1H and 15m, indicator readings and what the
-                rule-based strategies see. Its answer is then checked: entry near the current price, stop below
-                entry, targets above it, and your risk limits. A BUY that fails a check is shown as blocked.
-                Nothing is sent when the market data is stale.
-              </p>
-              <div className="mt-4">
-                <Ask
-                  settings={s}
-                  onDone={(p) => {
-                    setCurrent(p);
-                    history.reload();
-                    settings.reload();
-                  }}
-                />
-              </div>
-              {current ? (
-                <div className="mt-8">
-                  <PredictionCard p={current} />
-                </div>
-              ) : null}
-            </section>
-
-            <section aria-labelledby="track-heading">
-              <h2 id="track-heading" className="heading border-b border-rule pb-2">
-                Track record
-              </h2>
-              <p className="mt-3 max-w-prose text-muted">
-                Every passed BUY is followed on 15m candles from the next open: TP1 first, stop first, or the time
-                limit. WAIT answers show how far price moved up and down in the next 24 hours. This is how you find
-                out whether the AI actually helps; judge it after dozens of answers, not a few.
-              </p>
-              {history.data ? <Track stats={history.data.stats} /> : null}
-              <div className="mt-6">
-                {history.error ? <ErrorNote message={history.error} /> : null}
-                {history.data ? <History list={history.data.predictions} onPick={setCurrent} /> : null}
-              </div>
-            </section>
-          </div>
-
-          <aside
-            aria-labelledby="setup-heading"
-            className={`min-w-0 space-y-6 ${s.providers.some((p) => p.configured) ? "" : "order-first xl:order-none"}`}
-          >
-            <h2 id="setup-heading" className="heading border-b border-rule pb-2">
-              Connect your AI
+        <>
+          <section aria-labelledby="ask-heading">
+            <h2 id="ask-heading" className="heading border-b border-rule pb-2">
+              Tanya soal satu pair
             </h2>
-            {!s.encryption_ready ? (
-              <Message tone="warn">
-                Set <code>AI_KEY_ENCRYPTION_SECRET</code> (32+ random characters) in the API&apos;s environment and
-                restart it. Keys are stored encrypted with it.
-              </Message>
-            ) : (
-              <p className="text-muted">
-                Keys are encrypted on your server and never sent back to the browser. Usage is billed by the
-                provider to your account; the daily limit below caps it.
-              </p>
-            )}
-            {s.providers.map((p) => (
-              <ProviderCard
-                key={`${p.provider}-${p.updated_at ?? "none"}`}
-                p={p}
-                encryptionReady={s.encryption_ready}
-                onSaved={settings.reload}
+            <p className="mt-3 max-w-prose text-muted">
+              AI menerima candle yang sudah tutup di 1D, 4H, 1H dan 15m, nilai indikator, dan apa yang dilihat
+              strategi. Jawabannya lalu dicek: entry dekat harga sekarang, stop di bawah entry, target di atasnya,
+              dan batas risikomu. BUY yang gagal cek ditandai ditolak. Tidak ada yang dikirim kalau data pasar telat.
+            </p>
+            <div className="mt-4">
+              <Ask
+                settings={s}
+                onDone={(p) => {
+                  setCurrent(p);
+                  history.reload();
+                  settings.reload();
+                }}
               />
-            ))}
-            <SettingsForm
-              key={`${s.active_provider}-${s.language}-${s.daily_request_limit}-${s.max_output_tokens}`}
-              s={s}
-              onSaved={settings.reload}
-            />
-          </aside>
-        </div>
+            </div>
+            {current ? (
+              <div className="mt-8">
+                <PredictionCard p={current} />
+              </div>
+            ) : null}
+          </section>
+
+          <section aria-labelledby="track-heading">
+            <h2 id="track-heading" className="heading border-b border-rule pb-2">
+              Rekam jejak
+            </h2>
+            <p className="mt-3 max-w-prose text-muted">
+              Setiap BUY yang lolos diikuti di candle 15m sejak open berikutnya: TP1 duluan, stop duluan, atau
+              waktu habis. Jawaban WAIT menunjukkan seberapa jauh harga naik dan turun dalam 24 jam berikutnya.
+              Nilai AI-nya setelah puluhan jawaban, bukan beberapa.
+            </p>
+            {history.data ? <Track stats={history.data.stats} /> : null}
+            <div className="mt-6">
+              {history.error ? <ErrorNote message={history.error} /> : null}
+              {history.data ? <History list={history.data.predictions} onPick={setCurrent} /> : null}
+            </div>
+          </section>
+        </>
       ) : null}
     </div>
   );

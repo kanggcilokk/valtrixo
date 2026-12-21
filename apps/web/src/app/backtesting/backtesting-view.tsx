@@ -7,6 +7,7 @@ import { EquityChart } from "@/components/EquityChart";
 import { Button, Field, Message } from "@/components/Form";
 import { PageHeader } from "@/components/PageHeader";
 import { Empty, ErrorNote, Loading } from "@/components/States";
+import { day, when } from "@/lib/format";
 import { apiSend } from "@/lib/send";
 import type {
   Asset,
@@ -24,38 +25,39 @@ import type {
 import { useApi } from "@/lib/useApi";
 
 const MODES: Record<string, { label: string; help: string }> = {
-  historical: { label: "Single test", help: "One run with the exit plan below." },
+  historical: { label: "Single test", help: "Satu kali jalan dengan exit plan di bawah. Cuma gambaran masa lalu." },
   grid: {
-    label: "Try many stop/target %",
-    help: "Runs every combination and picks the best. Optimistic: the winner is chosen on the same data.",
+    label: "Coba banyak stop/target",
+    help: "Mencoba semua kombinasi lalu pilih yang terbaik. Terlalu optimis: pemenangnya dipilih dari data yang sama.",
   },
   out_of_sample: {
-    label: "Pick %, then check on unseen data",
-    help: "Chooses the best combination on the first 70% of the period and reports only the last 30%.",
+    label: "Pilih, lalu cek di data baru",
+    help: "Pilih kombinasi terbaik di 70% awal periode, lalu laporkan hasil 30% sisanya saja.",
   },
   walk_forward: {
-    label: "Walk-forward (most honest)",
-    help: "Repeatedly chooses on past slices and trades the next one. Every reported trade used settings picked before it.",
+    label: "Walk-forward (paling jujur)",
+    help: "Berkali-kali memilih setelan dari potongan sebelumnya lalu trading di potongan berikutnya. Setiap trade memakai setelan yang dipilih sebelum trade itu.",
   },
   pattern_report: {
-    label: "Candle pattern report",
-    help: "No trading. Counts every 1H candle pattern and checks how often the price rose by the target before it fell by the same amount, compared with entering at any hour.",
+    label: "Laporan pola candle",
+    help: "Tanpa trading. Menghitung semua pola candle 1H dan seberapa sering harga naik sesuai target sebelum turun sejauh yang sama, dibanding masuk di jam sembarang.",
   },
 };
 const STOP_MODES: Record<StopMode, string> = {
-  pct: "Fixed %",
-  atr: "ATR multiple",
-  structure: "Below the setup's low",
+  pct: "Persen tetap",
+  atr: "Kelipatan ATR",
+  structure: "Di bawah low setup",
 };
 const HOLDOUT_DAYS = 182;
+const RUN_STATUS: Record<string, string> = { queued: "antre", running: "berjalan", completed: "selesai", failed: "gagal" };
 const EXIT_LABELS: Record<string, string> = {
   stop: "Stop loss",
-  breakeven: "Stop at entry after TP1",
+  breakeven: "Stop di entry setelah TP1",
   trail: "Trailing stop",
-  time: "Time limit",
-  end: "End of test",
-  data_end: "Data ended",
-  tp1: "TP1 (all sold)",
+  time: "Batas waktu",
+  end: "Akhir tes",
+  data_end: "Data habis",
+  tp1: "TP1 (terjual semua)",
   tp2: "TP2",
   tp3: "TP3",
 };
@@ -84,14 +86,7 @@ function signed(v: number | null | undefined, suffix = "%"): { text: string; cls
 /** Simulated fill prices carry float noise; show them like an exchange would (7 significant digits). */
 function px(v: string | null): string {
   if (v === null) return "—";
-  return Number(v).toLocaleString(undefined, { maximumSignificantDigits: 7 });
-}
-function day(iso: string | number): string {
-  return new Date(iso).toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric" });
-}
-function when(iso: string | null): string {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleString(undefined, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+  return Number(v).toLocaleString("en-US", { maximumSignificantDigits: 7 });
 }
 
 /* -------------------------------------------------------------------------------------------- form */
@@ -198,13 +193,13 @@ function planLabel(p: ExitPlan): string {
     p.stop_mode === "atr"
       ? `stop ${p.atr_mult ?? 2}× ATR`
       : p.stop_mode === "structure"
-        ? "stop below the setup's low"
+        ? "stop di bawah low setup"
         : `stop −${pc(p.stop_pct)}`;
   const tps = p.take_profits
-    .map((t) => `${p.targets_in_r ? `+${+t.pct.toFixed(2)}R` : `+${pc(t.pct)}`} sell ${pc(t.fraction)}`)
+    .map((t) => `${p.targets_in_r ? `+${+t.pct.toFixed(2)}R` : `+${pc(t.pct)}`} jual ${pc(t.fraction)}`)
     .join(", ");
   const trail = p.trail_pct ? `, trail ${pc(p.trail_pct)}` : p.trail_atr_mult ? `, trail ${p.trail_atr_mult}× ATR` : "";
-  return `${stop}${tps ? `, ${tps}` : ""}${trail}, max ${p.max_hold_hours} h`;
+  return `${stop}${tps ? `, ${tps}` : ""}${trail}, maks ${p.max_hold_hours} jam`;
 }
 
 function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: number) => void }) {
@@ -332,7 +327,7 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
       const run = await apiSend<BacktestRunSummary>("POST", "backtest/run", body);
       onQueued(run.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not start the backtest.");
+      setError(err instanceof Error ? err.message : "Backtest gagal dimulai.");
     } finally {
       setBusy(false);
     }
@@ -349,7 +344,7 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
     >
       <div className="grid gap-3 sm:grid-cols-2">
         <label className={`block ${d.mode === "pattern_report" ? "opacity-50" : ""}`}>
-          <span className="block text-muted">Strategy</span>
+          <span className="block text-muted">Strategi</span>
           <select
             value={d.strategy}
             onChange={(e) => chooseStrategy(e.target.value)}
@@ -377,7 +372,7 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
           </select>
         </label>
         <label className="block">
-          <span className="block text-muted">Method</span>
+          <span className="block text-muted">Metode</span>
           <select value={d.mode} onChange={set("mode")} className={select}>
             {Object.entries(MODES).map(([k, m]) => (
               <option key={k} value={k}>
@@ -389,34 +384,34 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
       </div>
       <p className="text-muted">{MODES[d.mode].help}</p>
       <div>
-        <Field label="Pairs" value={d.symbols} onChange={set("symbols")} hint="Binance Spot USDT pairs, separated by commas." />
+        <Field label="Pair" value={d.symbols} onChange={set("symbols")} hint="Pair USDT Binance, dipisah koma." />
         {assets.data?.length ? (
           <button
             type="button"
             className="mt-1 text-xs text-muted underline decoration-faint underline-offset-4 hover:text-paper"
             onClick={() => setD((x) => ({ ...x, symbols: (assets.data ?? []).map((a) => a.symbol).join(", ") }))}
           >
-            Use the scanner&apos;s current {assets.data.length} pairs (today&apos;s winners: results look better than reality)
+            Pakai {assets.data.length} pair dari scanner (koin yang lagi ramai hari ini: hasilnya kelihatan lebih bagus dari kenyataan)
           </button>
         ) : null}
       </div>
       <div className="grid grid-cols-2 gap-3">
-        <Field label="From" type="date" value={d.start} onChange={set("start")} />
-        <Field label="To" type="date" value={d.end} onChange={set("end")} />
+        <Field label="Dari" type="date" value={d.start} onChange={set("start")} />
+        <Field label="Sampai" type="date" value={d.end} onChange={set("end")} />
       </div>
 
       {d.mode === "pattern_report" ? (
         <fieldset className="space-y-3">
-          <legend className="font-semibold">What counts as a win</legend>
+          <legend className="font-semibold">Yang dihitung menang</legend>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Up or down by" suffix="%" value={d.barrier} onChange={set("barrier")} hint="Whichever comes first." />
-            <Field label="Within" suffix="h" value={d.horizon} onChange={set("horizon")} />
+            <Field label="Naik atau turun" suffix="%" value={d.barrier} onChange={set("barrier")} hint="Mana yang duluan." />
+            <Field label="Dalam" suffix="jam" value={d.horizon} onChange={set("horizon")} />
           </div>
-          <p className="text-xs text-faint">Fees, slippage and spread below are taken off every result.</p>
+          <p className="text-xs text-faint">Fee, slippage dan spread di bawah dipotong dari setiap hasil.</p>
         </fieldset>
       ) : (
         <fieldset className="space-y-3">
-          <legend className="font-semibold">{d.mode === "historical" ? "Exit plan" : "Exit plan if no combination qualifies"}</legend>
+          <legend className="font-semibold">{d.mode === "historical" ? "Exit plan" : "Exit plan kalau tidak ada kombinasi yang lolos"}</legend>
           <div className="flex flex-wrap gap-2">
             {["default", ...Object.keys(meta.presets), "custom"].map((k) => (
               <button
@@ -426,14 +421,14 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
                 onClick={() => choosePreset(k)}
                 className={`rounded-sm border px-2.5 py-1 capitalize ${d.preset === k ? "border-paper text-paper" : "border-rule-strong text-muted hover:text-paper"}`}
               >
-                {k === "default" ? "Strategy's own" : k === "atr" ? "ATR" : k}
+                {k === "default" ? "Bawaan strategi" : k === "atr" ? "ATR" : k}
               </button>
             ))}
           </div>
           {presetLabel ? <p className="text-muted">{presetLabel}</p> : null}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <label className="col-span-2 block">
-              <span className="block text-muted">Stop placed by</span>
+              <span className="block text-muted">Posisi stop</span>
               <select
                 value={d.stopMode}
                 onChange={(e) => {
@@ -453,50 +448,51 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
             {d.stopMode === "pct" ? (
               <Field label="Stop" suffix="%" value={d.stop} onChange={set("stop")} disabled={d.preset !== "custom"} />
             ) : d.stopMode === "atr" ? (
-              <Field label="ATR multiple" suffix="×" value={d.atr} onChange={set("atr")} disabled={d.preset !== "custom"} />
+              <Field label="Kelipatan ATR" suffix="×" value={d.atr} onChange={set("atr")} disabled={d.preset !== "custom"} />
             ) : (
               <div />
             )}
             <label className="block">
-              <span className="block text-muted">Targets in</span>
+              <span className="block text-muted">Target dalam</span>
               <select
                 value={d.inR ? "r" : "pct"}
                 onChange={(e) => setD((x) => toUnit(x, e.target.value === "r"))}
                 className={select}
                 disabled={d.preset !== "custom"}
               >
-                <option value="pct">Percent</option>
+                <option value="pct">Persen</option>
                 <option value="r">R</option>
               </select>
             </label>
             <Field label="TP1" suffix={d.inR ? "R" : "%"} value={d.tp1} onChange={set("tp1")} disabled={d.preset !== "custom"} />
-            <Field label="Sell at TP1" suffix="%" value={d.tp1Sell} onChange={set("tp1Sell")} disabled={d.preset !== "custom"} />
+            <Field label="Jual di TP1" suffix="%" value={d.tp1Sell} onChange={set("tp1Sell")} disabled={d.preset !== "custom"} />
             <Field label="TP2" suffix={d.inR ? "R" : "%"} value={d.tp2} onChange={set("tp2")} disabled={d.preset !== "custom"} />
-            <Field label="Sell at TP2" suffix="%" value={d.tp2Sell} onChange={set("tp2Sell")} disabled={d.preset !== "custom"} />
-            <Field label="Trail the rest" suffix="%" value={d.trail} onChange={set("trail")} disabled={d.preset !== "custom"} placeholder="off" />
+            <Field label="Jual di TP2" suffix="%" value={d.tp2Sell} onChange={set("tp2Sell")} disabled={d.preset !== "custom"} />
+            <Field label="Trailing sisanya" suffix="%" value={d.trail} onChange={set("trail")} disabled={d.preset !== "custom"} placeholder="mati" />
             <Field
-              label="Or trail by ATR"
+              label="Atau trailing ATR"
               suffix="×"
               value={d.trailAtr}
               onChange={set("trailAtr")}
               disabled={d.preset !== "custom"}
-              placeholder="off"
+              placeholder="mati"
             />
-            <Field label="Hold at most" suffix="h" value={d.hold} onChange={set("hold")} disabled={d.preset !== "custom"} />
+            <Field label="Tahan maksimal" suffix="jam" value={d.hold} onChange={set("hold")} disabled={d.preset !== "custom"} />
           </div>
           <p className="text-xs text-faint">
-            ATR is the average candle range on the strategy&apos;s timeframe, so an ATR stop widens in wild markets. 1R
-            is the distance from entry to stop. After TP1 fills, the stop moves to the entry price. With no targets, the
-            trailing stop follows the best price and decides the exit, so winners can run.
+            ATR adalah rata-rata range candle di timeframe strategi, jadi stop ATR melebar saat pasar liar. 1R adalah
+            jarak entry ke stop. Setelah TP1 kena, stop pindah ke harga entry. Tanpa target, trailing stop mengikuti
+            harga terbaik dan menentukan exit, jadi trade yang menang bisa jalan jauh. Ubah angkanya lewat preset
+            Custom.
           </p>
         </fieldset>
       )}
 
       {d.mode !== "historical" && d.mode !== "pattern_report" ? (
         <fieldset className="space-y-3">
-          <legend className="font-semibold">Combinations to try</legend>
+          <legend className="font-semibold">Kombinasi yang dicoba</legend>
           <label className="block">
-            <span className="block text-muted">Stop placed by</span>
+            <span className="block text-muted">Posisi stop</span>
             <select
               value={d.gridStopMode}
               onChange={(e) => setD((x) => ({ ...x, gridStopMode: e.target.value as StopMode }))}
@@ -512,32 +508,32 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
           <div className="grid gap-3 sm:grid-cols-2">
             {d.gridStopMode === "pct" ? (
               <>
-                <Field label="Stops" suffix="%" value={d.gridStops} onChange={set("gridStops")} />
-                <Field label="TP1" suffix="%" value={d.gridTp1} onChange={set("gridTp1")} hint="TP2 is set to twice TP1." />
+                <Field label="Stop" suffix="%" value={d.gridStops} onChange={set("gridStops")} />
+                <Field label="TP1" suffix="%" value={d.gridTp1} onChange={set("gridTp1")} hint="TP2 otomatis dua kali TP1." />
               </>
             ) : (
               <>
                 {d.gridStopMode === "atr" ? (
-                  <Field label="ATR multiples" suffix="×" value={d.gridAtr} onChange={set("gridAtr")} />
+                  <Field label="Kelipatan ATR" suffix="×" value={d.gridAtr} onChange={set("gridAtr")} />
                 ) : null}
                 <Field
                   label="TP1"
                   suffix="R"
                   value={d.gridTp1R}
                   onChange={set("gridTp1R")}
-                  hint="TP2 is twice TP1. 'none' for no target."
+                  hint="TP2 dua kali TP1. 'none' = tanpa target."
                 />
               </>
             )}
-            <Field label="Trailing" suffix="%" value={d.gridTrail} onChange={set("gridTrail")} hint="'none' for no trailing stop." />
+            <Field label="Trailing" suffix="%" value={d.gridTrail} onChange={set("gridTrail")} hint="'none' = tanpa trailing stop." />
             <Field
-              label="Trailing by ATR"
+              label="Trailing ATR"
               suffix="×"
               value={d.gridTrailAtr}
               onChange={set("gridTrailAtr")}
-              hint="Also tried. Leave empty to skip."
+              hint="Ikut dicoba. Kosongkan kalau tidak perlu."
             />
-            <Field label="Hold at most" suffix="h" value={d.gridHold} onChange={set("gridHold")} />
+            <Field label="Tahan maksimal" suffix="jam" value={d.gridHold} onChange={set("gridHold")} />
           </div>
           <label className="flex items-start gap-2">
             <input
@@ -547,9 +543,9 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
               onChange={(e) => setD((x) => ({ ...x, holdout: e.target.checked }))}
             />
             <span>
-              Keep the last 6 months unseen
+              Sisihkan 6 bulan terakhir
               <span className="block text-xs text-faint">
-                Nothing is chosen on them; the winning plan is tested there once at the end. That is the honest number.
+                Tidak dipakai untuk memilih apa pun; plan pemenang dites sekali di sana di akhir. Itu angka yang jujur.
               </span>
             </span>
           </label>
@@ -557,41 +553,49 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
       ) : null}
 
       <fieldset className="space-y-3">
-        <legend className="font-semibold">Account and costs</legend>
+        <legend className="font-semibold">Akun</legend>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <Field
-            label="Starting balance"
+            label="Saldo awal"
             suffix="USDT"
             value={d.equity}
             onChange={set("equity")}
-            hint={Number.isFinite(amount(d.equity)) ? `= ${amount(d.equity).toLocaleString()} USDT` : "Enter a number"}
+            hint={Number.isFinite(amount(d.equity)) ? `= ${amount(d.equity).toLocaleString("en-US")} USDT` : "Isi angka"}
           />
-          <Field label="Risk per trade" suffix="%" value={d.risk} onChange={set("risk")} />
-          <Field label="Open trades at most" value={d.positions} onChange={set("positions")} />
-          <Field
-            label={d.market === "futures" ? "Taker fee" : "Fee per side"}
-            suffix="%"
-            value={d.fee}
-            onChange={set("fee")}
-            hint={d.market === "futures" ? "Market orders and stops" : undefined}
-          />
+          <Field label="Risiko per trade" suffix="%" value={d.risk} onChange={set("risk")} />
+          <Field label="Maks posisi terbuka" value={d.positions} onChange={set("positions")} />
           {d.market === "futures" ? (
-            <>
-              <Field label="Maker fee" suffix="%" value={d.makerFee} onChange={set("makerFee")} hint="Take-profit limits" />
-              <Field label="Maximum leverage" suffix="x" value={d.maxLev} onChange={set("maxLev")} />
-            </>
+            <Field label="Leverage maksimal" suffix="x" value={d.maxLev} onChange={set("maxLev")} />
           ) : null}
-          <Field label="Slippage per side" suffix="bps" value={d.slippage} onChange={set("slippage")} />
-          <Field label="Spread" suffix="bps" value={d.spread} onChange={set("spread")} />
         </div>
+        <details className="pt-1">
+          <summary className="cursor-pointer text-muted hover:text-paper">
+            Biaya: {d.market === "futures" ? `taker ${d.fee}%, maker ${d.makerFee}%` : `fee ${d.fee}%`}, slippage{" "}
+            {d.slippage} bps, spread {d.spread} bps
+          </summary>
+          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <Field
+              label={d.market === "futures" ? "Taker fee" : "Fee per sisi"}
+              suffix="%"
+              value={d.fee}
+              onChange={set("fee")}
+              hint={d.market === "futures" ? "Market order dan stop" : undefined}
+            />
+            {d.market === "futures" ? (
+              <Field label="Maker fee" suffix="%" value={d.makerFee} onChange={set("makerFee")} hint="Limit take profit" />
+            ) : null}
+            <Field label="Slippage per sisi" suffix="bps" value={d.slippage} onChange={set("slippage")} />
+            <Field label="Spread" suffix="bps" value={d.spread} onChange={set("spread")} />
+          </div>
+        </details>
       </fieldset>
       <Button type="submit" disabled={busy}>
-        {busy ? "Starting…" : "Run backtest"}
+        {busy ? "Memulai…" : "Jalankan backtest"}
       </Button>
       {error ? <Message tone="error">{error}</Message> : null}
       <p className="text-xs text-faint">
-        History is downloaded from Binance&apos;s public archive by the worker and checked against its published
-        checksums. Each run also loads {meta.warmup_days} days before the start so indicators are ready.
+        Data historis diunduh worker dari arsip publik Binance dan dicek dengan checksum resminya. Tiap tes juga memuat{" "}
+        {meta.warmup_days} hari sebelum tanggal mulai supaya indikator siap.
       </p>
     </form>
   );
@@ -601,20 +605,20 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
 function Headline({ m }: { m: BacktestMetrics }) {
   const ret = signed(m.total_return_pct);
   const items: [string, string, string?][] = [
-    ["Net result", ret.text, ret.cls],
-    ["Trades", String(m.trades)],
+    ["Hasil bersih", ret.text, ret.cls],
+    ["Trade", String(m.trades)],
     ["Win rate", fmt(m.win_rate_pct, "%", 1)],
     ["Profit factor", fmt(m.profit_factor)],
-    ["Average R", fmt(m.expectancy_r)],
-    ["Avg per trade", signed(m.expectancy_pct).text, signed(m.expectancy_pct).cls],
+    ["Rata-rata R", fmt(m.expectancy_r)],
+    ["Rata-rata per trade", signed(m.expectancy_pct).text, signed(m.expectancy_pct).cls],
     ["Max drawdown", fmt(m.max_drawdown_pct, "%", 1), "text-down"],
-    ["Average hold", fmt(m.avg_hold_hours, " h", 1)],
-    ["Avg win / loss", `${signed(m.avg_win_pct).text} / ${signed(m.avg_loss_pct).text}`],
-    ["Losses in a row", String(m.max_consecutive_losses)],
-    ["Avg R before costs", fmt(m.expectancy_r_gross), signed(m.expectancy_r_gross, "").cls],
-    ["Costs per trade", m.cost_per_trade_r != null ? `${fmt(m.cost_per_trade_r)} R` : "—"],
+    ["Rata-rata lama tahan", fmt(m.avg_hold_hours, " jam", 1)],
+    ["Rata-rata menang / kalah", `${signed(m.avg_win_pct).text} / ${signed(m.avg_loss_pct).text}`],
+    ["Kalah beruntun terpanjang", String(m.max_consecutive_losses)],
+    ["Rata-rata R sebelum biaya", fmt(m.expectancy_r_gross), signed(m.expectancy_r_gross, "").cls],
+    ["Biaya per trade", m.cost_per_trade_r != null ? `${fmt(m.cost_per_trade_r)} R` : "—"],
     ...(m.market === "futures"
-      ? ([["Funding paid", `${fmt(m.total_funding ?? 0)} USDT`, signed(-(m.total_funding ?? 0), "").cls]] as [
+      ? ([["Funding dibayar", `${fmt(m.total_funding ?? 0)} USDT`, signed(-(m.total_funding ?? 0), "").cls]] as [
           string,
           string,
           string,
@@ -639,13 +643,13 @@ function Holdout({ h }: { h: NonNullable<BacktestReport["holdout"]> }) {
   const avg = signed(m.expectancy_r, "");
   return (
     <div className="border-l-2 border-brass pl-4">
-      <h4 className="font-semibold">Holdout: the last stretch, never used for choosing</h4>
+      <h4 className="font-semibold">Holdout: periode terakhir yang tidak pernah dipakai untuk memilih</h4>
       <p className="mt-1 text-muted">
-        {day(h.start_ms)} to {day(h.end_ms - 1)} · {h.plan_label}
+        {day(h.start_ms)} – {day(h.end_ms - 1)} · {h.plan_label}
       </p>
       <dl className="num mt-3 grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-5">
         <div>
-          <dt className="text-muted">Trades</dt>
+          <dt className="text-muted">Trade</dt>
           <dd className="text-md">{m.trades ?? "—"}</dd>
         </div>
         <div>
@@ -653,15 +657,15 @@ function Holdout({ h }: { h: NonNullable<BacktestReport["holdout"]> }) {
           <dd className="text-md">{fmt(m.win_rate_pct, "%", 1)}</dd>
         </div>
         <div>
-          <dt className="text-muted">Average R</dt>
+          <dt className="text-muted">Rata-rata R</dt>
           <dd className={`text-md ${avg.cls}`}>{fmt(m.expectancy_r)}</dd>
         </div>
         <div>
-          <dt className="text-muted">Before costs</dt>
+          <dt className="text-muted">Sebelum biaya</dt>
           <dd className="text-md">{fmt(m.expectancy_r_gross)}</dd>
         </div>
         <div>
-          <dt className="text-muted">Result</dt>
+          <dt className="text-muted">Hasil</dt>
           <dd className={`text-md ${ret.cls}`}>{ret.text}</dd>
         </div>
       </dl>
@@ -678,11 +682,11 @@ function Benchmarks({ b, risk }: { b: BacktestBenchmarks; risk?: number }) {
   const s = b.strategy;
   const rnd = b.random;
   const rows: { name: string; trades: string; avgR: number | null; result: number | null; drop: number | null }[] = [
-    { name: "This strategy", trades: String(s.trades), avgR: s.expectancy_r, result: s.total_return_pct, drop: s.max_drawdown_pct },
+    { name: "Strategi ini", trades: String(s.trades), avgR: s.expectancy_r, result: s.total_return_pct, drop: s.max_drawdown_pct },
   ];
   if (rnd) {
     rows.push({
-      name: `Random entries (average of ${rnd.runs})`,
+      name: `Masuk acak (rata-rata ${rnd.runs} kali)`,
       trades: String(rnd.avg_trades),
       avgR: rnd.expectancy_r_mean,
       result: rnd.total_return_pct_mean,
@@ -690,11 +694,11 @@ function Benchmarks({ b, risk }: { b: BacktestBenchmarks; risk?: number }) {
     });
   }
   if (b.btc_hold) {
-    rows.push({ name: "Buy BTC and hold", trades: "—", avgR: null, result: b.btc_hold.return_pct, drop: b.btc_hold.max_drawdown_pct });
+    rows.push({ name: "Beli BTC lalu tahan", trades: "—", avgR: null, result: b.btc_hold.return_pct, drop: b.btc_hold.max_drawdown_pct });
   }
   if (b.basket_hold && !(b.basket_hold.symbols.length === 1 && b.basket_hold.symbols[0] === "BTCUSDT")) {
     rows.push({
-      name: `Buy the ${b.basket_hold.symbols.length} pairs and hold`,
+      name: `Beli ${b.basket_hold.symbols.length} pair lalu tahan`,
       trades: "—",
       avgR: null,
       result: b.basket_hold.return_pct,
@@ -704,24 +708,24 @@ function Benchmarks({ b, risk }: { b: BacktestBenchmarks; risk?: number }) {
   const edge =
     rnd && rnd.beaten !== null && s.expectancy_r !== null
       ? rnd.beaten >= Math.ceil(rnd.runs * 0.8) && s.expectancy_r > rnd.expectancy_r_mean
-        ? `The entries beat random timing in ${rnd.beaten} of ${rnd.runs} runs, so the signals add something.`
-        : `The entries beat random timing in only ${rnd.beaten} of ${rnd.runs} runs, so the signals add little: the result comes from the market move or the exit plan.`
-      : "Too few trades to compare with random entries.";
+        ? `Entry strategi menang dari masuk acak di ${rnd.beaten} dari ${rnd.runs} kali, jadi sinyalnya ada gunanya.`
+        : `Entry strategi cuma menang dari masuk acak di ${rnd.beaten} dari ${rnd.runs} kali, jadi sinyalnya hampir tidak menambah apa-apa: hasilnya datang dari gerak pasar atau exit plan.`
+      : "Trade terlalu sedikit untuk dibandingkan dengan masuk acak.";
   return (
     <div>
-      <h4 className="font-semibold">Compared with</h4>
+      <h4 className="font-semibold">Dibandingkan dengan</h4>
       <p className="mt-1 text-muted">
-        {day(b.start_ms)} to {day(b.end_ms - 1)}. {edge}
+        {day(b.start_ms)} – {day(b.end_ms - 1)}. {edge}
       </p>
       <div className="mt-2 overflow-x-auto">
         <table className="grid-table">
           <thead>
             <tr>
               <th></th>
-              <th>Trades</th>
-              <th>Average R</th>
-              <th>Result</th>
-              <th>Worst drop</th>
+              <th>Trade</th>
+              <th>Rata-rata R</th>
+              <th>Hasil</th>
+              <th>Turun terdalam</th>
             </tr>
           </thead>
           <tbody className="num">
@@ -741,9 +745,9 @@ function Benchmarks({ b, risk }: { b: BacktestBenchmarks; risk?: number }) {
         </table>
       </div>
       <p className="mt-2 text-xs text-faint">
-        Random entries use the same pairs, direction, exit plan, costs and risk, on random bars where the strategy could have
-        decided. Holding puts all the money in from day one{risk ? `, while the strategy risks ${risk}% per trade` : ""}, so
-        compare the worst drop as well as the result. Holding includes fees but no funding.
+        Masuk acak memakai pair, arah, exit plan, biaya dan risiko yang sama, di candle acak tempat strategi bisa mengambil
+        keputusan. Beli-tahan memasukkan semua uang dari hari pertama{risk ? `, sedangkan strategi cuma merisikokan ${risk}% per trade` : ""},
+        jadi bandingkan juga turun terdalamnya, bukan cuma hasilnya. Beli-tahan sudah termasuk fee, tanpa funding.
       </p>
     </div>
   );
@@ -756,10 +760,10 @@ function PatternReport({ r }: { r: NonNullable<BacktestReport["pattern_report"]>
     <div className="space-y-3">
       <p className="max-w-prose">{r.how_to_read}</p>
       <p className="text-muted">
-        Win = +{r.barrier_pct}% before −{r.barrier_pct}% within {r.horizon_hours} h. Costs taken off each result:{" "}
-        {r.round_trip_cost_pct}% per round trip. {r.patterns_found} patterns found.
+        Menang = +{r.barrier_pct}% sebelum −{r.barrier_pct}% dalam {r.horizon_hours} jam. Biaya yang dipotong dari tiap hasil:{" "}
+        {r.round_trip_cost_pct}% per buka-tutup. {r.patterns_found} pola ditemukan.
       </p>
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Market context">
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Kondisi pasar">
         {(["all", "uptrend"] as const).map((c) => (
           <button
             key={c}
@@ -768,7 +772,7 @@ function PatternReport({ r }: { r: NonNullable<BacktestReport["pattern_report"]>
             onClick={() => setContext(c)}
             className={`rounded-sm border px-2.5 py-1 ${context === c ? "border-paper text-paper" : "border-rule-strong text-muted hover:text-paper"}`}
           >
-            {c === "all" ? "Any market" : "Only in an uptrend (1D and 4H)"}
+            {c === "all" ? "Semua kondisi" : "Hanya saat uptrend (1D dan 4H)"}
           </button>
         ))}
       </div>
@@ -776,21 +780,21 @@ function PatternReport({ r }: { r: NonNullable<BacktestReport["pattern_report"]>
         <table className="grid-table">
           <thead>
             <tr>
-              <th>Pattern</th>
-              <th className="r">Seen</th>
-              <th className="r">Up first</th>
-              <th className="r">Down first</th>
-              <th className="r">Neither</th>
-              <th className="r">vs any hour</th>
-              <th className="r">Avg after costs</th>
-              <th className="r">Avg 24h move</th>
+              <th>Pola</th>
+              <th className="r">Muncul</th>
+              <th className="r">Naik duluan</th>
+              <th className="r">Turun duluan</th>
+              <th className="r">Tidak keduanya</th>
+              <th className="r">vs jam sembarang</th>
+              <th className="r">Rata-rata setelah biaya</th>
+              <th className="r">Rata-rata gerak 24 jam</th>
             </tr>
           </thead>
           <tbody className="num">
             {rows.map((x) => {
               const edge = signed(x.edge_vs_baseline_pp, " pp");
               const net = signed(x.avg_result_after_costs_pct);
-              const baseline = x.pattern.includes("baseline");
+              const baseline = x.pattern.includes("baseline") || x.pattern.includes("pembanding");
               return (
                 <tr key={`${x.pattern}-${x.context}`} className={baseline ? "text-muted" : ""}>
                   <td>{x.pattern}</td>
@@ -808,8 +812,8 @@ function PatternReport({ r }: { r: NonNullable<BacktestReport["pattern_report"]>
         </table>
       </div>
       <p className="text-xs text-faint">
-        Fewer than about 100 sightings is too few to judge. A few points above &ldquo;any hour&rdquo; can still lose
-        money once costs are taken off; the &ldquo;avg after costs&rdquo; column is the one that pays.
+        Di bawah sekitar 100 kemunculan terlalu sedikit untuk dinilai. Unggul beberapa poin dari &ldquo;jam sembarang&rdquo;
+        masih bisa rugi setelah biaya; kolom &ldquo;rata-rata setelah biaya&rdquo; yang menentukan untung.
       </p>
     </div>
   );
@@ -821,22 +825,22 @@ function SettingsUsed({ c }: { c: NonNullable<BacktestDetail["report"]>["config"
     <dl className="grid grid-cols-1 gap-x-8 gap-y-1 sm:grid-cols-[9rem_1fr]">
       <dt className="text-muted">Exit plan</dt>
       <dd>{planLabel(c.exit_plan)}</dd>
-      <dt className="text-muted">Account</dt>
+      <dt className="text-muted">Akun</dt>
       <dd className="num">
-        {c.initial_equity.toLocaleString()} USDT, risk {c.risk_per_trade_pct}% per trade, at most {c.max_open_positions} open
+        {c.initial_equity.toLocaleString("en-US")} USDT, risiko {c.risk_per_trade_pct}% per trade, maks {c.max_open_positions} posisi
       </dd>
       <dt className="text-muted">Market</dt>
       <dd>
         {c.market === "futures"
-          ? `USDT-M futures, leverage at most ${c.max_leverage ?? 3}x, funding included`
+          ? `Futures USDT-M, leverage maks ${c.max_leverage ?? 3}x, termasuk funding`
           : "Spot"}
       </dd>
-      <dt className="text-muted">Costs</dt>
+      <dt className="text-muted">Biaya</dt>
       <dd className="num">
         {c.market === "futures"
           ? `taker ${c.fee_rate_pct}%, maker ${c.maker_fee_pct ?? c.fee_rate_pct}%`
-          : `fee ${c.fee_rate_pct}% per side`}
-        , slippage {c.slippage_bps} bps, spread {c.spread_bps} bps; minimum order {c.min_notional} USDT
+          : `fee ${c.fee_rate_pct}% per sisi`}
+        , slippage {c.slippage_bps} bps, spread {c.spread_bps} bps; order minimal {c.min_notional} USDT
       </dd>
     </dl>
   );
@@ -847,21 +851,21 @@ function Signals({ m }: { m: BacktestMetrics }) {
   if (m.signals_found === undefined && !skipped.length) return null;
   return (
     <div className="min-w-0 overflow-x-auto">
-      <h4 className="font-semibold">Signals</h4>
+      <h4 className="font-semibold">Sinyal</h4>
       <table className="grid-table mt-2">
         <tbody className="num">
           <tr>
-            <td>Entry signals found</td>
+            <td>Sinyal entry ditemukan</td>
             <td className="r">{m.signals_found ?? "—"}</td>
           </tr>
           <tr>
-            <td>Traded</td>
+            <td>Diambil</td>
             <td className="r">{m.trades}</td>
           </tr>
           {skipped.map(([k, v]) => (
             <tr key={k}>
               <td className="text-muted" style={{ whiteSpace: "normal" }}>
-                Skipped: {k}
+                Dilewati: {k}
               </td>
               <td className="r">{v}</td>
             </tr>
@@ -879,8 +883,8 @@ function Detail({ id }: { id: number }) {
   if (res.error) return <ErrorNote message={res.error} />;
   const r = res.data;
   if (!r) return null;
-  if (r.status === "failed") return <ErrorNote message="This backtest failed." hint={r.error} />;
-  if (!r.metrics) return <Empty>{r.progress ?? "Waiting for the worker"}…</Empty>;
+  if (r.status === "failed") return <ErrorNote message="Backtest ini gagal." hint={r.error} />;
+  if (!r.metrics) return <Empty>{r.progress ?? "Menunggu worker"}…</Empty>;
   const m = r.metrics;
   const rep = r.report ?? {};
   const equity = Number((r.parameters.risk as Record<string, number> | undefined)?.initial_equity ?? 1000);
@@ -894,8 +898,8 @@ function Detail({ id }: { id: number }) {
           {r.strategy} v{r.strategy_version} · {MODES[r.mode]?.label ?? r.mode}
         </h3>
         <p className="mt-1 text-muted">
-          {r.symbols.join(", ")} · {day(r.period_start)} to {day(new Date(r.period_end).getTime() - 1)}
-          {rep.chosen_label ? ` · chosen: ${rep.chosen_label}` : ""}
+          {r.symbols.join(", ")} · {day(r.period_start)} – {day(new Date(r.period_end).getTime() - 1)}
+          {rep.chosen_label ? ` · dipilih: ${rep.chosen_label}` : ""}
         </p>
       </div>
       {[...warnings, ...(rep.notes ?? [])].length ? (
@@ -924,8 +928,8 @@ function Detail({ id }: { id: number }) {
         />
       ) : null}
       <p className="text-xs text-faint">
-        Data fingerprint {r.data_fingerprint?.slice(0, 16)}… · fills at the next 15m open with slippage and half
-        the spread; if a candle touches both the stop and a target, the stop is assumed first.
+        Sidik data {r.data_fingerprint?.slice(0, 16)}… · order terisi di open 15m berikutnya dengan slippage dan setengah
+        spread; kalau satu candle menyentuh stop dan target sekaligus, stop dianggap kena duluan.
       </p>
     </div>
   );
@@ -951,7 +955,7 @@ function TradeResults({ r, m, equity, trades, allTrades, onToggle }: {
       <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
         <Signals m={m} />
         <div className="min-w-0 overflow-x-auto">
-          <h4 className="font-semibold">How trades ended</h4>
+          <h4 className="font-semibold">Cara trade berakhir</h4>
           <table className="grid-table mt-2">
             <tbody className="num">
               {Object.entries(m.exit_reasons).map(([k, v]) => (
@@ -963,7 +967,7 @@ function TradeResults({ r, m, equity, trades, allTrades, onToggle }: {
               ))}
               {Object.entries(m.target_hit_rate_pct).map(([k, v]) => (
                 <tr key={k}>
-                  <td>{k.toUpperCase()} reached</td>
+                  <td>{k.toUpperCase()} tercapai</td>
                   <td className="r" colSpan={2}>
                     {fmt(v, "%", 1)}
                   </td>
@@ -973,14 +977,14 @@ function TradeResults({ r, m, equity, trades, allTrades, onToggle }: {
           </table>
         </div>
         <div className="min-w-0 overflow-x-auto">
-          <h4 className="font-semibold">By pair</h4>
+          <h4 className="font-semibold">Per pair</h4>
           <table className="grid-table mt-2">
             <thead>
               <tr>
                 <th>Pair</th>
-                <th className="r">Trades</th>
+                <th className="r">Trade</th>
                 <th className="r">Win rate</th>
-                <th className="r">P/L USDT</th>
+                <th className="r">Profit/rugi USDT</th>
               </tr>
             </thead>
             <tbody className="num">
@@ -999,16 +1003,16 @@ function TradeResults({ r, m, equity, trades, allTrades, onToggle }: {
 
       {rep.grid?.length ? (
         <div>
-          <h4 className="font-semibold">Every combination tried (best first)</h4>
+          <h4 className="font-semibold">Semua kombinasi yang dicoba (terbaik di atas)</h4>
           <div className="mt-2 max-h-80 overflow-auto">
             <table className="grid-table">
               <thead>
                 <tr>
                   <th>Exit plan</th>
-                  <th className="r">Trades</th>
+                  <th className="r">Trade</th>
                   <th className="r">Win rate</th>
-                  <th className="r">Avg R</th>
-                  <th className="r">Return</th>
+                  <th className="r">Rata-rata R</th>
+                  <th className="r">Hasil</th>
                   <th className="r">Max DD</th>
                 </tr>
               </thead>
@@ -1031,17 +1035,17 @@ function TradeResults({ r, m, equity, trades, allTrades, onToggle }: {
 
       {rep.folds?.length ? (
         <div>
-          <h4 className="font-semibold">Walk-forward slices</h4>
+          <h4 className="font-semibold">Potongan walk-forward</h4>
           <div className="mt-2 overflow-x-auto">
           <table className="grid-table">
             <thead>
               <tr>
-                <th>Slice</th>
-                <th>Traded</th>
-                <th>Chosen on the slices before</th>
-                <th className="r">Trades</th>
-                <th className="r">Avg R</th>
-                <th className="r">Return</th>
+                <th>Potongan</th>
+                <th>Periode trading</th>
+                <th>Dipilih dari potongan sebelumnya</th>
+                <th className="r">Trade</th>
+                <th className="r">Rata-rata R</th>
+                <th className="r">Hasil</th>
               </tr>
             </thead>
             <tbody className="num">
@@ -1049,7 +1053,7 @@ function TradeResults({ r, m, equity, trades, allTrades, onToggle }: {
                 <tr key={f.fold}>
                   <td>{f.fold}</td>
                   <td>
-                    {day(f.test_start_ms)} to {day(f.test_end_ms - 1)}
+                    {day(f.test_start_ms)} – {day(f.test_end_ms - 1)}
                   </td>
                   <td className={f.ranked ? "" : "text-brass"}>{f.chosen_label}</td>
                   <td className="r">{f.test.trades}</td>
@@ -1066,11 +1070,11 @@ function TradeResults({ r, m, equity, trades, allTrades, onToggle }: {
       <div>
         <div className="flex items-baseline justify-between">
           <h4 className="font-semibold">
-            Trades {allTrades ? `(first ${r.trades.length} of ${r.trades_total})` : `(latest ${trades.length} of ${r.trades_total})`}
+            Trade {allTrades ? `(${r.trades.length} pertama dari ${r.trades_total})` : `(${trades.length} terakhir dari ${r.trades_total})`}
           </h4>
           {r.trades.length > 50 ? (
             <button type="button" className="text-muted underline underline-offset-4 hover:text-paper" onClick={onToggle}>
-              {allTrades ? "Show latest 50" : "Show more"}
+              {allTrades ? "Tampilkan 50 terakhir" : "Tampilkan lebih banyak"}
             </button>
           ) : null}
         </div>
@@ -1080,13 +1084,13 @@ function TradeResults({ r, m, equity, trades, allTrades, onToggle }: {
               <tr>
                 <th>Pair</th>
                 <th>Entry</th>
-                <th className="r">Entry price</th>
+                <th className="r">Harga entry</th>
                 <th>Exit</th>
-                <th className="r">Avg exit</th>
-                <th>Ended by</th>
-                <th className="r">Result</th>
+                <th className="r">Rata-rata exit</th>
+                <th>Berakhir karena</th>
+                <th className="r">Hasil</th>
                 <th className="r">R</th>
-                <th className="r">Held</th>
+                <th className="r">Lama</th>
               </tr>
             </thead>
             <tbody className="num">
@@ -1105,7 +1109,7 @@ function TradeResults({ r, m, equity, trades, allTrades, onToggle }: {
                     </td>
                     <td className={`r ${s.cls}`}>{s.text}</td>
                     <td className="r">{Number(t.r_multiple).toFixed(2)}</td>
-                    <td className="r">{t.details.hold_hours.toFixed(1)} h</td>
+                    <td className="r">{t.details.hold_hours.toFixed(1)} jam</td>
                   </tr>
                 );
               })}
@@ -1123,14 +1127,14 @@ function Runs({ runs, selected, onSelect, onDeleted }: {
   onSelect: (id: number) => void;
   onDeleted: () => void;
 }) {
-  if (!runs.length) return <Empty>No backtests yet. Set one up on the left.</Empty>;
+  if (!runs.length) return <Empty>Belum ada backtest. Buat di tab Tes baru.</Empty>;
   const remove = async (id: number) => {
-    if (!window.confirm(`Delete backtest #${id}?`)) return;
+    if (!window.confirm(`Hapus backtest #${id}?`)) return;
     try {
       await apiSend("DELETE", `backtest/runs/${id}`);
       onDeleted();
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : "Could not delete.");
+      window.alert(err instanceof Error ? err.message : "Gagal menghapus.");
     }
   };
   return (
@@ -1139,13 +1143,13 @@ function Runs({ runs, selected, onSelect, onDeleted }: {
         <thead>
           <tr>
             <th>#</th>
-            <th>Strategy</th>
-            <th>Method</th>
-            <th>Pairs</th>
+            <th>Strategi</th>
+            <th className="r">Hasil</th>
+            <th className="r">Rata-rata R</th>
+            <th className="r">Trade</th>
+            <th>Metode</th>
+            <th>Pair</th>
             <th>Status</th>
-            <th className="r">Trades</th>
-            <th className="r">Return</th>
-            <th className="r">Avg R</th>
             <th />
           </tr>
         </thead>
@@ -1159,26 +1163,26 @@ function Runs({ runs, selected, onSelect, onDeleted }: {
                   {r.strategy}
                   {r.market === "futures" ? <span className="block text-xs text-faint">futures</span> : null}
                 </td>
+                <td className={`r ${ret.cls}`}>{ret.text}</td>
+                <td className={`r ${signed(r.headline?.expectancy_r, "").cls}`}>{fmt(r.headline?.expectancy_r)}</td>
+                <td className="r">{r.mode === "pattern_report" ? "—" : (r.headline?.trades ?? "—")}</td>
                 <td className="text-muted">{MODES[r.mode]?.label ?? r.mode}</td>
                 <td>{r.symbols.length > 3 ? `${r.symbols.slice(0, 3).join(", ")} +${r.symbols.length - 3}` : r.symbols.join(", ")}</td>
                 <td className={r.status === "failed" ? "text-down" : r.status === "completed" ? "" : "text-brass"}>
-                  {r.status === "running" ? r.progress ?? "Running" : r.status}
+                  {r.status === "running" ? r.progress ?? "Berjalan" : (RUN_STATUS[r.status] ?? r.status)}
                 </td>
-                <td className="r">{r.mode === "pattern_report" ? "—" : (r.headline?.trades ?? "—")}</td>
-                <td className={`r ${ret.cls}`}>{ret.text}</td>
-                <td className="r">{fmt(r.headline?.expectancy_r)}</td>
                 <td className="r">
                   {r.status !== "running" ? (
                     <button
                       type="button"
-                      aria-label={`Delete backtest ${r.id}`}
+                      aria-label={`Hapus backtest ${r.id}`}
                       className="text-faint hover:text-down"
                       onClick={(e) => {
                         e.stopPropagation();
                         void remove(r.id);
                       }}
                     >
-                      Delete
+                      Hapus
                     </button>
                   ) : null}
                 </td>
@@ -1192,43 +1196,79 @@ function Runs({ runs, selected, onSelect, onDeleted }: {
 }
 
 export function BacktestingView() {
+  const params = useSearchParams();
   const meta = useApi<StrategiesResponse>("strategies");
   const runs = useApi<{ runs: BacktestRunSummary[] }>("backtest/runs", 5000);
   const [picked, setSelected] = useState<number | null>(null);
+  const [chosenTab, setTab] = useState<"results" | "new" | null>(params.has("strategy") ? "new" : null);
   const firstDone = useMemo(() => runs.data?.runs.find((r) => r.status === "completed")?.id ?? null, [runs.data]);
   const selected = picked ?? firstDone;
   const selectedRun = runs.data?.runs.find((r) => r.id === selected);
+  const tab = chosenTab ?? (runs.data && runs.data.runs.length === 0 ? "new" : "results");
 
   return (
-    <div className="space-y-10">
-      <PageHeader title="Backtesting">
-        <span>Replay a strategy on real history, with costs, before you trust it with money.</span>
+    <div className="max-w-6xl space-y-8">
+      <PageHeader title="Backtest">
+        <span>Uji strategi di data historis asli, lengkap dengan biaya, sebelum dipercaya pakai uang.</span>
       </PageHeader>
       {meta.error ? <ErrorNote message={meta.error} /> : null}
-      <div className="grid grid-cols-1 gap-12 xl:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
-        <section aria-labelledby="new-heading" className="min-w-0">
-          <h2 id="new-heading" className="heading border-b border-rule pb-2">
-            New backtest
-          </h2>
-          <div className="mt-4">{meta.data ? <NewRun meta={meta.data} onQueued={(id) => { setSelected(id); runs.reload(); }} /> : <Loading />}</div>
+      <div role="tablist" aria-label="Backtest" className="flex gap-2">
+        {(
+          [
+            ["results", `Hasil${runs.data ? ` (${runs.data.runs.length})` : ""}`],
+            ["new", "Tes baru"],
+          ] as const
+        ).map(([k, label]) => (
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            aria-selected={tab === k}
+            onClick={() => setTab(k)}
+            className={`rounded-sm border px-3 py-1.5 ${tab === k ? "border-paper bg-paper text-ground" : "border-rule-strong text-muted hover:text-paper"}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === "new" ? (
+        <section aria-label="Tes baru" className="max-w-2xl">
+          {meta.data ? (
+            <NewRun
+              meta={meta.data}
+              onQueued={(id) => {
+                setSelected(id);
+                setTab("results");
+                runs.reload();
+              }}
+            />
+          ) : (
+            <Loading />
+          )}
         </section>
-        <section aria-labelledby="runs-heading" className="min-w-0 space-y-8">
-          <div>
-            <h2 id="runs-heading" className="heading border-b border-rule pb-2">
-              Runs
-            </h2>
-            <div className="mt-3">
-              {runs.error ? <ErrorNote message={runs.error} /> : null}
-              {runs.data ? <Runs runs={runs.data.runs} selected={selected} onSelect={setSelected} onDeleted={() => { setSelected(null); runs.reload(); }} /> : null}
-            </div>
-          </div>
+      ) : (
+        <section aria-label="Hasil" className="min-w-0 space-y-8">
+          {runs.error ? <ErrorNote message={runs.error} /> : null}
+          {runs.data ? (
+            <Runs
+              runs={runs.data.runs}
+              selected={selected}
+              onSelect={setSelected}
+              onDeleted={() => {
+                setSelected(null);
+                runs.reload();
+              }}
+            />
+          ) : (
+            <Loading />
+          )}
           {selected !== null ? (
             <div className="border-t border-rule pt-6">
               <Detail key={`${selected}-${selectedRun?.status}`} id={selected} />
             </div>
           ) : null}
         </section>
-      </div>
+      )}
     </div>
   );
 }

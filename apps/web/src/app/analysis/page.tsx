@@ -5,11 +5,11 @@ import { Loading } from "@/components/States";
 
 import { AnalysisView } from "./analysis-view";
 
-export const metadata: Metadata = { title: "Asset analysis" };
+export const metadata: Metadata = { title: "Analisis koin" };
 
 export default function AnalysisPage() {
   return (
-    <Suspense fallback={<Loading label="Loading chart" />}>
+    <Suspense fallback={<Loading label="Memuat chart" />}>
       <AnalysisView />
     </Suspense>
   );

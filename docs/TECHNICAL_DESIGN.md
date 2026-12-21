@@ -138,4 +138,4 @@ stale data).
 Structured JSON logs on stdout (Render captures them). Notable events: `ws.connected`, `ws.stale`,
 `ws.reconnect_scheduled`, `binance.rest.rate_limited`, `engine.gap_filled`, `engine.exchange_gap`,
 `data.reconcile_mismatch`, `engine.candle_rejected`, `scanner.run`, `worker.start_failed`, `http.request`.
-Engine counters are published in the heartbeat and shown on the dashboard's Settings page.
+Engine counters are published in the heartbeat and shown on the dashboard under Pengaturan › Sistem.

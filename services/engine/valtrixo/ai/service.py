@@ -56,7 +56,7 @@ def provider_config(settings: Settings) -> ProviderConfig:
 def keybox(settings: Settings) -> KeyBox:
     if not settings.ai_key_encryption_secret:
         raise AIUnavailableError(
-            "Set AI_KEY_ENCRYPTION_SECRET on the server (32+ characters) to store AI keys."
+            "Isi AI_KEY_ENCRYPTION_SECRET di server (32+ karakter) supaya key AI bisa disimpan."
         )
     return KeyBox(settings.ai_key_encryption_secret)
 
@@ -80,7 +80,7 @@ async def save_key(
     existing = await session.get(AIProviderKey, provider)
     if api_key is None:
         if existing is None:
-            raise AIUnavailableError(f"Enter the {provider} API key first.")
+            raise AIUnavailableError(f"Isi API key {provider} dulu.")
         existing.model = model
         return existing
     encrypted = keybox(settings).encrypt(provider, api_key)
@@ -113,7 +113,7 @@ async def delete_key(session: AsyncSession, provider: Provider) -> bool:
 async def decrypted_key(session: AsyncSession, settings: Settings, provider: Provider) -> tuple[str, str]:
     row = await session.get(AIProviderKey, provider)
     if row is None:
-        raise AIUnavailableError(f"No {provider} API key saved yet.")
+        raise AIUnavailableError(f"Belum ada API key {provider} yang tersimpan.")
     return keybox(settings).decrypt(provider, row.encrypted_key), row.model
 
 
@@ -153,22 +153,22 @@ async def analyze(
     cfg = await ai_settings(session)
     chosen: Provider | None = provider or cfg.active_provider  # type: ignore[assignment]
     if chosen not in PROVIDERS:
-        raise AIUnavailableError("Choose an AI provider and save its API key first.")
+        raise AIUnavailableError("Pilih AI dan simpan API key-nya dulu di Pengaturan > AI.")
     assert chosen is not None
     key, model = await decrypted_key(session, settings, chosen)
     if await used_today(session, now) >= cfg.daily_request_limit:
         raise DailyLimitError(
-            f"Today's AI limit of {cfg.daily_request_limit} requests is used. It resets at 00:00 UTC."
+            f"Jatah AI hari ini ({cfg.daily_request_limit} request) sudah habis. Reset jam 07.00 WIB."
         )
     asset = await trepo.asset_by_symbol(session, symbol)
     if asset is None:
-        raise ContextError(f"{symbol} is not tracked by the scanner.")
+        raise ContextError(f"{symbol} tidak dipantau scanner.")
     frames = await _frames(session, symbol)
     now_ms = int(now.timestamp() * 1000)
     problems = check_fresh(frames, now_ms)
     if problems:
         raise ContextError(
-            "Market data is not fresh enough, so nothing was sent to the AI: " + "; ".join(problems)
+            "Data pasar belum cukup baru, jadi tidak ada yang dikirim ke AI: " + "; ".join(problems)
         )
     price = await _current_price(session, asset, frames, now)
     risk = await trepo.active_risk_settings(session)
