@@ -127,6 +127,9 @@ class Settings(BaseSettings):
         alias="BINANCE_ARCHIVE_LISTING_URL",
     )
     data_dir: str = Field(default="data", alias="VALTRIXO_DATA_DIR")
+    # Called by the guard after every check (valtrixo/ops/guard.py): a service outside this server, such as
+    # healthchecks.io, warns when the calls stop because the server itself is down. Empty: off
+    heartbeat_url: str = Field(default="", alias="HEARTBEAT_URL")
 
     # --- AI analyst (the user's own OpenAI / Anthropic keys) -----------------------------------
     # Secret used to encrypt stored API keys. Without it, AI keys cannot be saved.

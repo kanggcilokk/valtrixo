@@ -970,6 +970,16 @@ export interface ModeReport {
   delisted_known: boolean;
 }
 
+/** What the guard found at its last check, and the state of the backups. */
+export interface GuardState {
+  active: boolean;
+  checked_at: string | null;
+  problems: { code: string; text: string; since: string; told: boolean }[];
+  outside: boolean;
+  outside_error: string | null;
+  backup: { at: string | null; bytes: number | null; copies: boolean; copy_at: string | null; copy_error: string | null };
+}
+
 /** A PAPER trade of a trading mode. Nothing was bought. */
 export interface PaperTrade {
   id: number;

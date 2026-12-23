@@ -3,7 +3,7 @@
 # With a file name it writes one backup there and keeps it (migrate.sh does this before every migration).
 # Candles (Spot and futures) and snapshots are skipped: they are re-downloaded from Binance. Everything you
 # entered or produced (journal, risk settings, AI keys and predictions, backtests, forecasts) is kept.
-# Restore: sudo -u postgres pg_restore --clean --if-exists -d valtrixo /var/backups/valtrixo/valtrixo-YYYY-MM-DD.dump
+# Restore: bash /root/valtrixo/deploy/vps/backup-copy.sh restore /var/backups/valtrixo/valtrixo-YYYY-MM-DD.dump
 #   sh backup.sh                                   # daily backup
 #   sh backup.sh /var/backups/valtrixo/x.dump      # one named backup, not rotated
 set -eu
@@ -24,4 +24,8 @@ runuser -u postgres -- pg_dump -Fc \
 mv "$TARGET.part" "$TARGET"
 if [ -z "$OUT" ]; then
 	find "$DIR" -maxdepth 1 -name 'valtrixo-*.dump' -mtime +14 -delete
+	# tells the guard that there is a backup and, once set up, sends an encrypted copy to Telegram. The copy
+	# installed by install.sh is used: root must not run files that the app's own user can change
+	COPY=/usr/local/lib/valtrixo/backup-copy.sh
+	if [ -f "$COPY" ]; then bash "$COPY" after "$TARGET" || echo "backup copy failed" >&2; fi
 fi

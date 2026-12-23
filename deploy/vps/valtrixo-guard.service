@@ -1,0 +1,22 @@
+# /etc/systemd/system/valtrixo-guard.service — checks that Valtrixo still works and says so on Telegram when it
+# does not. Started every five minutes by valtrixo-guard.timer, apart from the worker it watches.
+# See what it found: journalctl -u valtrixo-guard -n 20
+[Unit]
+Description=Valtrixo guard
+After=network-online.target
+Wants=network-online.target
+# after a rollback to a release without the guard, the timer skips quietly
+ConditionPathExists=/opt/valtrixo/services/engine/valtrixo/ops/guard.py
+
+[Service]
+Type=oneshot
+User=valtrixo
+WorkingDirectory=/opt/valtrixo/services/engine
+EnvironmentFile=/opt/valtrixo/services/engine/.env
+ExecStart=/opt/valtrixo/services/engine/.venv/bin/python -m valtrixo.ops.guard
+Nice=5
+MemoryMax=400M
+TimeoutStartSec=150
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full

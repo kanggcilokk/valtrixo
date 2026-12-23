@@ -3,8 +3,10 @@ exception text that could contain it."""
 
 from __future__ import annotations
 
+import asyncio
 import html
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -22,11 +24,23 @@ class TelegramClient:
     base_url: str = API
     timeout_s: float = 15.0
 
-    async def _call(self, token: str, method: str, payload: dict[str, Any] | None = None) -> Any:
+    async def _call(
+        self, token: str, method: str, payload: dict[str, Any] | None = None, file: Path | None = None
+    ) -> Any:
         own = self.client is None
         client = self.client or httpx.AsyncClient(timeout=self.timeout_s)
         try:
-            r = await client.post(f"{self.base_url}/bot{token}/{method}", json=payload or {})
+            url = f"{self.base_url}/bot{token}/{method}"
+            if file is None:
+                r = await client.post(url, json=payload or {})
+            else:
+                body = await asyncio.to_thread(file.read_bytes)  # at most 45 MB
+                r = await client.post(
+                    url,
+                    data=payload or {},
+                    files={"document": (file.name, body, "application/octet-stream")},
+                    timeout=self.timeout_s,
+                )
         except httpx.HTTPError as exc:
             raise TelegramError(f"Telegram tidak bisa dihubungi ({type(exc).__name__})") from None
         finally:
@@ -65,6 +79,24 @@ class TelegramClient:
             "sendMessage",
             {"chat_id": chat_id, "text": text[:4000], "parse_mode": "HTML", "disable_web_page_preview": True},
         )
+
+    async def send_file(self, token: str, chat_id: str, path: Path, caption: str) -> int:
+        """Send a file without a sound; returns the message's id."""
+        got = await self._call(
+            token,
+            "sendDocument",
+            {"chat_id": chat_id, "caption": caption[:1000], "disable_notification": "true"},
+            path,
+        )
+        return int(got["message_id"])
+
+    async def remove(self, token: str, chat_id: str, message_id: int) -> bool:
+        """Delete one of the bot's own messages. Telegram allows that for two days; False when it refused."""
+        try:
+            await self._call(token, "deleteMessage", {"chat_id": chat_id, "message_id": message_id})
+        except TelegramError:
+            return False
+        return True
 
 
 def esc(value: object) -> str:

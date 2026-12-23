@@ -57,6 +57,7 @@ Base URL: the `valtrixo-api` service (locally `http://localhost:8000`). Interact
 | GET | `/api/decisions/modes` | read | The test of the two trading modes: per mode the verdict, conditions, results next to BTC, random entries and variants, years, equity curve and potential |
 | GET | `/api/decisions/{symbol}/history` | read | How the decisions for one symbol changed (`market`, `limit` ≤ 200) |
 | GET | `/api/performance/signals` | read | Paper results of the current engine version's signals per market; rates and averages are null below 30 finished trades |
+| GET | `/api/guard` | read | What the guard found last, and the state of the backups; never the address it calls |
 | GET | `/api/notifications` | read | The decision engine's Telegram messages with their status (`limit` ≤ 200) |
 | GET | `/api/portfolio/overview` | read | Spot holdings at average cost and market value; capital invested, USDT balance, total value, realized and unrealized P/L, each separate |
 | GET | `/api/portfolio/transactions` | read | Transactions, newest first (`asset`, `include_reversed`, `limit` ≤ 1000), each with its audit history |

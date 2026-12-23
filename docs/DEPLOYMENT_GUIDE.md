@@ -86,7 +86,7 @@ For a public repository, skip the key and clone with `git clone https://github.c
   `/var/lib/valtrixo/data`;
 - installs the Python packages, runs the database migrations, installs and builds the dashboard;
 - installs and starts `valtrixo-api`, `valtrixo-worker` and `valtrixo-web` (systemd) and the weekly
-  `valtrixo-train.timer`, writes the Caddy config
+  `valtrixo-train.timer`, a check every five minutes (`valtrixo-guard.timer`), writes the Caddy config
   for your domain (HTTPS certificate obtained and renewed automatically), and a daily backup job;
 - checks that the API and dashboard answer, that Binance and data.binance.vision are reachable from the
   server, and that your domain points at it.
@@ -123,7 +123,7 @@ bash /root/valtrixo/deploy/vps/migrate.sh --rollback <commit>
 It lists the migrations it will undo (tables and columns they added are dropped with their data), takes a
 backup, asks you to type `rollback`, runs the downgrade with the installed version, then installs that commit.
 The clone keeps the newer code, so the next `update.sh` stops at its migrations again until you apply them.
-Restore a backup with `sudo -u postgres pg_restore --clean --if-exists -d valtrixo <file>.dump`.
+Restore a backup with `bash /root/valtrixo/deploy/vps/backup-copy.sh restore <file>.dump` (see Backups).
 
 The first update to a version with this rule runs the old `update.sh`; it pulls the code and starts the new
 installer, so the rule already applies to that update.
@@ -132,9 +132,55 @@ installer, so the rule already applies to that update.
 
 `/etc/cron.daily/valtrixo-backup` writes `/var/backups/valtrixo/valtrixo-YYYY-MM-DD.dump` every day and keeps
 14 days. It skips market candles (re-downloaded from Binance) and keeps everything you entered or produced:
-journal, risk settings, AI keys (encrypted) and predictions, backtests. Copy the files off the server now and
-then, together with a private copy of `AI_KEY_ENCRYPTION_SECRET`. Restore:
-`sudo -u postgres pg_restore --clean --if-exists -d valtrixo /var/backups/valtrixo/<file>.dump`.
+journal, risk settings, AI keys (encrypted) and predictions, backtests. These files are on the same server, so they
+do not help when the server itself is lost.
+
+**A copy outside the server.** After
+
+```bash
+bash /root/valtrixo/deploy/vps/backup-copy.sh setup
+```
+
+an encrypted copy goes to your own Telegram chat every day, without a sound. `setup` shows a key once and asks for its
+last four characters; keep the key somewhere else (a password manager, paper). Without it nobody can open a copy,
+you included. The copy is locked with gpg (AES-256) before it leaves the server. It leaves out candles and past
+forecasts (about 2 GB a year) so that it stays small; above 45 MB it is sent in parts. Yesterday's copy is deleted from the
+chat when today's has arrived, that of every Sunday stays. `off` stops it, `send` sends one now, `key` shows the key.
+
+**Restoring**, from a copy or from a file in `/var/backups/valtrixo`:
+
+```bash
+bash /root/valtrixo/deploy/vps/backup-copy.sh restore valtrixo-2026-12-23.dump.gpg   # all parts, when it has parts
+```
+
+It loads the backup into a new database, checks it against the installed version, shows what is in it and asks you to
+type `restore`. The present database is renamed, not deleted, so it can be put back. On a new server: install Valtrixo
+first, upload the file, run the command and enter the key; then enter the Telegram token and AI keys again, because the
+secret that locks them is in the old server's `.env` and not in the copy.
+
+### The guard
+
+`valtrixo-guard.timer` checks every five minutes that the database answers, the worker reports, the signals are worked
+out, the PAPER modes do not fail, the API and the dashboard answer, the disk has room, the daily backup was made and the
+weekly run did not fail. What is wrong for two checks in a row goes to Telegram, once, with the command that shows more;
+again after a day if it lasts, and when it is over. Restarts and updates say nothing. It is a program of its own
+(`valtrixo/ops/guard.py`), because a worker that has stopped cannot report itself, and it remembers the encrypted
+Telegram settings for when the database is what is down. The state is on Pengaturan › Sistem and with:
+
+```bash
+bash /root/valtrixo/deploy/vps/guard.sh
+```
+
+**When the server itself is down** nothing on it can warn you. A free service outside can, for example healthchecks.io:
+make a check with a period of 5 minutes and a grace time of 15 minutes, connect Telegram or e-mail there, copy its ping
+address and run
+
+```bash
+bash /root/valtrixo/deploy/vps/guard.sh outside https://hc-ping.com/your-address
+```
+
+The guard then calls it after every check. When the calls stop, the service warns. They also stop while there is a
+problem that Telegram did not take. The address says nothing about your trades; only the time of each call is visible there.
 
 ### If something is wrong
 

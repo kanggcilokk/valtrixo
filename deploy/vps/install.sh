@@ -11,8 +11,8 @@
 # before changing anything; review them and apply them with deploy/vps/migrate.sh (backup, then confirmation).
 #
 # Installs: PostgreSQL, Python 3.12, Node.js 22, Caddy (automatic HTTPS), three systemd services
-# (valtrixo-api, valtrixo-worker, valtrixo-web), a weekly timer (valtrixo-train, then valtrixo-evaluate) and a
-# daily database backup.
+# (valtrixo-api, valtrixo-worker, valtrixo-web), a weekly timer (valtrixo-train, then valtrixo-evaluate), a check
+# every five minutes (valtrixo-guard) and a daily database backup.
 # Nothing else is exposed: the API and dashboard listen on 127.0.0.1 and Caddy serves them on ports 80/443.
 set -euo pipefail
 
@@ -200,6 +200,7 @@ if [ "$SRC_DIR" != "$APP_DIR" ]; then
 		"$SRC_DIR/" "$APP_DIR/"
 	ok "code copied to $APP_DIR"
 fi
+touch "$DATA_DIR/guard.pause" # the guard waits while services are replaced, for 45 minutes at most
 chown -R "$APP_USER:$APP_USER" "$APP_DIR" "$APP_HOME"
 
 # -------------------------------------------------------------------------------------------- database
@@ -291,11 +292,12 @@ if [ $SKIP_SERVICES -eq 0 ]; then
 	install -m 644 "$APP_DIR"/deploy/vps/valtrixo-*.timer /etc/systemd/system/
 	systemctl daemon-reload
 	systemctl enable valtrixo-api valtrixo-worker valtrixo-web >/dev/null 2>&1
-	systemctl enable --now valtrixo-train.timer >/dev/null 2>&1
+	systemctl enable --now valtrixo-train.timer valtrixo-guard.timer >/dev/null 2>&1
 	systemctl restart valtrixo-api valtrixo-worker valtrixo-web
 	ok "valtrixo-api, valtrixo-worker, valtrixo-web running"
 	ok "forecast model training scheduled for Sundays 19:00 UTC (does nothing unless FORECAST_MODEL_ENABLED=true)"
 	ok "decision engine evaluation runs after it (does nothing unless DECISION_ENGINE_ENABLED=true)"
+	ok "guard checks every five minutes and warns on Telegram (deploy/vps/guard.sh)"
 
 	sed "s/app\.example\.com/$DOMAIN/" "$APP_DIR/deploy/vps/Caddyfile" >/etc/caddy/Caddyfile
 	caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || die "Caddyfile is invalid"
@@ -303,7 +305,8 @@ if [ $SKIP_SERVICES -eq 0 ]; then
 	systemctl reload-or-restart caddy
 	ok "Caddy serving https://$DOMAIN"
 
-	install -m 755 "$APP_DIR/deploy/vps/backup.sh" /etc/cron.daily/valtrixo-backup
+	install -D -m 755 -o root -g root "$SRC_DIR/deploy/vps/backup-copy.sh" /usr/local/lib/valtrixo/backup-copy.sh
+	install -m 755 -o root -g root "$SRC_DIR/deploy/vps/backup.sh" /etc/cron.daily/valtrixo-backup
 	ok "daily backup to /var/backups/valtrixo (journal, settings, AI log, backtests; 14 days kept)"
 fi
 
@@ -340,6 +343,8 @@ elif [ "$RESOLVED" != "$IP" ]; then
 else
 	ok "$DOMAIN points to this server ($IP)"
 fi
+
+rm -f /var/lib/valtrixo/data/guard.pause
 
 # --------------------------------------------------------------------------------------------- summary
 DASH=$(get_kv "$WEB_ENV" DASHBOARD_BASIC_AUTH)
