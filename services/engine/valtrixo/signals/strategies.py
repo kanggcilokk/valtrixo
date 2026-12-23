@@ -20,7 +20,7 @@ import numpy as np
 from valtrixo.core.timeframes import Timeframe
 from valtrixo.signals import candles
 from valtrixo.signals import indicators as ind
-from valtrixo.signals.bars import F64, Bars, align, take
+from valtrixo.signals.bars import F64, I64, Bars, align, take
 
 ENTRY_TF = Timeframe.M15  # simulation timeframe
 REQUIRED_TFS = (Timeframe.M15, Timeframe.H1, Timeframe.H4, Timeframe.D1)
@@ -830,6 +830,110 @@ class FadeBounce1D(Strategy):
             }
 
 
+class _Hourly(Strategy):
+    """Daily levels and a daily ATR, looked at on every hourly close: the entry comes in the hour in which the
+    daily rule starts to hold instead of at the end of that day. All daily figures are of days that had ended
+    before the hour did, so nothing of the running day is used except the price itself."""
+
+    def evaluate(
+        self, frames: Mapping[Timeframe, Bars], btc: Mapping[Timeframe, Bars] | None = None
+    ) -> SignalSet:
+        missing = [tf.value for tf in REQUIRED_TFS if tf not in frames]
+        if missing:
+            raise ValueError(f"missing timeframes: {', '.join(missing)}")
+        h1, d1 = frames[Timeframe.H1], frames[Timeframe.D1]
+        f = context_features(frames, btc, Timeframe.H1)
+        # the newest day that ended before this hour; at midnight that is yesterday, not the day just over
+        day = np.searchsorted(d1.close_time, h1.close_time, side="left").astype(np.int64) - 1
+        f["atr"] = take(ind.atr(d1.high, d1.low, d1.close, 14), day)
+        conditions = self.hourly_rules(h1, d1, day, f)
+        holds = np.ones(len(h1), dtype=bool)
+        for cond in conditions.values():
+            holds &= cond
+        conditions["just_now"] = self.just_now(h1, f, holds)
+        entry = holds & conditions["just_now"] & np.isfinite(f["atr"])
+        out = project(h1, frames[ENTRY_TF], entry, conditions, f, self.spec.entry_timeframe.value)
+        out.side = self.spec.sign
+        return out
+
+    @abstractmethod
+    def hourly_rules(self, h1: Bars, d1: Bars, day: I64, f: dict[str, F64]) -> dict[str, np.ndarray]: ...
+
+    def just_now(self, h1: Bars, f: dict[str, F64], holds: np.ndarray) -> np.ndarray:
+        """Whether this is the first hour: later ones are the same setup."""
+        return ~np.concatenate([[False], holds[:-1]])
+
+    def rules(self, f: dict[str, F64]) -> dict[str, np.ndarray]:
+        raise NotImplementedError("hourly strategies decide in hourly_rules")
+
+
+class HourlyBreakout(_Hourly):
+    """The daily breakout (``trend_1d``), bought in the hour it happens."""
+
+    spec = StrategySpec(
+        key="trend_1d_hourly",
+        name="Trend breakout (level 1D, dicek tiap jam)",
+        version="1.0.0",
+        description="Beli di jam saat harga menembus high 20 hari terakhir, dengan stop dari ATR harian.",
+        rules=(
+            "Close 1H di atas high tertinggi 20 hari sebelumnya, dan jam sebelumnya belum",
+            "Harga di atas EMA50 harian",
+            "BTC 4H close di atas EMA50",
+        ),
+        params={"breakout_bars": 20},
+        entry_timeframe=Timeframe.H1,
+        default_preset="trend",
+    )
+
+    def hourly_rules(self, h1: Bars, d1: Bars, day: I64, f: dict[str, F64]) -> dict[str, np.ndarray]:
+        f["breakout_level"] = take(ind.highest(d1.high, int(self.spec.params["breakout_bars"])), day)
+        with np.errstate(invalid="ignore"):
+            rules = {
+                "daily_uptrend": h1.close > take(ind.ema(d1.close, 50), day),
+                "breakout": h1.close > f["breakout_level"],
+            }
+            if "btc_h4_close" in f:
+                rules["btc_not_falling"] = f["btc_h4_close"] > f["btc_h4_ema50"]
+        return rules
+
+    def just_now(self, h1: Bars, f: dict[str, F64], holds: np.ndarray) -> np.ndarray:
+        before = np.concatenate([[NAN], h1.close[:-1]])
+        with np.errstate(invalid="ignore"):
+            return np.asarray(before <= f["breakout_level"], dtype=bool)
+
+
+class HourlyFade(_Hourly):
+    """``FadeBounce1D``, shorted in the hour the bounce has become large enough."""
+
+    def __init__(self, key: str, fell: float, bounce: float = 0.05) -> None:
+        self.spec = StrategySpec(
+            key=key,
+            name="Short pantulan (dicek tiap jam)",
+            version="1.0.0",
+            description=(
+                f"Khusus futures. Short koin yang turun lebih dari {fell:.0%} dalam 30 hari, di jam saat "
+                f"pantulannya lewat {bounce:.0%} dalam 7 hari."
+            ),
+            rules=(
+                f"Turun lebih dari {fell:.0%} dalam 30 hari",
+                f"Naik lebih dari {bounce:.0%} dalam 7 hari",
+            ),
+            params={"fell": fell, "bounce": bounce},
+            entry_timeframe=Timeframe.H1,
+            default_preset="trend",
+            side="short",
+        )
+
+    def hourly_rules(self, h1: Bars, d1: Bars, day: I64, f: dict[str, F64]) -> dict[str, np.ndarray]:
+        for days in (7, 30):
+            f[f"change_{days}d"] = h1.close / take(d1.close, np.maximum(day - days + 1, -1)) - 1
+        with np.errstate(invalid="ignore"):
+            return {
+                "fell": f["change_30d"] < -self.spec.params["fell"],
+                "bounces": f["change_7d"] > self.spec.params["bounce"],
+            }
+
+
 STRATEGIES: dict[str, Strategy] = {
     s.spec.key: s
     for s in (
@@ -857,8 +961,10 @@ MODE_STRATEGIES: dict[str, Strategy] = {
     s.spec.key: s
     for s in (
         FadeBounce1D("fade_1d_short", 0.25),
-        FadeBounce1D("fade20_1d_short", 0.20),
-        FadeBounce1D("fade30_1d_short", 0.30),
+        HourlyBreakout(),
+        HourlyFade("fade_hourly_short", 0.25),
+        HourlyFade("fade20_hourly_short", 0.20),
+        HourlyFade("fade30_hourly_short", 0.30),
     )
 }
 

@@ -396,6 +396,58 @@ async def test_a_mode_that_passes_later_joins_and_shorts_only_a_healthy_market(
     assert before == [x.id for x in await world.rows(ModeTrade) if x.mode == "futures_days_fade"]
 
 
+async def test_the_hourly_version_takes_over_from_its_daily_spare(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await healthy(world)
+    await world.report("spot_days")
+    calls: list[tuple[str, int]] = []
+
+    async def found(_self: Any, _s: Any, m: mo.Mode, coins: dict[str, Bars], at: int) -> list[Any]:
+        calls.append((m.key, at))
+        return [
+            ps._Candidate(s, world.last[s], world.last[s] * 0.05, 1e8) for s in ("SOLUSDT",) if s in coins
+        ]
+
+    monkeypatch.setattr(ps.ModesPaper, "_days", found)
+    await world.close()
+    assert set(await world.trades("spot_days")) == {"SOLUSDT"}
+    await world.step()
+
+    # the hourly version passes: it decides at the next full hour, and the daily one opens nothing any more
+    await world.report("spot_hours")
+    await world.step(bars=3)
+    assert calls[-1] == ("spot_hours", world.day + HOUR_MS)
+    assert await world.trades("spot_hours") == {}  # SOL is held by the daily version still
+    texts = world.telegram.texts()
+    assert sum("ikut uji coba mulai sekarang" in x for x in texts) == 1
+    assert "Versi hariannya tidak membuka trade baru lagi" in texts[-1]
+    n = len(calls)
+    await world.step()  # between two full hours nothing is decided
+    assert len(calls) == n
+    await world.step({"SOLUSDT": 0.80})  # its stop
+    assert (await world.trades("spot_days"))["SOLUSDT"].state == "closed"
+    await world.step(bars=2)
+    t = (await world.trades("spot_hours"))["SOLUSDT"]
+    assert (
+        t.signal_at == ms_to_datetime(world.day + 2 * HOUR_MS)
+        and "JANGKA PENDEK" in world.telegram.texts()[-1]
+    )
+    await world.next_midnight()
+    assert {k for k, _at in calls[n:]} == {"spot_hours"}
+    state = {s.mode: s for s in await world.rows(ModeState)}
+    assert (
+        state["spot_hours"].day == ms_to_datetime(world.now)
+        and state["spot_days"].day < state["spot_hours"].day
+    )
+
+    settings = Settings(API_READ_TOKEN=READ, API_WS_TICKET_SECRET="s" * 32, DECISION_ENGINE_ENABLED=True)
+    app = create_app(settings, world.sessions)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as api:
+        got = (await api.get("/api/decisions/paper", headers=R)).json()["modes"]
+    assert [(m["mode"], m["active"]) for m in got][:2] == [("spot_hours", True), ("spot_days", False)]
+
+
 async def test_the_strategy_itself_decides_on_the_daily_close(world: World) -> None:
     """The real daily breakout, on real candle series: it fires on the day that breaks the 20-day high."""
     await world.report("spot_days")
@@ -433,7 +485,8 @@ async def test_the_page_shows_what_runs_until_when_and_the_history_next_to_it(wo
     app = create_app(settings, world.sessions)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as api:
         empty = (await api.get("/api/decisions/paper", headers=R)).json()
-        assert [m["mode"] for m in empty["modes"]] == list(ps.PAPER_MODES)
+        assert [m["mode"] for m in empty["modes"]] == [g[0] for g in ps.PAPER_GROUPS]
+        assert [m["every_hours"] for m in empty["modes"]] == [1, 1, 24, 1]
         assert not any(m["passed"] for m in empty["modes"]) and empty["modes"][0]["started_at"] is None
         await healthy(world)
         await world.report()

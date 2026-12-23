@@ -227,9 +227,7 @@ async def evaluate_modes(
     dead = set(found.delisted)
     daily: dict[str, Bars] = {}
     trades: dict[str, dict[str, list[mo.ModeTrade]]] = {m.key: {} for m in modes}
-    pools: dict[str, dict[str, list[list[mo.ModeTrade]]]] = {
-        m.key: {} for m in modes if m.of is None and not weeks
-    }
+    pools: dict[str, dict[str, list[list[mo.ModeTrade]]]] = {m.key: {} for m in modes if m.full}
     spans_of = {n: found.spans if n is None else largest(found.places, n) for n in {m.coins for m in modes}}
 
     async def load(symbol: str) -> None:

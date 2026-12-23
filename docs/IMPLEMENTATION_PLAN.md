@@ -424,6 +424,17 @@ undo its step. Rollback: docs/TRADING_MODES.md.
 
 Database: no change. The other modes keep their version and their PAPER trades. Rollback: docs/TRADING_MODES.md.
 
+## Step 4g: short-term modes every hour — complete
+
+| Work | Where |
+| --- | --- |
+| Daily levels and ATR looked at on every hourly close | `valtrixo/signals/strategies.py` (`HourlyBreakout`, `HourlyFade`) |
+| Hourly modes with their variants; the daily ones as spares that are tested in full | `valtrixo/decision/modes.py` |
+| Deciding every hour, and which version may open trades | `valtrixo/decision/paper_service.py` |
+| How often a mode looks, on the Sinyal page and in Uji dua mode | `apps/web/src/app/signals/paper-modes.tsx`, `app/performance/modes.tsx` |
+
+Database: no change. Rollback: docs/TRADING_MODES.md.
+
 Checked with unit tests (no look-ahead, gaps, delisting, accounting, every condition, noise against planted trends),
 integration tests (storage, API, dry run), simulated markets without any edge (nothing earned before costs), ten real
 coins, and a full-size rehearsal against a stand-in for Binance. Not yet run on the real delisted coins: that is what

@@ -10,40 +10,45 @@ import type { AccountFigures, HoldResult, ModeCheck, ModeReport, ModesResponse }
 import { useApi } from "@/lib/useApi";
 
 const TEXT: Record<string, { title: string; rule: string }> = {
-  spot_days: {
+  spot_hours: {
     title: "Spot jangka pendek",
-    rule: "Beli saat harga tembus high 20 hari (candle 1D), hanya di 15 koin paling ramai bulan itu, dan hanya saat BTC di atas rata-rata 200 hari. Ditutup lewat stop, target, atau paling lambat 7 hari.",
+    rule: "Beli di jam saat harga tembus high 20 hari terakhir (dicek tiap candle 1 jam tutup), hanya di 15 koin paling ramai bulan itu, dan hanya saat BTC di atas rata-rata 200 hari. Ditutup lewat stop, target, atau paling lambat 7 hari.",
   },
+  spot_days: { title: "Spot jangka pendek, versi harian", rule: "Versi yang dicek tiap jam belum dihitung." },
+  futures_days_long: { title: "Futures LONG, versi harian", rule: "Versi yang dicek tiap jam belum dihitung." },
+  futures_days_fade: { title: "Futures SHORT, versi harian", rule: "Versi yang dicek tiap jam belum dihitung." },
   spot_weeks: {
     title: "Spot jangka panjang",
     rule: "Beli saat harga lebih tinggi dari 10, 20, 40 dan 80 hari lalu, hanya saat BTC di atas rata-rata 200 hari. Dijual saat trend-nya patah atau kena stop. Dicek sekali sehari.",
   },
-  futures_days_long: {
+  futures_hours_long: {
     title: "Futures jangka pendek, LONG",
     rule: "Aturan yang sama dengan Spot jangka pendek, tanpa pinjaman (leverage 1x), dengan funding.",
   },
-  futures_days_fade: {
+  futures_hours_fade: {
     title: "Futures jangka pendek, SHORT",
-    rule: "Short koin lemah saat lagi mantul: sudah turun lebih dari 25% dalam 30 hari, lalu naik lebih dari 5% dalam 7 hari, hanya saat BTC di atas rata-rata 200 hari. Ditutup lewat stop, target, atau paling lambat 7 hari. Leverage 1x, dengan funding.",
+    rule: "Short koin lemah saat lagi mantul: sudah turun lebih dari 25% dalam 30 hari, lalu naik lebih dari 5% dalam 7 hari. Dicek tiap jam, hanya saat BTC di atas rata-rata 200 hari. Ditutup lewat stop, target, atau paling lambat 7 hari. Leverage 1x, dengan funding.",
   },
 };
+const DAILY = "Dicek sekali sehari (cadangan)";
 const COMPARE: Record<string, string> = {
-  spot_days_any: "Tanpa filter BTC",
-  spot_days_10: "Hanya 10 koin paling ramai",
-  spot_days_20: "20 koin paling ramai",
-  spot_days_all: "Semua koin",
-  spot_days_4h: "Ditambah sinyal 4H (cara lama)",
+  spot_hours_any: "Tanpa filter BTC",
+  spot_hours_10: "Hanya 10 koin paling ramai",
+  spot_hours_20: "20 koin paling ramai",
+  spot_hours_all: "Semua koin",
+  spot_days: DAILY,
   spot_weeks_any: "Tanpa filter BTC",
   spot_weeks_late: "Telat masuk 1 hari",
-  futures_days_long_any: "Tanpa filter BTC",
-  futures_days_long_10: "Hanya 10 koin paling ramai",
-  futures_days_long_20: "20 koin paling ramai",
-  futures_days_long_all: "Semua koin",
-  futures_days_long_4h: "Ditambah sinyal 4H (cara lama)",
-  futures_days_fade_any: "Tanpa filter BTC",
-  futures_days_fade_15: "Hanya 15 koin paling ramai",
-  futures_days_fade_20: "Turun lebih dari 20%",
-  futures_days_fade_30: "Turun lebih dari 30%",
+  futures_hours_long_any: "Tanpa filter BTC",
+  futures_hours_long_10: "Hanya 10 koin paling ramai",
+  futures_hours_long_20: "20 koin paling ramai",
+  futures_hours_long_all: "Semua koin",
+  futures_days_long: DAILY,
+  futures_hours_fade_any: "Tanpa filter BTC",
+  futures_hours_fade_15: "Hanya 15 koin paling ramai",
+  futures_hours_fade_20: "Turun lebih dari 20%",
+  futures_hours_fade_30: "Turun lebih dari 30%",
+  futures_days_fade: DAILY,
   futures_days_short: "Short saat harga jebol (cara lama)",
 };
 const VERDICT: Record<ModeReport["verdict"], { label: string; tone: string; text: string }> = {
@@ -210,6 +215,7 @@ function Potential({ m }: { m: ModeReport }) {
 function Mode({ m, others }: { m: ModeReport; others: ModeReport[] }) {
   const t = TEXT[m.mode] ?? { title: m.mode, rule: "" };
   const v = VERDICT[m.verdict];
+  const spare = others.some((o) => COMPARE[o.mode] === DAILY && o.verdict !== "failed");
   return (
     <section aria-labelledby={`mode-${m.mode}`} className="space-y-6">
       <div>
@@ -221,7 +227,7 @@ function Mode({ m, others }: { m: ModeReport; others: ModeReport[] }) {
         </div>
         <p className="mt-3 max-w-prose">{t.rule}</p>
         <p className="mt-2 max-w-prose text-muted">
-          {v.text} Diuji di {day(m.from)} sampai {day(m.to)}, {m.coins} koin ({m.delisted_coins} sudah delisting).
+          {spare && m.verdict === "failed" ? `${v.text} Versi yang dicek sekali sehari lolos, jadi itu yang dipakai.` : v.text} Diuji di {day(m.from)} sampai {day(m.to)}, {m.coins} koin ({m.delisted_coins} sudah delisting).
         </p>
       </div>
       <ul className="space-y-1.5">
@@ -279,7 +285,7 @@ export function ModesView({ market }: { market: Market }) {
         <p className="max-w-4xl">
           Uji dua mode di histori.{" "}
           <span className="text-muted">
-            Mode beli yang lolos dicoba di harga live tanpa uang: hasilnya di halaman{" "}
+            Mode yang lolos dicoba di harga live tanpa uang: hasilnya di halaman{" "}
             <Link href="/" className="text-paper underline decoration-faint underline-offset-4">
               Sinyal
             </Link>

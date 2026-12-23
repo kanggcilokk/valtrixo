@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict
 from valtrixo.api.deps import ReadRole, SessionDep, SettingsDep
 from valtrixo.api.routes_forecast import TrainingOut, reported
 from valtrixo.api.schemas import DecimalStr
+from valtrixo.core.timeframes import HOUR_MS
 from valtrixo.db import decision_repo as drepo
 from valtrixo.db import mode_repo as mrepo
 from valtrixo.db import repositories as repo
@@ -22,7 +23,7 @@ from valtrixo.decision import modes as mo
 from valtrixo.decision import paper as pp
 from valtrixo.decision import records as rec
 from valtrixo.decision import rules as dr
-from valtrixo.decision.paper_service import PAPER_MODES, selected
+from valtrixo.decision.paper_service import PAPER_MODES, active, selected, siblings
 from valtrixo.paper.live import OPEN_STATES
 from valtrixo.signals.strategies import STRATEGIES
 
@@ -149,6 +150,8 @@ class PaperModeOut(BaseModel):
     mode: str
     market: Market
     term: Literal["days", "weeks"]
+    every_hours: int  # how often it decides
+    active: bool  # may open trades; false for a version that another one replaced
     passed: bool  # its history test, for this version
     started_at: datetime | None
     checked: datetime | None  # the newest daily close it decided on
@@ -295,12 +298,15 @@ async def modes(session: SessionDep, _: ReadRole) -> ModesOut:
     found: dict[str, SetupRecord] = {}
     for m in ("spot", "futures"):
         found |= await drepo.newest_records(session, m, mo.MODES_VERSION)
-    rows = [found[k] for k in map(mo.row_key, mo.MODES) if k in found]
+    stored = [(m, found[mo.row_key(m)]) for m in mo.MODES if mo.row_key(m) in found]
+    rows = [r for _m, r in stored]
+    keys = {m.key for m, _r in stored}
     return ModesOut(
         version=mo.MODES_VERSION,
         evaluation=reported(worker.get("evaluation"), datetime.now(UTC)),
         measured_at=max((r.created_at for r in rows), default=None),
-        modes=[r.details for r in rows],
+        # what a mode is compared with can change after its test ran: a daily mode became a spare
+        modes=[r.details | {"compare_with": m.of if m.of in keys else None} for m, r in stored],
     )
 
 
@@ -371,9 +377,14 @@ async def paper(session: SessionDep, settings: SettingsDep, _: ReadRole) -> Pape
     rows = await mrepo.trades(session, mo.MODES_VERSION, PAPER_MODES)
     now = datetime.now(UTC)
     out = []
+    chosen = active(reports)
     for m in selected():
         if m.market == "futures" and not settings.futures_enabled:
             continue
+        group = siblings(m.key)
+        idle = m.key not in chosen and (m.key != group[0] or any(k in chosen for k in group))
+        if idle and not any(t.mode == m.key for t in rows):
+            continue  # another version of it runs, and this one never did
         state = states.get(m.key)
         if state is not None and state.version != mo.MODES_VERSION:
             state = None
@@ -402,6 +413,8 @@ async def paper(session: SessionDep, settings: SettingsDep, _: ReadRole) -> Pape
                     "mode": m.key,
                     "market": m.market,
                     "term": m.term,
+                    "every_hours": m.every // HOUR_MS,
+                    "active": m.key in chosen,
                     "passed": report is not None,
                     "started_at": state.started_at if state else None,
                     "checked": state.day if state else None,

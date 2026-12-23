@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { Empty, ErrorNote } from "@/components/States";
 import { when } from "@/lib/format";
-import { EXIT_WORDS, MODE_NAMES, between, days, paperMarket, percent0, waitingNote } from "@/lib/paper";
+import { EXIT_WORDS, MODE_NAMES, between, cadence, days, paperMarket, percent0, waitingNote } from "@/lib/paper";
 import type { PaperMode, PaperResponse, PaperTrade } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 
@@ -92,7 +92,8 @@ function Results({ modes }: { modes: PaperMode[] }) {
                 <td>
                   {MODE_NAMES[m.mode] ?? m.mode}
                   <span className="block text-xs text-muted">
-                    {m.passed ? (m.started_at ? `sejak ${when(m.started_at)}` : "belum mulai") : "belum lolos uji histori"}
+                    {m.active ? cadence(m) : m.passed ? "versi lama, tidak membuka trade baru" : "belum lolos uji histori"}
+                    {m.active ? (m.started_at ? `, sejak ${when(m.started_at)}` : ", belum mulai") : null}
                   </span>
                 </td>
                 <td className="r">{r.closed}</td>
@@ -202,7 +203,7 @@ export function PaperModes() {
           ))}
         </div>
       ) : (
-        <Empty>Belum ada trade PAPER yang jalan. Mode ini memutuskan sekali sehari, setelah candle harian tutup jam 07:00 WIB.</Empty>
+        <Empty>Belum ada trade PAPER yang jalan. Kalau tidak ada setup, tidak ada sinyal.</Empty>
       )}
       <Results modes={d.modes} />
       <Finished modes={d.modes} />

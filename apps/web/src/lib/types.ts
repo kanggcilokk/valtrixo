@@ -978,6 +978,10 @@ export interface PaperMode {
   mode: string;
   market: "spot" | "futures";
   term: "days" | "weeks";
+  /** How often it looks for new trades. */
+  every_hours: number;
+  /** May open trades. False for a version that another one replaced. */
+  active: boolean;
   passed: boolean;
   started_at: string | null;
   checked: string | null;
