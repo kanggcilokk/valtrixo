@@ -9,11 +9,15 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import desc, select
 
+from valtrixo.ai import explain as ex
+from valtrixo.ai import facts
 from valtrixo.ai import service as ai
 from valtrixo.ai.context import ContextError
 from valtrixo.ai.crypto import KeyBoxError
+from valtrixo.ai.facts import Facts
 from valtrixo.ai.providers import SUGGESTED_MODELS, AIClient, Provider, ProviderError
 from valtrixo.api.deps import ReadRole, SessionDep, SettingsDep, WriteRole
+from valtrixo.api.routes_decisions import decisions, paper
 from valtrixo.db.models import AIPrediction
 
 router = APIRouter(prefix="/api/ai", tags=["ai"])
@@ -188,6 +192,79 @@ async def analyze(
     finally:
         await client.aclose()
     return _prediction_out(row)
+
+
+class ExplainIn(BaseModel):
+    """``today``, ``signal:<id of a PAPER trade>`` or ``held:<market>:<symbol>:<ref_id>``."""
+
+    subject: str = Field(
+        max_length=80, pattern=r"^(today|signal:\d{1,15}|held:(spot|futures):[A-Z0-9]{2,30}:\d{1,15})$"
+    )
+
+
+class ExplanationOut(BaseModel):
+    subject: str
+    created_at: datetime
+    provider: str
+    model: str
+    cached: bool  # the same facts had been explained before; nothing was sent
+    short: str
+    why: list[str]
+    watch: list[str]
+
+
+async def _facts(subject: str, session: SessionDep, settings: SettingsDep, role: WriteRole) -> Facts:
+    """The facts behind what a page shows, from the same answers that page gets."""
+    kind, _, rest = subject.partition(":")
+    held = (await decisions(session, settings, role, None, True)).model_dump()["decisions"]
+    if kind == "held":
+        market, symbol, ref = rest.split(":")
+        found = next(
+            (d for d in held if (d["market"], d["symbol"], d["ref_id"]) == (market, symbol, int(ref))), None
+        )
+        if found is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Saran itu sudah tidak ada.")
+        return facts.held(found)
+    modes = (await paper(session, settings, role)).model_dump()["modes"]
+    if kind == "today":
+        return facts.today(modes, held)
+    for m in modes:
+        for t in (*m["running"], *m["finished"]):
+            if t["id"] == int(rest):
+                return facts.signal(t, m, modes)
+    raise HTTPException(status.HTTP_404_NOT_FOUND, "Sinyal itu tidak ada, atau sudah lama selesai.")
+
+
+@router.post("/explain", response_model=ExplanationOut)
+async def explain_it(
+    body: ExplainIn, request: Request, session: SessionDep, settings: SettingsDep, w: WriteRole
+) -> ExplanationOut:
+    """Puts one decision of the engine into plain words. The answer is refused when it holds a number that is
+    not in the engine's facts, a promise or a price prediction."""
+    told = await _facts(body.subject, session, settings, w)
+    client = _client(request, settings)
+    try:
+        row, cached = await ex.explain(session, settings, client, told)
+        await session.commit()
+    except ex.ExplanationError as exc:
+        await session.commit()  # keep the refused requests in the log
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+    except (ai.AIUnavailableError, KeyBoxError) as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    except ai.DailyLimitError as exc:
+        await session.commit()
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, str(exc)) from exc
+    finally:
+        await client.aclose()
+    assert row.answer is not None
+    return ExplanationOut(
+        subject=row.subject,
+        created_at=row.created_at,
+        provider=row.provider,
+        model=row.model,
+        cached=cached,
+        **row.answer,
+    )
 
 
 @router.get("/predictions")

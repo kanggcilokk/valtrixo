@@ -3,6 +3,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { Explain } from "@/components/Explain";
 import { useLiveData } from "@/components/LiveData";
 import { ErrorNote, Loading } from "@/components/States";
 import { DECISION_LABEL, decisionTone, needsAction } from "@/lib/decisions";
@@ -44,6 +45,7 @@ function Item({ x }: { x: Todo }) {
       <Link href={x.href} className={`mt-1 inline-block text-muted ${link}`}>
         {x.link}
       </Link>
+      {x.subject ? <Explain subject={x.subject} /> : null}
     </li>
   );
 }
@@ -316,7 +318,12 @@ export function SummaryView() {
         <div className="space-y-6">
           {known ? (
             <ToDo list={known} state={errors.length ? "failed" : d?.enabled ? "ok" : "off"} unproven={now !== null && paper.data !== null && newSignals(paper.data, now).some(({ m }) => !m.ready)}>
-              {paper.data?.enabled ? <MarketNow modes={paper.data.modes} /> : null}
+              {paper.data?.enabled ? (
+                <div>
+                  <MarketNow modes={paper.data.modes} />
+                  <Explain subject="today" label="Jelaskan keadaan sekarang pakai AI" />
+                </div>
+              ) : null}
               {d && !d.enabled ? (
                 <p className="max-w-prose text-muted">
                   Jadi belum ada saran atau sinyal. Set <code>DECISION_ENGINE_ENABLED=true</code> di <code>.env</code> backend, lalu restart worker dan API.

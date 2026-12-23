@@ -14,6 +14,8 @@ export interface Todo {
   text: string;
   href: string;
   link: string;
+  /** What the AI can be asked to explain. */
+  subject?: string;
   /** Colour of the title: selling all, selling a part, or nothing in particular. */
   tone?: "down" | "brass" | "up";
 }
@@ -42,6 +44,7 @@ function fromDecision(d: Decision): Todo {
     text: parts.join(" "),
     href: spot ? `/portfolio?asset=${c}` : "/journal",
     link: spot ? "Buka di Portfolio" : "Buka Jurnal",
+    subject: `held:${d.market}:${d.symbol}:${d.ref_id}`,
     tone: d.decision === "PARTIAL_SELL" ? "brass" : "down",
   };
 }
@@ -67,6 +70,7 @@ function fromSignal(t: PaperTrade, m: PaperMode): Todo {
     text: `${levels.join(", ")}. ${m.term === "weeks" ? "Dipegang sampai trend-nya patah." : "Ditutup paling lama 7 hari."}`,
     href: "/signals",
     link: "Lihat sinyalnya",
+    subject: `signal:${t.id}`,
     tone: t.side === "short" ? "down" : "up",
   };
 }

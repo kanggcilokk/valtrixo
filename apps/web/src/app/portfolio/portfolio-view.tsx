@@ -3,6 +3,7 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useState } from "react";
 
+import { Explain } from "@/components/Explain";
 import { Button, Field, Message } from "@/components/Form";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorNote, Loading } from "@/components/States";
@@ -101,6 +102,7 @@ function CoinDecision({ d, alone }: { d: Decision; alone: boolean }) {
       ) : null}
       {d.risks.length ? <p className="mt-1 max-w-prose text-brass">{d.risks.join(" ")}</p> : null}
       {d.late ? <p className="mt-1 text-brass">Datanya telat: keputusan ini dari {when(d.data_as_of)}.</p> : null}
+      <Explain subject={`held:${d.market}:${d.symbol}:${d.ref_id}`} label="Jelaskan saran ini pakai AI" />
       {events.length > 1 ? (
         <details className="mt-2 text-muted">
           <summary className="cursor-pointer">Riwayat keputusan</summary>

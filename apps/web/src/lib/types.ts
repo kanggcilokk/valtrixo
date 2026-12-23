@@ -119,6 +119,18 @@ export interface ScannerStatus {
   last_run: ScannerRun | null;
 }
 
+/** One decision of the engine in plain words, written by the owner's AI and checked against the engine's data. */
+export interface Explanation {
+  subject: string;
+  created_at: string;
+  provider: AIProvider;
+  model: string;
+  cached: boolean;
+  short: string;
+  why: string[];
+  watch: string[];
+}
+
 export interface ApiError {
   error: { code: string; message: string };
 }

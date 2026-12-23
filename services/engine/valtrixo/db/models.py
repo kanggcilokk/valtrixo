@@ -614,6 +614,32 @@ class AIPrediction(Base):
     )
 
 
+class AIExplanation(Base):
+    """What the AI was asked to explain and what was shown. Never read by the engine."""
+
+    __tablename__ = "ai_explanations"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    created_at: Mapped[datetime] = _created()
+    provider: Mapped[str] = mapped_column(String(20), nullable=False)
+    model: Mapped[str] = mapped_column(String(100), nullable=False)
+    subject: Mapped[str] = mapped_column(String(80), nullable=False)
+    digest: Mapped[str] = mapped_column(String(64), nullable=False)  # of the facts it was given
+    status: Mapped[str] = mapped_column(String(10), nullable=False)
+    answer: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    error: Mapped[str | None] = mapped_column(Text)
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
+
+    __table_args__ = (
+        CheckConstraint("status IN ('shown','rejected','error')", name="status"),
+        CheckConstraint("(status = 'shown') = (answer IS NOT NULL)", name="answer"),
+        Index("ix_ai_explanations_subject", "subject", "digest"),
+        Index("ix_ai_explanations_created", "created_at"),
+    )
+
+
 # ---------------------------------------------------------------------------------- live signals (phase 4)
 class LiveStrategy(Base):
     """Which strategies run on live candles, with which exit plan, and what happens on a signal."""
