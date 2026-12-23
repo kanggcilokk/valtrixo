@@ -771,6 +771,8 @@ async def test_the_api_shows_decisions_with_reasons_and_paper_results_apart(
     assert spot[1]["details"]["best"]["score"]["parts"] and spot[1]["signal_id"]
     only = (await api.get("/api/decisions?market=futures", headers=R)).json()["decisions"]
     assert {d["market"] for d in only} == {"futures"}
+    held = (await api.get("/api/decisions?held=true", headers=R)).json()["decisions"]
+    assert held and "pair" not in {d["kind"] for d in held}
 
     records = (await api.get("/api/decisions/records", headers=R)).json()
     first = records["markets"][0]

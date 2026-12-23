@@ -36,6 +36,7 @@ keys, never places orders and never requests withdrawal permissions. Leverage is
 | Step 4i | The short-term modes tested a second time, on July 2020 to November 2023: a mode has to earn there too, and a near miss gets a second chance with a higher limit | **Complete**; a test, then PAPER |
 | Step 4j | A purchase or a futures trade can name the signal it follows: stop, targets and time limit are then worked out from your own entry, with one message per event | **Complete**; advice only, nothing is sold for you |
 | Step 6a | A guard that says on Telegram when something has stopped, a call to a service outside for when the server is down, and an encrypted backup copy with a tested restore | **Complete**; the last two are switched on by hand ([DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md)) |
+| Step 5a | Ringkasan as home page: what to do now, your money, what you hold, and what is still missing before real money | **Complete** |
 | Next | 14 days of paper trading, dashboard, hardening | Planned, one pull request per step |
 | Later | One app with the Porto portfolio dashboard | Not scheduled |
 

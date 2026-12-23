@@ -16,7 +16,8 @@ export const GROUPS: NavGroup[] = [
     key: "trading",
     label: "Trading",
     items: [
-      { href: "/", label: "Sinyal" },
+      { href: "/", label: "Ringkasan" },
+      { href: "/signals", label: "Sinyal" },
       { href: "/portfolio", label: "Portfolio" },
       { href: "/journal", label: "Jurnal" },
       { href: "/risk", label: "Kalkulator posisi" },

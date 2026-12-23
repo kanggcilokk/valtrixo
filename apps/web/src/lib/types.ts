@@ -1028,6 +1028,14 @@ export interface PaperTrade {
   followed: boolean;
 }
 
+/** One condition before real money. ``met`` is null while it cannot be judged. */
+export interface PaperNeed {
+  code: "history" | "days" | "trades" | "average" | "fall";
+  met: boolean | null;
+  have: number | null;
+  need: number | null;
+}
+
 export interface PaperMode {
   mode: string;
   market: "spot" | "futures";
@@ -1045,6 +1053,9 @@ export interface PaperMode {
   note: string | null;
   results: { closed: number; win_rate: number | null; average_pct: number | null; return_pct: number; max_drawdown_pct: number };
   expected: { win_rate?: number; average_pct?: number; yearly_pct?: number; max_drawdown_pct?: number } | null;
+  /** Every condition in ``needs`` holds. */
+  ready: boolean;
+  needs: PaperNeed[];
   running: PaperTrade[];
   finished: PaperTrade[];
 }

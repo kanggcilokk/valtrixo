@@ -242,7 +242,7 @@ export function AnalysisView() {
 
           <p className="border-t border-rule pt-4 text-muted">
             Sinyal strategi untuk pair ini, lengkap dengan riwayatnya, ada di{" "}
-            <Link href="/" className="underline decoration-faint underline-offset-4 hover:decoration-paper">
+            <Link href="/signals" className="underline decoration-faint underline-offset-4 hover:decoration-paper">
               Trading › Sinyal
             </Link>
             .

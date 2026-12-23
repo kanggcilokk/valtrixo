@@ -19,6 +19,8 @@ const mode = (x: Partial<PaperMode>): PaperMode => ({
   note: null,
   results: { closed: 0, win_rate: null, average_pct: null, return_pct: 0, max_drawdown_pct: 0 },
   expected: null,
+  ready: false,
+  needs: [],
   running: [],
   finished: [],
   ...x,

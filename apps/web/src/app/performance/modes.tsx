@@ -327,7 +327,7 @@ export function ModesView({ market }: { market: Market }) {
           Uji dua mode di histori.{" "}
           <span className="text-muted">
             Mode yang lolos dicoba di harga live tanpa uang: hasilnya di halaman{" "}
-            <Link href="/" className="text-paper underline decoration-faint underline-offset-4">
+            <Link href="/signals" className="text-paper underline decoration-faint underline-offset-4">
               Sinyal
             </Link>
             .
