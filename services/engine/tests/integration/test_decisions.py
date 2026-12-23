@@ -771,11 +771,12 @@ async def test_the_modes_test_is_served_in_a_fixed_order(world: World, api: http
                     weeks=1,
                     data_from=ms_to_datetime(world.now - DAY_MS),
                     data_to=ms_to_datetime(world.now),
-                    details={"mode": m.key},
+                    details={"mode": m.key, "random": {"beaten": 0.9, "totals_pct": [1.0] * 200}},
                 )
             )
     got = (await api.get("/api/decisions/modes", headers=R)).json()
     assert [r["mode"] for r in got["modes"]] == [m.key for m in mo.MODES] and got["measured_at"]
+    assert all(r["random"] == {"beaten": 0.9} for r in got["modes"])
     # the test gives no permission to anything: the engine still has no records
     ready = (await api.get("/api/decisions", headers=R)).json()["records_ready"]
     assert ready == {"spot": False, "futures": False}

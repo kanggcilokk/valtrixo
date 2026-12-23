@@ -306,8 +306,16 @@ async def modes(session: SessionDep, _: ReadRole) -> ModesOut:
         evaluation=reported(worker.get("evaluation"), datetime.now(UTC)),
         measured_at=max((r.created_at for r in rows), default=None),
         # what a mode is compared with can change after its test ran: a daily mode became a spare
-        modes=[r.details | {"compare_with": m.of if m.of in keys else None} for m, r in stored],
+        modes=[_shown(r.details) | {"compare_with": m.of if m.of in keys else None} for m, r in stored],
     )
+
+
+def _shown(details: dict[str, Any]) -> dict[str, Any]:
+    """Without the result of every random account, which only the test itself needs."""
+    random = details.get("random")
+    if not random:
+        return details
+    return details | {"random": {k: v for k, v in random.items() if k != "totals_pct"}}
 
 
 def _paper_trade(t: ModeTrade, term: str) -> PaperTradeOut:

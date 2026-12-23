@@ -82,6 +82,11 @@ RANDOM_DRAWS = 6  # random moments per real trade
 RANDOM_ACCOUNTS = 200
 RANDOM_BEATEN = 0.95
 
+# --- the same test on the years before the weekly one, which starts three years ago. Fixed days, so it is
+# measured once. From the first month in which BTC's futures have a 200-day average and enough coins trade
+OLDER_FROM, OLDER_TO = 1_593_561_600_000, 1_701_388_800_000  # 2020-07-01, 2023-12-01
+TOGETHER_BEATEN = 0.975  # of random accounts over both periods: a second chance has to show more
+
 
 @dataclass(frozen=True, slots=True)
 class Mode:
@@ -732,6 +737,7 @@ def report(
             "beaten": beaten(random, run.total),
             "return_pct": float(np.median(random)) * 100,
             "best_return_pct": float(np.quantile(random, RANDOM_BEATEN)) * 100,
+            "totals_pct": [round(x * 100, 3) for x in random],
         }
         if random
         else None,
@@ -754,8 +760,48 @@ def report(
     }
 
 
+def with_older(r: dict[str, Any], older: dict[str, Any] | None) -> dict[str, Any]:
+    """The weekly report ``r`` of a short-term mode together with the same test on the older years.
+
+    A mode has to have earned something in the older years too, at double costs. And one that beats too few
+    random accounts in the last three years may still pass when it beats enough of them over both periods."""
+    if older is None:
+        return r | {"older": None}
+    a, o = r["account"], older["account"]
+    now, then = r["random"], older["random"]
+    both = None
+    if now and then:
+        # every pair of a random account of the one period and one of the other
+        pairs = np.outer(1 + np.array(now["totals_pct"]) / 100, 1 + np.array(then["totals_pct"]) / 100)
+        both = beaten(pairs.ravel().tolist(), (1 + a["return_pct"] / 100) * (1 + o["return_pct"] / 100))
+    out = r | {
+        "older": {
+            **{k: older[k] for k in ("from", "to", "double_cost", "trades", "coins", "delisted_coins")},
+            **{k: older[k] for k in ("account", "hold_btc", "hold_basket", "years")},
+            "random": {k: then[k] for k in ("beaten", "return_pct")} if then else None,
+            "together_beaten": both,
+        }
+    }
+    if not now:
+        return out
+    earned = older["trades"] >= MIN_PAST and older["double_cost"]["return_pct"] > 0
+    second = both is not None and both >= TOGETHER_BEATEN
+    checks = [
+        c | {"passed": c["passed"] or second} if c["code"] == "better_than_random" else c for c in r["checks"]
+    ] + [{"code": "older_years", "passed": earned}]
+    low = r["monthly_low_strict_pct"]
+    verdict = "failed"
+    if all(c["passed"] for c in checks):
+        verdict = "proven" if low is not None and low > 0 else "paper"
+    return out | {"checks": checks, "verdict": verdict}
+
+
 def row_key(mode: Mode) -> str:
     return f"mode:{mode.key}"
+
+
+def older_key(mode: Mode) -> str:
+    return f"{row_key(mode)}@2020"
 
 
 def _thin(r: Run, points: int = 240) -> list[list[float]]:

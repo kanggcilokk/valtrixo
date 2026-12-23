@@ -133,8 +133,11 @@ class World:
     async def next_midnight(self, moves: dict[str, float] | None = None) -> dict[str, Any]:
         return await self.step(moves, bars=(DAY_MS - self.now % DAY_MS) // BAR)
 
-    async def report(self, mode: str = "spot_weeks", verdict: str = "paper", **kw: Any) -> None:
+    async def report(
+        self, mode: str = "spot_weeks", verdict: str = "paper", checks: Any = (), **kw: Any
+    ) -> None:
         details = {
+            "checks": list(checks),
             "mode": mode,
             "verdict": verdict,
             "potential": POTENTIAL,
@@ -446,6 +449,25 @@ async def test_the_hourly_version_takes_over_from_its_daily_spare(
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as api:
         got = (await api.get("/api/decisions/paper", headers=R)).json()["modes"]
     assert [(m["mode"], m["active"]) for m in got][:2] == [("spot_hours", True), ("spot_days", False)]
+
+
+async def test_a_version_that_lost_in_the_older_years_gives_way_to_its_spare(world: World) -> None:
+    await healthy(world)
+    await world.report("spot_hours")
+    await world.report("spot_days")
+    async with world.sessions() as s:
+        assert ps.active(await mrepo.passed_reports(s, mo.MODES_VERSION)) == ["spot_hours"]
+    # a weekly test that just misses does not stop it, a loss in the older years does
+    await world.report("spot_hours", "failed", [{"code": "both_halves", "passed": False}])
+    async with world.sessions() as s:
+        assert ps.active(await mrepo.passed_reports(s, mo.MODES_VERSION)) == ["spot_hours"]
+    await world.close()
+    await world.report("spot_hours", "failed", [{"code": "older_years", "passed": False}])
+    async with world.sessions() as s:
+        assert ps.active(await mrepo.passed_reports(s, mo.MODES_VERSION)) == ["spot_days"]
+    await world.next_midnight()
+    told = [x for x in world.telegram.texts() if "ikut uji coba mulai sekarang" in x]
+    assert len(told) == 1 and "Versi per jamnya tidak membuka trade baru lagi" in told[0]
 
 
 async def test_the_strategy_itself_decides_on_the_daily_close(world: World) -> None:

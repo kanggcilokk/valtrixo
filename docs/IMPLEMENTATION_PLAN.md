@@ -449,6 +449,18 @@ the server is for.
 
 Database: no change. Rollback: set `OLD_ENGINE_MESSAGES_ENABLED=true` and restart the worker.
 
+## Step 4i: the short-term modes on older years — complete
+
+| Work | Where |
+| --- | --- |
+| The same test on July 2020 to November 2023, measured once, in a cache of its own | `valtrixo/decision/evaluate.py` (`older_years`), `valtrixo/forecast/history.py` (`folder`) |
+| Both periods judged together | `valtrixo/decision/modes.py` (`with_older`) |
+| A mode that lost there gives no PAPER signals | `valtrixo/db/mode_repo.py` (`passed_reports`) |
+| Both periods next to each other in Uji dua mode | `apps/web/src/app/performance/modes.tsx` |
+
+Database: no migration; rows `mode:…@2020` in `setup_records`. Rollback: the previous release ignores them, and
+`DELETE FROM setup_records WHERE strategy_key LIKE '%@2020'` removes them.
+
 ## Later: one app with Porto (not scheduled)
 
 Signal history and indicators in Asset analysis, a watchlist, and integration with the Porto portfolio

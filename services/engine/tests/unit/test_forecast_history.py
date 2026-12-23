@@ -197,7 +197,7 @@ def archive_files() -> FakeArchive:
     return FakeArchive()
 
 
-Factory = Callable[[], hs.History]
+Factory = Callable[..., hs.History]
 
 
 @pytest.fixture
@@ -205,7 +205,7 @@ def history(exchange: FakeExchange, archive_files: FakeArchive, tmp_path: Path) 
     async def no_wait(_s: float) -> None:
         return None
 
-    def make() -> hs.History:
+    def make(**kw: Any) -> hs.History:
         settings = Settings(_env_file=None, VALTRIXO_DATA_DIR=str(tmp_path))  # type: ignore[call-arg]
         api = httpx.MockTransport(exchange.handler)
         return hs.History(
@@ -219,6 +219,7 @@ def history(exchange: FakeExchange, archive_files: FakeArchive, tmp_path: Path) 
                 "https://s3.test/bucket", httpx.Client(transport=httpx.MockTransport(exchange.bucket))
             ),
             sleep=no_wait,
+            **kw,
         )
 
     return make
@@ -275,6 +276,26 @@ async def test_daily_candles_of_earlier_years_stay_in_the_cache(
     archive_files.requests.clear()
     whole = await history().bars("spot", "GONEUSDT", Timeframe.D1, early, end + week, True)
     assert whole.open_time[0] == early and len(whole) == 121 and not archive_files.requests
+
+
+async def test_a_history_kept_apart_leaves_the_weekly_one_alone(
+    history: Factory, exchange: FakeExchange, tmp_path: Path
+) -> None:
+    old, start, end = at("2024-01-01"), at("2025-01-01"), at("2025-04-01")
+    weekly = history()
+    await weekly.bars("spot", "AAAUSDT", Timeframe.D1, old, end, False)
+    await weekly.bars("spot", "AAAUSDT", Timeframe.H1, start, end, False)
+    before = {p: p.read_bytes() for p in (tmp_path / "forecast" / "history").rglob("*.npz")}
+    exchange.calls.clear()
+
+    apart = history(folder=tmp_path / "forecast" / "older")
+    days = await apart.bars("spot", "AAAUSDT", Timeframe.D1, old + 30 * DAY_MS, start, False)
+    assert not exchange.calls  # the weekly history has these days
+    assert days.open_time[0] == old + 30 * DAY_MS and days.open_time[-1] == start - DAY_MS
+    hours = await apart.bars("spot", "AAAUSDT", Timeframe.H1, old, start, False)
+    assert exchange.calls and hours.open_time[0] == old and hours.open_time[-1] == start - HOUR_MS
+    assert {p: p.read_bytes() for p in before} == before
+    assert (tmp_path / "forecast" / "older" / "history" / "spot" / "1h" / "AAAUSDT.npz").exists()
 
 
 async def test_futures_requests_wait_out_a_rate_limit_but_not_a_refused_location(

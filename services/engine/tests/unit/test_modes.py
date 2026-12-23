@@ -213,6 +213,67 @@ def test_random_accounts_are_ranked_against_the_mode() -> None:
     assert mo.random_totals([], T0, T0 + 9 * DAY_MS) == []
 
 
+def outcome(
+    total: float, random: list[float], *, dear: float | None = None, trades: int = 100
+) -> dict[str, Any]:
+    """What ``with_older`` reads of a report. Percentages; ``random`` are the random accounts."""
+    account = {"return_pct": total, "yearly_pct": total / 3, "max_drawdown_pct": 9.0}
+    others = ("enough", "double_cost", "better_than_btc", "both_halves", "potential_right")
+    beaten = float(np.mean(np.array(random) < total))
+    return {
+        "from": T0,
+        "to": T0 + DAY_MS,
+        "account": account,
+        "double_cost": account | {"return_pct": total if dear is None else dear},
+        "random": {"beaten": beaten, "return_pct": 1.0, "totals_pct": sorted(random)},
+        "checks": [{"code": c, "passed": True} for c in others]
+        + [{"code": "better_than_random", "passed": beaten >= mo.RANDOM_BEATEN}],
+        "verdict": "paper" if beaten >= mo.RANDOM_BEATEN else "failed",
+        "monthly_low_strict_pct": -0.1,
+        "trades": trades,
+        "coins": 50,
+        "delisted_coins": 4,
+        "hold_btc": {},
+        "hold_basket": {},
+        "years": [],
+    }
+
+
+def test_a_mode_has_to_earn_in_the_older_years_too() -> None:
+    now, spread = outcome(50, [-5.0] * 100), [float(x) for x in range(-50, 50)]
+
+    def failed(r: dict[str, Any]) -> set[str]:
+        return {c["code"] for c in r["checks"] if not c["passed"]}
+
+    good = mo.with_older(now, outcome(20, spread))
+    assert (
+        good["verdict"] == "paper" and failed(good) == set() and good["older"]["account"]["return_pct"] == 20
+    )
+    assert mo.with_older(now, outcome(20, spread, dear=-1))["verdict"] == "failed"
+    assert failed(mo.with_older(now, outcome(20, spread, dear=-1))) == {"older_years"}
+    assert failed(mo.with_older(now, outcome(20, spread, trades=29))) == {"older_years"}
+    # nothing measured: the weekly verdict stands
+    assert mo.with_older(now, None) == now | {"older": None}
+    # a comparison gets the figures and no verdict of its own
+    plain = now | {"random": None}
+    assert mo.with_older(plain, outcome(20, spread) | {"random": None})["checks"] == now["checks"]
+    assert now["checks"][-1]["code"] == "better_than_random"  # the report itself is not changed
+
+
+def test_a_near_miss_passes_only_when_both_periods_together_beat_more_random_accounts() -> None:
+    near = outcome(50, [0.0] * 92 + [60.0] * 8)
+    assert near["verdict"] == "failed"
+    strong = mo.with_older(near, outcome(40, [0.0] * 100))
+    # 1.5 x 1.4 against 1.6 x 1.0: better than all of them together
+    assert strong["older"]["together_beaten"] == 1.0 and strong["verdict"] == "paper"
+    weak = mo.with_older(near, outcome(5, [0.0] * 60 + [30.0] * 40))
+    # 1.575 against 1.0 and 1.3 (92%) and 1.6 and 2.08 (8%)
+    assert weak["older"]["together_beaten"] == pytest.approx(0.92) and weak["verdict"] == "failed"
+    # enough over both periods does not help a mode that lost in the older years
+    lost = mo.with_older(near, outcome(10, [0.0] * 100, dear=-3))
+    assert lost["older"]["together_beaten"] > mo.TOGETHER_BEATEN and lost["verdict"] == "failed"
+
+
 # ------------------------------------------------------------------------------------------- the account
 def run(rows: list[mo.ModeTrade], days: int = 60, **kw: Any) -> mo.Run:
     return mo.run_account(rows, T0, T0 + days * DAY_MS, **kw)

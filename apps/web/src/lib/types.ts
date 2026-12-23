@@ -891,7 +891,24 @@ export interface AccountFigures {
   max_drawdown_pct: number;
 }
 
-export type ModeCheck = "enough" | "double_cost" | "better_than_btc" | "both_halves" | "potential_right" | "better_than_random";
+export type ModeCheck = "enough" | "double_cost" | "better_than_btc" | "both_halves" | "potential_right" | "better_than_random" | "older_years";
+
+/** The test of a short-term mode on the years before the weekly one. */
+export interface OlderYears {
+  from: number;
+  to: number;
+  account: AccountFigures & { taken: number };
+  double_cost: AccountFigures;
+  trades: number;
+  coins: number;
+  delisted_coins: number;
+  hold_btc: HoldResult;
+  hold_basket: HoldResult;
+  years: { year: number; return_pct: number; btc_pct: number | null }[];
+  random: { beaten: number; return_pct: number } | null;
+  /** Share of random accounts beaten when both periods are taken together. */
+  together_beaten: number | null;
+}
 
 /** The test of one trading mode on history. */
 export interface ModeReport {
@@ -909,6 +926,8 @@ export interface ModeReport {
   without_best: AccountFigures & { left_out: number };
   /** Accounts with the same coins and exits that got in at random moments. Only for short-term candidates. */
   random: { accounts: number; beaten: number; return_pct: number; best_return_pct: number } | null;
+  /** The same test on the years before; null for long-term modes and as long as it has not been measured. */
+  older?: OlderYears | null;
   /** BTC against its 200-day average when the test ran. */
   market: { strong: boolean; distance_pct: number; since: number } | null;
   /** The days after the data that the rule was chosen on. */

@@ -19,6 +19,7 @@ from tests.integration.test_forecast_models import DAYS, StubHistory, settings
 from tests.integration.test_forecasts import MIDNIGHT
 from valtrixo.core.config import Settings
 from valtrixo.db import decision_repo as drepo
+from valtrixo.db import mode_repo as mrepo
 from valtrixo.db.models import RiskSettings, SetupRecord
 from valtrixo.db.session import create_engine
 from valtrixo.decision import evaluate as ev
@@ -102,6 +103,47 @@ async def test_records_and_the_engine_test_are_stored_per_market(
     await ev.evaluate(s, None, assumptions=a, end=MIDNIGHT, markets=("spot",), history=history)  # a dry run
     async with sessions() as session:
         assert len(list((await session.execute(select(SetupRecord))).scalars())) == count
+
+
+async def test_the_older_years_are_measured_once_and_kept_apart(
+    sessions: async_sessionmaker[AsyncSession], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    middle = MIDNIGHT - 400 * 86_400_000
+    monkeypatch.setattr(mo, "OLDER_FROM", middle - 300 * 86_400_000)
+    monkeypatch.setattr(mo, "OLDER_TO", middle)
+    s = settings(tmp_path, FORECAST_TRAIN_DAYS=800, FUTURES_ENABLED=False)
+    async with sessions() as session:
+        a = await ev.assumptions_from(session, s)
+    history: Any = History(0.5, MIDNIGHT)
+    older: Any = History(0.5, MIDNIGHT)
+    options: dict[str, Any] = {"assumptions": a, "end": MIDNIGHT, "only": "modes"}
+    options |= {"history": history, "older_history": older}
+    _none, modes = await ev.evaluate(s, sessions, **options)
+    days = {m.key for m in mo.MODES if (m.market, m.term) == ("spot", "days")}
+    for r in modes:
+        assert (r.get("older") is not None) == (r["mode"] in days)
+        if r["mode"] in days:
+            assert (r["older"]["from"], r["older"]["to"]) == (mo.OLDER_FROM, mo.OLDER_TO)
+    codes = {c["code"] for r in modes if r["mode"] == "spot_hours" for c in r["checks"]}
+    assert "older_years" in codes and len(codes) == 7
+    assert "2020-2023" in "".join(ev.describe_mode(r) for r in modes)
+
+    async with sessions() as session:
+        stored = await drepo.newest_records(session, "spot", mo.MODES_VERSION)
+        assert {f"mode:{k}@2020" for k in days} <= set(stored)
+        json.dumps(stored["mode:spot_hours"].details, allow_nan=False)
+        passed = await mrepo.passed_reports(session, mo.MODES_VERSION)
+        assert not any("@" in k for k in passed)
+
+    older.fail = "must not be asked again"
+    _none, again = await ev.evaluate(s, sessions, **options)
+    assert [r.get("older") for r in again] == [r.get("older") for r in modes]
+
+    # without it the weekly test goes on
+    async with sessions() as session, session.begin():
+        await session.execute(text("DELETE FROM setup_records WHERE strategy_key LIKE '%@2020'"))
+    _none, alone = await ev.evaluate(s, sessions, **options)
+    assert len(alone) == len(modes) and all(r.get("older") is None for r in alone)
 
 
 async def test_too_few_coins_are_no_record(

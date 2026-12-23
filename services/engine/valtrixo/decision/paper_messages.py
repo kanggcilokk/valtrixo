@@ -156,8 +156,9 @@ def market_text(strong: bool, distance_pct: float) -> str:
     )
 
 
-def joined_text(name: str, replaces: bool) -> str:
-    more = " Versi hariannya tidak membuka trade baru lagi." if replaces else ""
+def joined_text(name: str, replaces: str | None = None) -> str:
+    """``replaces`` names the version that stops: "harian" or "per jam"."""
+    more = f" Versi {replaces}nya tidak membuka trade baru lagi." if replaces else ""
     return f"<b>{LABEL} · {name}</b> lolos uji histori dan ikut uji coba mulai sekarang.{more}"
 
 

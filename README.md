@@ -33,6 +33,7 @@ keys, never places orders and never requests withdrawal permissions. Leverage is
 | Step 4f | Short mode turned around: weak coins are shorted while they bounce, in a healthy market; joins PAPER by itself if it passes on the server | **Complete**; test, then PAPER |
 | Step 4g | Short-term modes look every hour instead of once a day, with the daily levels and stops; the daily versions stay as spares | **Complete**; test, then PAPER |
 | Step 4h | Telegram no longer gets the signals of the old engine v1.0, whose history test lost money; they stay in the log and on the Sinyal page | **Complete** |
+| Step 4i | The short-term modes tested a second time, on July 2020 to November 2023: a mode has to earn there too, and a near miss gets a second chance with a higher limit | **Complete**; a test, then PAPER |
 | Next | 14 days of paper trading, dashboard, hardening | Planned, one pull request per step |
 | Later | One app with the Porto portfolio dashboard | Not scheduled |
 
