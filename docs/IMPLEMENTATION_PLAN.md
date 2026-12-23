@@ -435,6 +435,11 @@ Database: no change. The other modes keep their version and their PAPER trades. 
 
 Database: no change. Rollback: docs/TRADING_MODES.md.
 
+Checked with unit tests (no look-ahead, gaps, delisting, accounting, every condition, noise against planted trends),
+integration tests (storage, API, dry run), simulated markets without any edge (nothing earned before costs), ten real
+coins, and a full-size rehearsal against a stand-in for Binance. Not yet run on the real delisted coins: that is what
+the server is for.
+
 ## Step 4h: the old engine's signals off Telegram — complete
 
 | Work | Where |
@@ -443,11 +448,6 @@ Database: no change. Rollback: docs/TRADING_MODES.md.
 | Switch to send them again | `OLD_ENGINE_MESSAGES_ENABLED` in `valtrixo/core/config.py`, default false |
 
 Database: no change. Rollback: set `OLD_ENGINE_MESSAGES_ENABLED=true` and restart the worker.
-
-Checked with unit tests (no look-ahead, gaps, delisting, accounting, every condition, noise against planted trends),
-integration tests (storage, API, dry run), simulated markets without any edge (nothing earned before costs), ten real
-coins, and a full-size rehearsal against a stand-in for Binance. Not yet run on the real delisted coins: that is what
-the server is for.
 
 ## Later: one app with Porto (not scheduled)
 
