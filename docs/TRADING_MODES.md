@@ -91,7 +91,9 @@ a close above the 20-day high, sell on a 3 ATR trailing stop or after seven days
 | **15** | +119% | +42% | +48% |
 | 20 | +248% | +58% | +47% |
 | 30 | +237% | +41% | +26% |
-| 50 | | +11% | −32% |
+| 50 | – | +11% | −32% |
+
+The 2020–21 figure for 50 coins is left out: errors in the source's market values of small coins distort it.
 
 Up to 20 coins every variant tried (three filters, three holding times, four sizes) made money in all three periods. On
 15 coins the signal beat 85% of random entries in 2022–23 and 99% in 2024–26. This agrees with published work: weekly
