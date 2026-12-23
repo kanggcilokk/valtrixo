@@ -140,7 +140,7 @@ class Settings(BaseSettings):
 
     # --- universe ----------------------------------------------------------------------------
     universe_quote_asset: str = Field(default="USDT", alias="UNIVERSE_QUOTE_ASSET")
-    universe_size: int = Field(default=30, ge=1, le=400, alias="UNIVERSE_SIZE")
+    universe_size: int = Field(default=50, ge=1, le=400, alias="UNIVERSE_SIZE")
     universe_min_quote_volume: float = Field(default=5_000_000.0, ge=0, alias="UNIVERSE_MIN_QUOTE_VOLUME")
     universe_max_spread_bps: float = Field(default=20.0, gt=0, alias="UNIVERSE_MAX_SPREAD_BPS")
     universe_min_history_days: int = Field(default=200, ge=1, alias="UNIVERSE_MIN_HISTORY_DAYS")
@@ -168,6 +168,9 @@ class Settings(BaseSettings):
     futures_weight_budget_per_minute: int = Field(
         default=1200, ge=100, le=2000, alias="FUTURES_WEIGHT_BUDGET_PER_MINUTE"
     )
+
+    # --- forecasts: 1H to 7D return ranges, issued and scored by the worker. Off until switched on --------
+    forecast_enabled: bool = Field(default=False, alias="FORECAST_ENABLED")
 
     # --- market data -------------------------------------------------------------------------
     timeframes: Annotated[list[Timeframe], NoDecode] = Field(

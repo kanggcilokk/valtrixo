@@ -84,6 +84,8 @@ async def apply_universe(
             .where(Asset.symbol == cand.symbol)
             .values(in_universe=True, universe_rank=rank, exclusion_reason=None)
         )
+    if selection.held:  # watched because they are held: no rank, so signal scans leave them out
+        await session.execute(update(Asset).where(Asset.symbol.in_(selection.held)).values(in_universe=True))
     for symbol, reason in selection.excluded.items():
         await session.execute(
             update(Asset).where(Asset.symbol == symbol).values(exclusion_reason=reason.value)
@@ -115,7 +117,7 @@ class AssetRow:
 async def list_assets(session: AsyncSession, universe_only: bool = True) -> list[AssetRow]:
     q = select(Asset)
     if universe_only:
-        q = q.where(Asset.in_universe.is_(True)).order_by(Asset.universe_rank)
+        q = q.where(Asset.in_universe.is_(True)).order_by(Asset.universe_rank.nulls_last(), Asset.symbol)
     else:
         q = q.order_by(Asset.symbol)
     result = await session.execute(q)

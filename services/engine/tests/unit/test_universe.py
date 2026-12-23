@@ -1,3 +1,4 @@
+from dataclasses import replace
 from decimal import Decimal
 from typing import Any
 
@@ -7,6 +8,7 @@ from tests.factories import D
 from tests.unit.test_binance_rest import make_client
 from valtrixo.core.models import BookTicker, SymbolInfo, Ticker24h
 from valtrixo.core.timeframes import DAY_MS
+from valtrixo.market.binance_rest import BinanceRestClient
 from valtrixo.market.universe import ExclusionReason, UniverseParams, build_universe, prefilter
 
 NOW = 1_766_000_000_000
@@ -160,3 +162,26 @@ async def test_build_universe_applies_history_filter_and_size_cutoff() -> None:
         "ETHUSDT": listing["ETHUSDT"],
     }
     await client.aclose()
+
+
+async def test_held_coins_are_watched_without_a_rank() -> None:
+    class Client:
+        async def exchange_info(self) -> tuple[list[SymbolInfo], int]:
+            return SYMBOLS, 6000
+
+        async def tickers_24h(self) -> list[Ticker24h]:
+            return TICKERS
+
+        async def book_tickers(self) -> list[BookTicker]:
+            return BOOKS
+
+    listing: dict[str, int | None] = {s.symbol: NOW - 900 * DAY_MS for s in SYMBOLS}
+    held = frozenset({"BTCUSDT", "THINUSDT", "OLDUSDT", "GONEUSDT"})
+    fake: Any = Client()
+    client: BinanceRestClient = fake
+    sel = await build_universe(client, replace(PARAMS, held_symbols=held), listing, NOW)
+    assert "THINUSDT" not in sel.ranked_symbols and sel.held == [
+        "THINUSDT"
+    ]  # too thin to rank, still watched
+    assert sel.symbols == [*sel.ranked_symbols, "THINUSDT"]  # BTC is ranked anyway; OLD and GONE do not trade
+    assert sel.excluded["THINUSDT"] is ExclusionReason.LOW_LIQUIDITY

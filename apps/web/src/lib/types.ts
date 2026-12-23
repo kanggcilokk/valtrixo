@@ -860,3 +860,98 @@ export interface FuturesUniverse {
   };
   contracts: FuturesContract[];
 }
+
+// ------------------------------------------------------------------------------------------- forecasts
+export type ForecastHorizon = "1H" | "4H" | "24H" | "3D" | "7D";
+export type ForecastDirection = "BULLISH" | "BEARISH" | "NEUTRAL";
+
+/** Without a proven edge (`edge: false`) only the range means anything and `direction` is null. */
+export interface HorizonForecast {
+  horizon: ForecastHorizon;
+  model: string;
+  version: string;
+  edge: boolean;
+  direction: ForecastDirection | null;
+  reference_at: string;
+  issued_at: string;
+  target_at: string;
+  valid_until: string;
+  expired: boolean;
+  reference_price: string;
+  predicted_price: string;
+  lower_price: string;
+  upper_price: string;
+  expected_pct: number;
+  lower_pct: number;
+  upper_pct: number;
+  uncertainty: "low" | "normal" | "high";
+}
+
+export interface ForecastList {
+  market: "spot" | "futures";
+  as_of: string;
+  status: {
+    enabled: boolean;
+    last_error: string | null;
+    reference_at: string | null;
+    waiting: number;
+    skipped: Record<string, string>;
+  };
+  assets: { symbol: string; rank: number | null; held: boolean; regime: string | null; forecasts: HorizonForecast[] }[];
+}
+
+export interface PastForecast {
+  reference_at: string;
+  target_at: string;
+  reference_price: string;
+  lower_price: string;
+  upper_price: string;
+  lower_pct: number;
+  upper_pct: number;
+  actual_price: string | null;
+  actual_pct: number | null;
+  in_range: boolean | null;
+  status: "scored" | "no_data";
+}
+
+export interface ForecastDetail {
+  symbol: string;
+  market: "spot" | "futures";
+  regime: string | null;
+  forecasts: HorizonForecast[];
+  evidence: { lean: "up" | "down"; text: string }[];
+  history_horizon: ForecastHorizon;
+  history: PastForecast[];
+}
+
+/** Percentages are null until there are enough distinct times to mean something. */
+export interface ForecastPerformanceRow {
+  horizon: ForecastHorizon;
+  model: string;
+  version: string;
+  status: "baseline" | "candidate" | "active" | "retired";
+  regime: string | null;
+  scored: number;
+  times: number;
+  open: number;
+  no_data: number;
+  enough: boolean;
+  coverage_pct: number | null;
+  mae_pct: number | null;
+  rmse_pct: number | null;
+  pinball: number | null;
+  skill_pct: number | null;
+  directional: number;
+  directional_times: number;
+  direction_enough: boolean;
+  direction_accuracy_pct: number | null;
+  always_one_way_pct: number | null;
+}
+
+export interface ForecastPerformance {
+  market: "spot" | "futures";
+  since: string | null;
+  min_times: number;
+  target_coverage_pct: number;
+  rows: ForecastPerformanceRow[];
+}

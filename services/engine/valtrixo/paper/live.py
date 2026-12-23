@@ -237,7 +237,7 @@ class SignalEngine:
                         return False
             universe = (
                 await session.execute(
-                    select(func.count()).select_from(Asset).where(Asset.in_universe.is_(True))
+                    select(func.count()).select_from(Asset).where(Asset.universe_rank.is_not(None))
                 )
             ).scalar_one()
             for tf in REQUIRED_TFS:
@@ -248,7 +248,7 @@ class SignalEngine:
                         select(func.count(func.distinct(MarketCandle.asset_id)))
                         .join(Asset, Asset.id == MarketCandle.asset_id)
                         .where(
-                            Asset.in_universe.is_(True),
+                            Asset.universe_rank.is_not(None),
                             MarketCandle.timeframe == tf.value,
                             MarketCandle.open_time == ms_to_datetime(close - tf.milliseconds),
                         )
@@ -388,7 +388,9 @@ class SignalEngine:
         state, _ = await trepo.portfolio_state(session, datetime.now(UTC))
         scan = _Scan(run, live, strategy_ids, open_pairs, state)
         if spot_keys:
-            assets = (await session.execute(select(Asset).where(Asset.in_universe.is_(True)))).scalars().all()
+            # ranked pairs only: a coin that is just held is watched but gets no new BUY signal
+            ranked = select(Asset).where(Asset.universe_rank.is_not(None))
+            assets = (await session.execute(ranked)).scalars().all()
             btc = await self._frames(session, REGIME_SYMBOL)
             for asset in assets:
                 if all((asset.id, strategy_ids[k]) in open_pairs for k in spot_keys):

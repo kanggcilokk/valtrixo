@@ -28,6 +28,7 @@ export const GROUPS: NavGroup[] = [
     items: [
       { href: "/backtesting", label: "Backtest" },
       { href: "/strategy-lab", label: "Strategi" },
+      { href: "/performance", label: "Performa" },
     ],
   },
   {
@@ -35,6 +36,7 @@ export const GROUPS: NavGroup[] = [
     label: "Pasar",
     items: [
       { href: "/scanner", label: "Scanner" },
+      { href: "/forecast", label: "Forecast" },
       { href: "/analysis", label: "Analisis koin" },
       { href: "/ai", label: "AI analyst" },
     ],

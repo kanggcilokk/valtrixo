@@ -14,6 +14,8 @@ const READ_GET = [
   /^portfolio\/transactions\/\d+$/,
   /^portfolio\/assets\/[A-Za-z0-9]{1,20}$/,
   /^futures\/(universe|candles|metrics)$/,
+  /^forecasts(\/[A-Za-z0-9]{1,30})?$/, // the list, the model registry (forecasts/models) and one symbol
+  /^performance\/forecasts$/,
   /^strategies$/,
   /^backtest\/runs$/,
   /^backtest\/results\/\d+$/,

@@ -8,7 +8,7 @@ Priority order from the brief, used to settle every trade-off:
 **data integrity > signal quality > risk management > backtesting > UI polish.**
 
 **Direction (20 December 2026):** a personal tool for the owner's own short-term trading (positions held up to
-about two days). Defaults are 30 pairs and 1m (base) / 15m / 1H / 4H / 1D; position sizing and the journal came
+about two days). Defaults are 50 pairs (plus held coins) and 1m (base) / 15m / 1H / 4H / 1D; position sizing and the journal came
 before signals, and a strategy (or the AI analyst) must pass backtesting and paper trading before its signals
 are treated as actionable. The phase order is in
 IMPLEMENTATION_PLAN.md.

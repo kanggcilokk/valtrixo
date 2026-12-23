@@ -294,8 +294,27 @@ candles are downloaded again from Binance).
 Checked with unit tests of universe selection and fetch planning, integration tests of the data service against
 a stand-in for Binance Futures (backfill across ticks, gap fill, metrics, refusal and pause, switch off,
 retention, API) and of futures signals (futures-only data, a late futures candle makes the contract wait, Spot
-fresh is no substitute). Backtests for the futures market already used futures history from the archive. Not
-yet run against the real Binance Futures API from here; the VPS answered its ping with 200.
+fresh is no substitute). Backtests for the futures market already used futures history from the archive. Checked
+on the VPS on 23 December 2026: 50 of 50 contracts up to date on all four timeframes, no Binance errors.
+
+## Step 3a: forecast baselines and their evaluation — complete
+
+| Delivered | Where |
+| --- | --- |
+| Two baselines (random walk with a volatility range, simple momentum) for 1H, 4H, 24H, 3D and 7D; closed candles only; direction needs more than costs and a quarter of the volatility | `forecast/baseline.py` (rules in FORECASTS.md) |
+| Issued on schedule for Spot and futures separately, only with up-to-date data and never after the fact; scored from the candle at the target time, also for coins that left the universe | `forecast/service.py`, `worker.py` |
+| Model registry with at most one active model per market and horizon; predictions and outcomes the database refuses to change | migration `0009`, `db/forecast_repo.py` |
+| Coverage, MAE, RMSE, pinball loss, skill against the random walk, direction accuracy; percentages withheld below 30 distinct times | `api/routes_forecast.py` |
+| Pasar › Forecast (range per horizon, "belum ada edge", coin detail with finished forecasts) and Riset › Performa | `apps/web/src/app/forecast`, `app/performance` |
+| Decision 1 completed: 50 Spot pairs by default, and every held, tracked coin is watched even outside the top 50. Such a coin has no rank and gets no new BUY signal from being held | `market/universe.py`, `db/portfolio_repo.py`, `paper/live.py` |
+
+Database: migration `0009` adds two tables; nothing else changes. Rollback: `FORECAST_ENABLED=false`, or
+`migrate.sh --rollback <commit before this step>` (drops both tables after a backup).
+
+Checked with unit tests (schedule, no look-ahead, ranges, scoring), integration tests against PostgreSQL (separate
+markets, late data, a coin leaving the universe, frozen rows, API) and 57 simulated hours of the real service on
+random price paths, where the random walk's range covered 76–80% and momentum scored worse than the random walk, as it
+should when there is no pattern. Not yet run on real prices.
 
 ## Later: one app with Porto (not scheduled)
 

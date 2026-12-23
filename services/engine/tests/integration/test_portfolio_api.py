@@ -17,7 +17,9 @@ from valtrixo.api.main import create_app
 from valtrixo.core.config import Settings
 from valtrixo.core.models import SymbolInfo
 from valtrixo.core.timeframes import MINUTE_MS
+from valtrixo.db import portfolio_repo as prepo
 from valtrixo.db import repositories as repo
+from valtrixo.market.universe import UniverseSelection
 from valtrixo.portfolio.prices import PriceUnavailableError, UnknownSymbolError
 
 pytestmark = pytest.mark.integration
@@ -261,3 +263,24 @@ async def test_audit_rows_cannot_be_changed(api: Any, sessions: async_sessionmak
         await s.rollback()
         with pytest.raises(DBAPIError, match="append-only"):
             await s.execute(text("DELETE FROM portfolio_transaction_audit"))
+
+
+async def test_held_and_tracked_coins_stay_watched(
+    api: Any, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    _r, w, _anon, _p = api
+    await post(w, tx("BUY", "BTC", "0.1", "50000", 0))
+    await post(w, tx("BUY", "ETH", "1", "3000", 1))
+    await post(w, tx("SELL", "ETH", "1", "3100", 2))  # sold out: no longer watched for the portfolio
+    await post(w, tx("BUY", "BNB", "1", "500", 3))
+    assert (await w.patch("/api/portfolio/assets/BNB", json={"tracked": False})).status_code == 200
+    names = ("BTC", "BNB")
+    async with sessions() as s, s.begin():
+        assert await prepo.held_symbols(s) == ["BTCUSDT"]
+        infos = [
+            SymbolInfo(f"{a}USDT", a, "USDT", "TRADING", True, None, None, None, None, 8, 8) for a in names
+        ]
+        await repo.upsert_assets(s, infos)
+        await repo.apply_universe(s, UniverseSelection(held=["BTCUSDT"]), {})
+        (row,) = await repo.list_assets(s)
+    assert row.symbol == "BTCUSDT" and row.in_universe and row.universe_rank is None
