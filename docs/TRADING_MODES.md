@@ -269,8 +269,10 @@ A mode that passed once with this version keeps going, also when a later weekly 
 spoil the comparison. A new `MODES_VERSION` starts a new comparison.
 
 **Checked against the test.** Replaying the live engine over real 15-minute candles of ten coins (5 May to 20 June 2025)
-gave the same 12 short-term (daily version) and 15 long-term Spot trades as the test on the same candles; the short-term account ended at
-+4.19% in both. Unit tests repeat this on made-up prices, with funding.
+gave the same 12 short-term (daily version) and 15 long-term Spot trades as the test on the same candles; the short-term
+account ended at +4.19% in both. The hourly versions were replayed from 5 May to 24 June 2025: the same 13 Spot buys,
+13 futures buys and 1 futures short as the test, closed at the same time, with the same result per trade once both paid
+the same (made-up) funding. Unit tests repeat this on made-up prices, with funding.
 
 **When is it enough?** After two to three months in which the modes could buy, compare the table on the Sinyal page with
 the history next to it. While BTC is below its average there is nothing to compare. Real money only after that, small,
