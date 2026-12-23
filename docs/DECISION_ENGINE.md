@@ -171,7 +171,7 @@ can). A failed send is retried up to six times over half an hour; a new signal o
 | --- | --- |
 | New signal, labelled PAPER, with zone, validity, stop, targets, size, score, record and risks | Sinyal baru |
 | Entry, targets, exit, signal cancelled or expired | Entry, target tercapai, exit dan sinyal batal |
-| SELL or CLOSE advice, at most once a day per decision (HOLD is sent only when it replaces such advice); a proven forecast turning on an open signal, at most every four hours; one health warning per six hours when most pairs had no new data for two hours | Aset dan posisimu |
+| SELL or CLOSE advice, at most once a day per decision (HOLD is sent only when it replaces such advice); a proven forecast turning on an open signal, at most every four hours; one health warning when most pairs had no new data for two hours, repeated after six hours at the earliest | Aset dan posisimu |
 | A position that follows a signal: recorded, target reached, sell or close | Aset dan posisimu |
 
 Since step 4h the first two rows, and the forecast that turns on an open signal, are written to the log but not sent:
