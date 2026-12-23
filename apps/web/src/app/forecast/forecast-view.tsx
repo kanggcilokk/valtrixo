@@ -3,7 +3,8 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 
-import { Button, Message } from "@/components/Form";
+import { Button, Message, Search } from "@/components/Form";
+import { Panel, Segments } from "@/components/ui";
 import { MarketSwitch, type Market } from "@/components/MarketSwitch";
 import { PageHeader } from "@/components/PageHeader";
 import { Empty, ErrorNote, Loading } from "@/components/States";
@@ -12,6 +13,8 @@ import { price, when } from "@/lib/format";
 import type { ForecastDetail, ForecastHorizon, ForecastList, HorizonForecast } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 
+/** The horizons a phone has room for in the list; a coin's own page has them all. */
+const ON_PHONE = new Set<string>(["4H", "24H", "7D"]);
 const UNCERTAINTY = {
   low: { text: "lebih tenang dari biasanya", tone: "text-muted" },
   normal: { text: "normal", tone: "text-muted" },
@@ -64,23 +67,22 @@ function Detail({ symbol, market, onClose }: { symbol: string; market: Market; o
   const leans = { up: d?.evidence.filter((e) => e.lean === "up") ?? [], down: d?.evidence.filter((e) => e.lean === "down") ?? [] };
 
   return (
-    <section aria-labelledby="forecast-detail" className="mb-8 border border-rule-strong p-4 sm:p-5">
-      <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <h2 id="forecast-detail" className="heading">
-          {symbol.replace(/USDT$/, "")}
-          <span className="font-normal text-faint">/USDT{market === "futures" ? " perp" : ""}</span>
-          {d?.regime ? <span className="ml-3 text-sm font-normal text-muted">{REGIME_LABEL[d.regime] ?? d.regime}</span> : null}
-        </h2>
+    <Panel
+      title={`${symbol.replace(/USDT$/, "")}${d?.regime ? `, ${REGIME_LABEL[d.regime] ?? d.regime}` : ""}`}
+      rows
+      aside={
         <Button variant="quiet" onClick={onClose}>
           Tutup
         </Button>
-      </div>
+      }
+      help={<p>Persen dihitung dari harga saat forecast dibuat. Garis terang di tengah rentang adalah nilai tengah forecast.</p>}
+    >
       {detail.error ? <ErrorNote message={detail.error} /> : null}
       {detail.loading && !d ? <Loading label={`Memuat ${symbol}`} /> : null}
-      {d && d.forecasts.length === 0 ? <p className="mt-3 text-muted">Belum ada forecast untuk {symbol}.</p> : null}
+      {d && d.forecasts.length === 0 ? <p className="text-muted">Belum ada forecast untuk {symbol}.</p> : null}
       {d && d.forecasts.length ? (
-        <div className="overflow-x-auto">
-          <table className="grid-table mt-3">
+        <div className="overflow-x-auto !p-0">
+          <table className="grid-table stack">
             <thead>
               <tr>
                 <th>Horizon</th>
@@ -102,37 +104,33 @@ function Detail({ symbol, market, onClose }: { symbol: string; market: Market; o
                       {f.expired ? "kedaluwarsa" : `dari ${when(f.reference_at)}`}
                     </span>
                   </td>
-                  <td className="r num whitespace-nowrap">
+                  <td data-label="Bawah" className="r num whitespace-nowrap">
                     {price(f.lower_price)}
                     <span className="block text-xs text-muted">{signedPct(f.lower_pct)}</span>
                   </td>
-                  <td>
+                  <td data-label="Rentang 80%" className="wide">
                     <RangeBar f={f} limit={limit} />
                   </td>
-                  <td className="r num whitespace-nowrap">
+                  <td data-label="Atas" className="r num whitespace-nowrap">
                     {price(f.upper_price)}
                     <span className="block text-xs text-muted">{signedPct(f.upper_pct)}</span>
                   </td>
-                  <td className="whitespace-nowrap">
+                  <td data-label="Arah" className="whitespace-nowrap">
                     <Edge f={f} />
                   </td>
-                  <td className="whitespace-nowrap text-muted">{f.validated ? "model teruji" : "patokan"}</td>
-                  <td className={`whitespace-nowrap ${UNCERTAINTY[f.uncertainty].tone}`}>{UNCERTAINTY[f.uncertainty].text}</td>
-                  <td className="num whitespace-nowrap text-muted">{when(f.target_at)}</td>
+                  <td data-label="Rentang dari" className="desk whitespace-nowrap text-muted">{f.validated ? "model teruji" : "patokan"}</td>
+                  <td data-label="Volatilitas" className={`whitespace-nowrap ${UNCERTAINTY[f.uncertainty].tone}`}>{UNCERTAINTY[f.uncertainty].text}</td>
+                  <td data-label="Berakhir" className="num whitespace-nowrap text-muted">{when(f.target_at)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          <p className="mt-2 text-xs text-faint">
-            Persen dihitung dari harga acuan, yaitu harga saat forecast dibuat (terakhir {price(d.forecasts[0].reference_price)}). Garis terang =
-            nilai tengah forecast.
-          </p>
         </div>
       ) : null}
 
       {reasoned.length ? (
-        <div className="mt-6">
-          <h3 className="text-muted">Alasan model</h3>
+        <div>
+          <h3 className="font-medium">Alasan model</h3>
           <dl className="mt-1 space-y-1">
             {reasoned.map((f) => (
               <div key={f.horizon} className="flex gap-3">
@@ -145,10 +143,10 @@ function Detail({ symbol, market, onClose }: { symbol: string; market: Market; o
       ) : null}
 
       {d && d.evidence.length ? (
-        <div className="mt-6 grid gap-x-10 gap-y-4 sm:grid-cols-2">
+        <div className="grid gap-x-10 gap-y-4 sm:grid-cols-2">
           {(["up", "down"] as const).map((lean) => (
             <div key={lean}>
-              <h3 className="text-muted">{lean === "up" ? "Condong naik" : "Condong turun"}</h3>
+              <h3 className="font-medium">{lean === "up" ? "Condong naik" : "Condong turun"}</h3>
               <ul className="mt-1 space-y-1">
                 {leans[lean].map((e) => (
                   <li key={e.text}>{e.text}</li>
@@ -162,23 +160,10 @@ function Detail({ symbol, market, onClose }: { symbol: string; market: Market; o
       ) : null}
 
       {d ? (
-        <div className="mt-6">
+        <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-3">
-            <h3 className="text-muted">Forecast yang sudah selesai</h3>
-            <div role="radiogroup" aria-label="Horizon riwayat" className="flex border border-rule-strong">
-              {HORIZONS.map((h) => (
-                <button
-                  key={h}
-                  type="button"
-                  role="radio"
-                  aria-checked={horizon === h}
-                  onClick={() => setHorizon(h)}
-                  className={`px-2.5 py-1 text-xs ${horizon === h ? "bg-paper text-ground" : "text-muted hover:text-paper"}`}
-                >
-                  {h}
-                </button>
-              ))}
-            </div>
+            <h3 className="font-medium">Forecast yang sudah selesai</h3>
+            <Segments label="Horizon riwayat" options={HORIZONS.map((h) => [h, h] as const)} value={horizon} onChange={setHorizon} />
             {scored.length ? (
               <span className="num text-xs text-muted">
                 {inside} dari {scored.length} terakhir masuk rentang
@@ -187,7 +172,7 @@ function Detail({ symbol, market, onClose }: { symbol: string; market: Market; o
           </div>
           {d.history.length ? (
             <div className="max-h-80 overflow-auto">
-              <table className="grid-table mt-2">
+              <table className="grid-table stack">
                 <thead>
                   <tr>
                     <th>Dibuat dari harga</th>
@@ -202,13 +187,13 @@ function Detail({ symbol, market, onClose }: { symbol: string; market: Market; o
                       <td className="num whitespace-nowrap">
                         {price(h.reference_price)} <span className="text-faint">{when(h.reference_at)}</span>
                       </td>
-                      <td className="r num whitespace-nowrap">
+                      <td data-label="Rentang" className="r num whitespace-nowrap">
                         {signedPct(h.lower_pct)} … {signedPct(h.upper_pct)}
                       </td>
-                      <td className="r num whitespace-nowrap">
+                      <td data-label="Yang terjadi" className="r num whitespace-nowrap">
                         {h.actual_price ? `${price(h.actual_price)} (${signedPct(h.actual_pct)})` : "—"}
                       </td>
-                      <td className={h.in_range === false ? "text-brass" : "text-muted"}>
+                      <td data-label="Hasil" className={h.in_range === false ? "text-brass" : "text-muted"}>
                         {h.status === "no_data" ? "tidak ada data" : h.in_range ? "di dalam rentang" : "di luar rentang"}
                       </td>
                     </tr>
@@ -217,11 +202,11 @@ function Detail({ symbol, market, onClose }: { symbol: string; market: Market; o
               </table>
             </div>
           ) : (
-            <p className="mt-2 text-muted">Belum ada yang selesai untuk horizon {HORIZON_LABEL[horizon]}.</p>
+            <p className="text-muted">Belum ada yang selesai untuk horizon {HORIZON_LABEL[horizon]}.</p>
           )}
         </div>
       ) : null}
-    </section>
+    </Panel>
   );
 }
 
@@ -253,75 +238,78 @@ export function ForecastView() {
   const skipped = Object.entries(st?.skipped ?? {});
 
   return (
-    <div>
-      <PageHeader title="Forecast">
+    <div className="space-y-5">
+      <PageHeader title="Forecast" lead="Rentang harga yang wajar untuk tiap koin. Bukan sinyal beli atau jual.">
         <MarketSwitch value={market} onChange={(m) => go({ market: m, symbol: null })} />
       </PageHeader>
 
       {list.error ? <ErrorNote message={list.error} /> : null}
       {list.loading && !data ? <Loading label="Memuat forecast" /> : null}
-
-      <div className="space-y-3 pb-5">
-        {st && !st.enabled ? (
-          <Message tone="warn">
-            Forecast belum dinyalakan. Set <code>FORECAST_ENABLED=true</code> di <code>.env</code> backend, lalu restart worker.
-          </Message>
-        ) : null}
-        {st?.last_error ? <Message tone="error">Forecast gagal: {st.last_error}</Message> : null}
-        {st?.models.error ? <Message tone="warn">Model tidak dipakai, patokan yang tampil: {st.models.error}</Message> : null}
-        {all.length ? (
-          <Message tone={directed.length ? "ok" : "warn"}>
-            {directed.length
-              ? `Arah hanya ditampilkan untuk ${listed(directed)}, yang sudah terbukti di data uji. `
-              : "Arah naik atau turun belum terbukti di horizon mana pun, jadi tidak ditampilkan. "}
-            Angka di bawah adalah rentang wajar: harga diperkirakan tetap di dalamnya sekitar 8 dari 10 kali.
-            {validated.length ? ` Rentang ${listed(validated)} dihitung model yang sudah teruji lebih baik dari patokan.` : ""}
-          </Message>
-        ) : null}
-        {st?.reference_at && st.enabled ? (
-          <p className="text-muted">
-            Putaran terakhir {when(st.reference_at)}
-            {st.waiting ? ` · ${st.waiting} koin menunggu datanya` : ""}
-            {skipped.length ? (
-              <span className="text-brass" title={skipped.map(([s, why]) => `${s}: ${why}`).join("\n")}>
-                {" "}
-                · {skipped.length} koin dilewati ({skipped[0][0]}: {skipped[0][1]}
-                {skipped.length > 1 ? ", …" : ""})
-              </span>
-            ) : null}
-          </p>
-        ) : null}
-      </div>
+      {st && !st.enabled ? (
+        <Message tone="warn">
+          Forecast belum dinyalakan. Set <code>FORECAST_ENABLED=true</code> di <code>.env</code> backend, lalu restart worker.
+        </Message>
+      ) : null}
+      {st?.last_error ? <Message tone="error">Forecast gagal: {st.last_error}</Message> : null}
+      {st?.models.error ? <Message tone="warn">Model tidak dipakai, patokan yang tampil: {st.models.error}</Message> : null}
+      {all.length ? (
+        <Message tone={directed.length ? "ok" : "warn"}>
+          {directed.length ? `Arah hanya ditampilkan untuk ${listed(directed)}, yang sudah terbukti di data uji.` : "Arah naik atau turun belum terbukti, jadi tidak ditampilkan. Yang ada cuma rentangnya."}
+        </Message>
+      ) : null}
 
       {symbol ? <Detail key={`${market}-${symbol}`} symbol={symbol} market={market} onClose={() => go({ symbol: null })} /> : null}
 
       {data && data.assets.length === 0 ? (
-        <Empty>Belum ada forecast. Setelah dinyalakan, putaran pertama muncul beberapa menit setelah pergantian jam.</Empty>
+        <Panel title="Semua koin">
+          <Empty>Belum ada forecast. Setelah dinyalakan, putaran pertama muncul beberapa menit setelah pergantian jam.</Empty>
+        </Panel>
       ) : null}
       {data && data.assets.length ? (
-        <>
-          <label className="flex items-center gap-3 pb-4">
-            <span className="text-muted">Cari koin</span>
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="BTC, SOL…"
-              className="w-52 rounded-sm border border-rule-strong bg-panel px-2.5 py-1.5 text-paper placeholder:text-faint"
-            />
-          </label>
+        <Panel
+          title="Semua koin"
+          flush
+          aside={
+            <>
+              {st?.reference_at && st.enabled ? (
+                <span className="text-xs text-muted">
+                  Dihitung {when(st.reference_at)}
+                  {st.waiting ? `, ${st.waiting} koin menunggu` : ""}
+                  {skipped.length ? (
+                    <span className="text-brass" title={skipped.map(([x, why]) => `${x}: ${why}`).join("\n")}>
+                      , {skipped.length} koin dilewati
+                    </span>
+                  ) : null}
+                </span>
+              ) : null}
+              <Search value={query} onChange={setQuery} />
+            </>
+          }
+          help={
+            <>
+              <p>
+                ±3.8% artinya harga diperkirakan tetap di antara 3.8% di bawah dan 3.8% di atas harga acuan, sekitar 8 dari 10 kali. Warna kuning berarti koin itu sedang lebih
+                liar dari biasanya. Klik koinnya untuk rincian.
+              </p>
+              <p>
+                {validated.length ? `Rentang ${listed(validated)} dihitung model yang sudah teruji lebih baik dari patokan. ` : ""}Setiap forecast dinilai otomatis saat
+                waktunya habis, hasilnya di Riset › Performa.
+              </p>
+            </>
+          }
+        >
           <div className="overflow-x-auto">
-            <table className="grid-table">
+            <table className="grid-table slim">
               <thead>
                 <tr>
                   <th>Koin</th>
-                  <th className="r">Harga acuan</th>
+                  <th className="desk r">Harga acuan</th>
                   {HORIZONS.map((h) => (
-                    <th key={h} className="r whitespace-nowrap">
+                    <th key={h} className={`r ${ON_PHONE.has(h) ? "" : "desk"}`}>
                       {HORIZON_LABEL[h]}
                     </th>
                   ))}
-                  <th>Kondisi</th>
+                  <th className="desk">Kondisi</th>
                 </tr>
               </thead>
               <tbody>
@@ -333,7 +321,7 @@ export function ForecastView() {
                       <td className="whitespace-nowrap">
                         <button
                           type="button"
-                          className="font-medium hover:underline"
+                          className="font-semibold underline decoration-faint underline-offset-4 hover:decoration-paper"
                           onClick={(e) => {
                             e.stopPropagation();
                             go({ symbol: a.symbol });
@@ -341,15 +329,16 @@ export function ForecastView() {
                         >
                           {a.symbol.replace(/USDT$/, "")}
                         </button>
-                        {a.held ? <span className="ml-2 text-xs text-faint">dipegang</span> : null}
+                        {a.held ? <span className="ml-2 text-xs text-faint max-sm:block max-sm:ml-0">dipegang</span> : null}
                       </td>
-                      <td className="r num">{price(newest.reference_price)}</td>
+                      <td className="desk r num">{price(newest.reference_price)}</td>
                       {HORIZONS.map((h) => {
                         const f = by.get(h);
-                        if (!f) return <td key={h} className="r text-faint">—</td>;
+                        const phone = ON_PHONE.has(h) ? "" : "desk";
+                        if (!f) return <td key={h} className={`r text-faint ${phone}`}>—</td>;
                         const tone = f.expired ? "text-faint" : f.uncertainty === "high" ? "text-brass" : "";
                         return (
-                          <td key={h} className={`r num whitespace-nowrap ${tone}`} title={f.expired ? "kedaluwarsa" : UNCERTAINTY[f.uncertainty].text}>
+                          <td key={h} className={`r num whitespace-nowrap ${tone} ${phone}`} title={f.expired ? "kedaluwarsa" : UNCERTAINTY[f.uncertainty].text}>
                             {f.edge && f.direction ? (
                               <span className={`block text-xs ${DIRECTION[f.direction].tone}`}>
                                 {DIRECTION[f.direction].text} {signedPct(f.expected_pct)}
@@ -359,18 +348,14 @@ export function ForecastView() {
                           </td>
                         );
                       })}
-                      <td className="whitespace-nowrap text-muted">{a.regime ? (REGIME_LABEL[a.regime] ?? a.regime) : "—"}</td>
+                      <td className="desk whitespace-nowrap text-muted">{a.regime ? (REGIME_LABEL[a.regime] ?? a.regime) : "—"}</td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
           </div>
-          <p className="mt-3 text-xs text-faint">
-            Kuning = koin itu sedang lebih liar dari biasanya. Forecast bukan sinyal beli atau jual, dan setiap forecast dinilai otomatis saat horizonnya
-            selesai (Riset › Performa).
-          </p>
-        </>
+        </Panel>
       ) : null}
     </div>
   );

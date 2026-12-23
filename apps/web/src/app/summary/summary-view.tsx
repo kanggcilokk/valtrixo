@@ -1,133 +1,103 @@
 "use client";
 
 import Link from "next/link";
-import type { ReactNode } from "react";
 
 import { Explain } from "@/components/Explain";
+import { Ladder, MarketGauge } from "@/components/Ladder";
 import { useLiveData } from "@/components/LiveData";
 import { ErrorNote, Loading } from "@/components/States";
-import { DECISION_LABEL, decisionTone, needsAction } from "@/lib/decisions";
-import { followed } from "@/lib/follow";
+import { ActionLink, Chip, DecisionChip, Figure, Figures, gainTone, inlineLink, Mark, Notice, PaperChip, Panel, type Tone } from "@/components/ui";
 import { usdt, when } from "@/lib/format";
-import { MODE_NAMES, cadence, paperMarket } from "@/lib/paper";
-import { NEED_LABEL, climb, headline, needText, newSignals, resultOf, todos, type Todo } from "@/lib/summary";
+import { MODE_NAMES, paperMarket } from "@/lib/paper";
+import { NEED_LABEL, climb, headline, ladderOf, needText, resultOf, todos, type Todo } from "@/lib/summary";
 import type { AlertSettings, Decision, DecisionList, GuardState, PaperMode, PaperNeed, PaperResponse, PortfolioOverview, RiskStatus } from "@/lib/types";
 import { useApi, useNow } from "@/lib/useApi";
 
-const link = "underline decoration-faint underline-offset-4 hover:decoration-paper";
 const pct = (v: number | null) => (v === null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(1)}%`);
-const tone = (v: number | null) => (v === null || Math.abs(v) < 0.005 ? "" : v > 0 ? "text-up" : "text-down");
-
-function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
-  return (
-    <section aria-labelledby={id} className="space-y-4">
-      <h2 id={id} className="heading border-b border-rule pb-2">
-        {title}
-      </h2>
-      {children}
-    </section>
-  );
-}
 
 /* --------------------------------------------------------------------------------------- what to do */
-const EDGE = { down: "border-down", brass: "border-brass", up: "border-up" };
-const INK = { down: "text-down", brass: "text-brass", up: "text-up" };
-
 function Item({ x }: { x: Todo }) {
-  const colour = x.rank === "problem" ? "down" : (x.tone ?? "brass");
+  const tone: Tone = x.rank === "problem" ? "down" : (x.tone ?? "brass");
   return (
-    <li className={`border-l-2 py-0.5 pl-4 ${EDGE[colour]}`}>
-      <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <span className={`text-md font-medium ${INK[colour]}`}>{x.title}</span>
-        {x.rank === "signal" ? <span className="border border-brass px-1.5 py-0.5 text-xs font-medium text-brass">PAPER</span> : null}
-      </p>
-      <p className="mt-1 max-w-prose">{x.text}</p>
-      <Link href={x.href} className={`mt-1 inline-block text-muted ${link}`}>
-        {x.link}
-      </Link>
-      {x.subject ? <Explain subject={x.subject} /> : null}
+    <li className="space-y-3">
+      <div>
+        <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+          <Chip tone={tone}>{x.word ?? "MASALAH"}</Chip>
+          <span className="text-md font-semibold">{x.title}</span>
+          {x.rank === "signal" ? <PaperChip /> : null}
+        </p>
+        <p className="mt-1.5 max-w-3xl text-muted">{x.text}</p>
+      </div>
+      {x.ladder ? <Ladder {...x.ladder} /> : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <ActionLink href={x.href} primary={x.rank === "act"}>
+          {x.link}
+        </ActionLink>
+        {x.subject ? <Explain subject={x.subject} /> : null}
+      </div>
     </li>
   );
 }
 
-function ToDo({ list, state, unproven, children }: { list: Todo[]; state: "ok" | "failed" | "off"; unproven: boolean; children: ReactNode }) {
-  const now = list.filter((x) => x.rank !== "tidy");
-  const later = list.filter((x) => x.rank === "tidy");
+/** What can wait: one line each, folded into one sheet. */
+function Tidy({ list }: { list: Todo[] }) {
   return (
-    <section aria-labelledby="todo-heading" className="space-y-6">
-      <h1 id="todo-heading" className="title max-w-2xl !leading-snug">
-        {headline(list, state)}
-      </h1>
-      {now.length ? (
-        <ul className="space-y-6">
-          {now.map((x) => (
-            <Item key={x.key} x={x} />
-          ))}
-        </ul>
-      ) : null}
-      {unproven && now.some((x) => x.rank === "signal") ? (
-        <p className="max-w-prose text-brass">PAPER artinya masih uji coba. Jangan pakai uang asli sebelum syarat di bagian bawah halaman ini terpenuhi.</p>
-      ) : null}
-      {children}
-      {later.length ? (
-        <div>
-          <p className="text-muted">Belum mendesak, tapi rapikan kalau sempat:</p>
-          <ul className="mt-2 space-y-1.5">
-            {later.map((x) => (
-              <li key={x.key} className="max-w-prose">
-                {x.text}{" "}
-                <Link href={x.href} className={`whitespace-nowrap text-muted ${link}`}>
-                  {x.link}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-    </section>
+    <Panel title="Rapikan kalau sempat" flush>
+      <ul className="divide-y divide-rule">
+        {list.map((x) => (
+          <li key={x.key} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 md:px-5">
+            <span className="max-w-3xl">{x.text}</span>
+            <Link href={x.href} className={inlineLink}>
+              {x.link}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Panel>
   );
 }
 
-/** What the modes wait for, in one or two sentences. */
+/** What the modes wait for: BTC on the right side of its 200-day average. */
 function MarketNow({ modes }: { modes: PaperMode[] }) {
   const m = paperMarket(modes);
   const known = modes.find((x) => x.strong !== null && x.distance_pct !== null);
-  const below = known && !known.strong ? climb(known.distance_pct ?? 0) : null;
+  const distance = known?.distance_pct ?? null;
   return (
-    <p className="max-w-prose text-muted">
-      <span className="text-paper">{m.text}</span> {m.then}
-      {below !== null ? (
-        <>
-          {" "}
-          Dengan rata-rata sekarang, BTC perlu naik sekitar <span className="num">{below.toFixed(0)}%</span>. Rata-ratanya sendiri ikut bergerak tiap hari.
-        </>
-      ) : null}
-    </p>
+    <Panel
+      title="Pasar"
+      help={
+        <p>
+          Mode cuma membuka trade baru kalau harga penutupan harian BTC di atas rata-rata 200 harinya. Di histori, sinyal di luar kondisi itu jauh lebih sering rugi.
+          Rata-ratanya ikut bergerak tiap hari.
+        </p>
+      }
+    >
+      {distance !== null ? <MarketGauge distance={distance} /> : null}
+      <p className="text-muted">
+        <span className="text-paper">{m.text}</span> {m.then}
+        {known && !known.strong ? (
+          <>
+            {" "}
+            BTC perlu naik sekitar <span className="num text-paper">{climb(known.distance_pct ?? 0).toFixed(0)}%</span> dulu.
+          </>
+        ) : null}
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Explain subject="today" label="Jelaskan keadaan sekarang" />
+      </div>
+    </Panel>
   );
 }
 
 /* -------------------------------------------------------------------------------------------- money */
-function Fact({ name, value, note, cls = "" }: { name: string; value: ReactNode; note?: ReactNode; cls?: string }) {
-  return (
-    <div>
-      <dt className="text-muted">{name}</dt>
-      <dd className={`num text-md ${cls}`}>{value}</dd>
-      {note ? <dd className="num text-xs text-muted">{note}</dd> : null}
-    </div>
-  );
-}
-
 function Money({ p }: { p: PortfolioOverview }) {
   const used = p.holdings.length + p.closed.length > 0 || Number(p.deposited) > 0;
   if (!used) {
     return (
-      <p className="max-w-prose text-muted">
-        Belum ada transaksi. Catat deposit dan pembelianmu di{" "}
-        <Link href="/portfolio" className={`text-paper ${link}`}>
-          Portfolio
-        </Link>
-        , nanti saran HOLD atau JUAL-nya muncul di sini.
-      </p>
+      <>
+        <p className="text-muted">Belum ada transaksi. Catat deposit dan pembelianmu, nanti saran HOLD atau JUAL-nya muncul di sini.</p>
+        <ActionLink href="/portfolio">Buka Portfolio</ActionLink>
+      </>
     );
   }
   const unrealized = Number(p.unrealized_pnl);
@@ -135,20 +105,17 @@ function Money({ p }: { p: PortfolioOverview }) {
   const sign = (v: number) => `${v > 0 ? "+" : ""}${usdt(String(v))}`;
   return (
     <>
-      <div>
-        <p className="num text-2xl font-medium">
-          {usdt(p.total_value)} <span className="text-md font-normal text-muted">USDT</span>
-        </p>
-        <p className="text-muted">Nilai koin sekarang ditambah saldo USDT</p>
-      </div>
-      <dl className="grid grid-cols-2 gap-x-8 gap-y-3">
-        <Fact name={`${unrealized < 0 ? "Rugi" : "Untung"} belum dijual`} value={sign(unrealized)} cls={tone(unrealized)} note={p.unrealized_pct ? pct(Number(p.unrealized_pct)) : undefined} />
-        <Fact name={`${realized < 0 ? "Rugi" : "Untung"} sudah dijual`} value={sign(realized)} cls={tone(realized)} />
-        <Fact name="Modal tertanam" value={usdt(p.invested)} note="di koin yang dipegang" />
-        <Fact name="Saldo USDT" value={usdt(p.usdt_balance)} cls={Number(p.usdt_balance) < 0 ? "text-brass" : ""} />
-      </dl>
+      <p className="num text-2xl font-semibold leading-tight">
+        {usdt(p.total_value)} <span className="text-md font-normal text-muted">USDT</span>
+      </p>
+      <Figures className="!grid-cols-2">
+        <Figure name={`${unrealized < 0 ? "Rugi" : "Untung"} belum dijual`} value={sign(unrealized)} tone={gainTone(unrealized)} note={p.unrealized_pct ? pct(Number(p.unrealized_pct)) : undefined} />
+        <Figure name={`${realized < 0 ? "Rugi" : "Untung"} sudah dijual`} value={sign(realized)} tone={gainTone(realized)} />
+        <Figure name="Tertanam di koin" value={usdt(p.invested)} />
+        <Figure name="Saldo USDT" value={usdt(p.usdt_balance)} tone={Number(p.usdt_balance) < 0 ? "text-brass" : ""} />
+      </Figures>
       {p.warnings.map((w) => (
-        <p key={w.message} className="max-w-prose text-xs text-brass">
+        <p key={w.message} className="text-xs text-brass">
           {w.message}
         </p>
       ))}
@@ -159,82 +126,86 @@ function Money({ p }: { p: PortfolioOverview }) {
 function Journal({ r }: { r: RiskStatus }) {
   const today = Number(r.realized_pnl_today);
   return (
-    <dl className="grid grid-cols-2 gap-x-8 gap-y-3 border-t border-rule pt-4">
-      <Fact name="Posisi di Jurnal" value={`${r.open_positions} dari ${r.settings.max_open_positions}`} note="terbuka sekarang" />
-      <Fact name="Hasil hari ini" value={`${today > 0 ? "+" : ""}${usdt(r.realized_pnl_today)}`} cls={tone(today)} note="trade yang ditutup" />
-      <Fact name="Batas rugi harian" value={`${r.daily_loss_used_pct ?? 0}%`} note="sudah terpakai" />
-      <Fact name="Kalah beruntun" value={r.consecutive_losses} />
-    </dl>
+    <Panel title="Futures di Jurnal">
+      <Figures className="!grid-cols-2">
+        <Figure name="Posisi terbuka" value={`${r.open_positions} dari ${r.settings.max_open_positions}`} />
+        <Figure name="Hasil hari ini" value={`${today > 0 ? "+" : ""}${usdt(r.realized_pnl_today)}`} tone={gainTone(today)} />
+        <Figure name="Batas rugi harian terpakai" value={`${Number(r.daily_loss_used_pct ?? 0).toFixed(0)}%`} />
+        <Figure name="Kalah beruntun" value={r.consecutive_losses} />
+      </Figures>
+    </Panel>
   );
 }
 
 /* --------------------------------------------------------------------------------- what is being held */
 function Holding({ list, p }: { list: Decision[]; p: PortfolioOverview | null }) {
-  const shown = (v: number | null | undefined) => (v == null ? "—" : v.toLocaleString("en-US", { maximumSignificantDigits: 6 }));
-  if (!list.length && p?.holdings.some((h) => h.tracked)) {
-    return <p className="max-w-prose text-muted">Koinmu belum dicek. Sarannya muncul setelah candle 15 menit berikutnya tutup.</p>;
-  }
   if (!list.length) {
     return (
-      <p className="max-w-prose text-muted">
-        Belum ada. Koin dari{" "}
-        <Link href="/portfolio" className={`text-paper ${link}`}>
-          Portfolio
-        </Link>{" "}
-        dan posisi futures dari{" "}
-        <Link href="/journal" className={`text-paper ${link}`}>
-          Jurnal
-        </Link>{" "}
-        muncul di sini dengan sarannya: HOLD, JUAL atau TUTUP.
-      </p>
+      <Panel title="Yang kamu pegang">
+        <p className="text-muted">
+          {p?.holdings.some((h) => h.tracked) ? (
+            "Koinmu belum dicek. Sarannya muncul setelah candle 15 menit berikutnya tutup."
+          ) : (
+            <>
+              Belum ada. Koin dari{" "}
+              <Link href="/portfolio" className={inlineLink}>
+                Portfolio
+              </Link>{" "}
+              dan posisi futures dari{" "}
+              <Link href="/journal" className={inlineLink}>
+                Jurnal
+              </Link>{" "}
+              muncul di sini dengan sarannya: HOLD, JUAL atau TUTUP.
+            </>
+          )}
+        </p>
+      </Panel>
     );
   }
   return (
-    <div className="overflow-x-auto">
-      <table className="grid-table">
-        <thead>
-          <tr>
-            <th>Aset</th>
-            <th>Saran</th>
-            <th className="r">Hasil</th>
-            <th className="r">Harga</th>
-            <th className="r" title="Kalau harga lewat angka ini, sarannya berubah jadi JUAL atau TUTUP">
-              Garis stop
-            </th>
-            <th>Catatan</th>
-          </tr>
-        </thead>
-        <tbody>
-          {list.map((d) => {
-            const coin = d.symbol.replace(/USDT$/, "");
-            const line = d.details.line ?? d.details.stop;
-            const away = line != null && d.price ? (line / Number(d.price) - 1) * 100 : null;
-            const result = resultOf(d, list, p?.holdings.find((h) => h.asset === coin)?.unrealized_pct);
-            const where = d.kind === "holding" ? "Spot" : `Futures ${d.details.side ?? ""}${d.details.leverage ? ` ${d.details.leverage}x` : ""}`;
-            const act = needsAction(d);
-            const notes = [...(d.details.mode && !act ? d.reasons.slice(1, -1) : []), ...d.risks, ...(d.late ? [`Datanya telat, dari ${when(d.data_as_of)}.`] : [])];
-            return (
-              <tr key={`${d.market}-${d.symbol}-${d.ref_id}`} className="align-top">
-                <td>
-                  <Link href={d.kind === "holding" ? `/portfolio?asset=${coin}` : "/journal"} className="font-medium hover:underline">
-                    {coin}
-                  </Link>
-                  <span className="block text-xs text-muted">{[where, followed(d)].filter(Boolean).join(", ")}</span>
-                </td>
-                <td className={decisionTone(d.decision)}>{DECISION_LABEL[d.decision]}</td>
-                <td className={`r num ${tone(result)}`}>{pct(result)}</td>
-                <td className="r num">{shown(d.price === null ? null : Number(d.price))}</td>
-                <td className="r num">
-                  {shown(line)}
-                  {away !== null ? <span className="block text-xs text-muted">{pct(away)}</span> : null}
-                </td>
-                <td className="min-w-64 !whitespace-normal text-xs text-muted">{act ? "Lihat di atas." : notes.join(" ")}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+    <Panel
+      title="Yang kamu pegang"
+      flush
+      help={
+        <p>
+          Kiri garis = stop, kanan = target, kotak putih = harga sekarang. Persen di stop dan target dihitung dari harga sekarang. Kalau harga lewat stop, sarannya berubah jadi JUAL atau TUTUP. Koin yang tidak ikut sinyal
+          memakai garis stop umum yang lebih longgar dan tidak punya target.
+        </p>
+      }
+    >
+      <ul className="divide-y divide-rule">
+        {list.map((d) => {
+          const coin = d.symbol.replace(/USDT$/, "");
+          const held = p?.holdings.find((h) => h.asset === coin);
+          const alone = list.filter((x) => x.kind === "holding" && x.symbol === d.symbol).length === 1;
+          const result = resultOf(d, list, held?.unrealized_pct);
+          const spot = d.kind === "holding";
+          const where = spot ? "Spot" : `Futures ${d.details.side ?? ""}${d.details.leverage ? ` ${d.details.leverage}x` : ""}`;
+          const notes = [...d.risks, ...(d.late ? [`Datanya telat, dari ${when(d.data_as_of)}.`] : [])];
+          return (
+            <li key={`${d.market}-${d.symbol}-${d.ref_id}`} className="grid gap-x-8 gap-y-3 px-4 py-4 md:grid-cols-[15rem_minmax(0,1fr)] md:px-5">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <p className="flex flex-wrap items-center gap-2">
+                    <Link href={spot ? `/portfolio?asset=${coin}` : "/journal"} className="text-md font-semibold hover:underline">
+                      {coin}
+                    </Link>
+                    <DecisionChip d={d.decision} />
+                  </p>
+                  <p className="mt-1 text-xs text-muted">
+                    {where}
+                    {d.details.mode ? `, sinyal ${MODE_NAMES[d.details.mode] ?? d.details.mode}` : spot ? ", bukan dari sinyal" : ""}
+                  </p>
+                  {notes.length ? <p className="mt-1 text-xs text-brass">{notes.join(" ")}</p> : null}
+                </div>
+                {result !== null ? <span className={`num text-md font-semibold ${gainTone(result)}`}>{pct(result)}</span> : null}
+              </div>
+              <Ladder {...ladderOf(d, spot && alone ? held?.avg_cost : null)} />
+            </li>
+          );
+        })}
+      </ul>
+    </Panel>
   );
 }
 
@@ -243,54 +214,59 @@ function Need({ n }: { n: PaperNeed }) {
   const counted = (n.code === "days" || n.code === "trades") && n.have !== null && n.need !== null;
   const share = counted ? Math.min(1, (n.have ?? 0) / (n.need ?? 1)) : 0;
   return (
-    <div className="flex items-baseline justify-between gap-4 md:block">
-      <dt className="text-muted md:sr-only">{NEED_LABEL[n.code]}</dt>
-      <dd className={`num ${n.met === true ? "text-up" : n.met === false && !counted ? "text-down" : counted ? "" : "text-muted"}`}>
-        {needText(n)}
+    <li className="flex items-start gap-2.5">
+      <Mark met={n.met === false && counted ? null : n.met} />
+      <span className="min-w-0 flex-1">
+        <span className="block text-xs text-muted">{NEED_LABEL[n.code]}</span>
+        <span className="num block font-medium">{needText(n)}</span>
         {counted ? (
-          <span className="mt-1 hidden h-0.5 w-24 bg-rule-strong md:block" aria-hidden>
+          <span className="mt-1 block h-1 max-w-28 overflow-hidden rounded-full bg-rule-strong" aria-hidden>
             <span className={`block h-full ${n.met ? "bg-up" : "bg-paper"}`} style={{ width: `${share * 100}%` }} />
           </span>
         ) : null}
-      </dd>
-    </div>
+      </span>
+    </li>
   );
 }
 
 function Ready({ modes }: { modes: PaperMode[] }) {
-  const shown = modes.filter((m) => m.active || !m.passed);
-  const columns = "md:grid md:grid-cols-[13rem_7rem_8rem_8rem_1fr_1fr] md:gap-x-4";
-  const codes = shown[0]?.needs.map((n) => n.code) ?? [];
   return (
-    <>
-      <p className="max-w-prose text-muted">
-        Syaratnya ditulis sebelum hasil PAPER ada, jadi tidak bisa digeser belakangan. Hari waktu BTC di bawah rata-rata 200 harinya tidak dihitung, karena mode-nya memang diam.
-      </p>
-      <div>
-        <div className={`hidden border-b border-rule-strong pb-2 text-xs text-muted ${columns}`} aria-hidden>
-          <span>Mode</span>
-          {codes.map((c) => (
-            <span key={c}>{NEED_LABEL[c]}</span>
-          ))}
-        </div>
-        {shown.map((m) => (
-          <div key={m.mode} className={`space-y-2 border-b border-rule py-3 md:space-y-0 ${columns}`}>
-            <h3>
-              <span className="font-medium">{MODE_NAMES[m.mode] ?? m.mode}</span>
-              <span className={`block text-xs ${m.ready ? "text-up" : "text-muted"}`}>{m.ready ? "Boleh mulai kecil, risiko 1%" : m.passed ? `Belum, ${cadence(m)}` : "Belum"}</span>
-            </h3>
-            <dl className="space-y-1 md:contents">
-              {m.needs.map((n) => (
-                <Need key={n.code} n={n} />
-              ))}
-            </dl>
-          </div>
-        ))}
-      </div>
-      <p className="max-w-prose text-xs text-faint">
-        Kalau semua hijau, artinya mode-nya berjalan seperti di uji histori. Itu bukan jaminan untung: mulai kecil, risiko 1% per trade, dan berhenti kalau hasilnya jauh dari histori.
-      </p>
-    </>
+    <Panel
+      title="Kapan boleh pakai uang asli?"
+      flush
+      help={
+        <>
+          <p>
+            Lima syarat ini ditulis sebelum ada hasil PAPER, jadi tidak bisa digeser belakangan. Hari waktu BTC di bawah rata-rata 200 harinya tidak dihitung, karena
+            mode-nya memang diam.
+          </p>
+          <p>Kalau semua terpenuhi, artinya mode-nya berjalan seperti di uji histori. Itu bukan jaminan untung: mulai kecil, risiko 1% per trade.</p>
+        </>
+      }
+    >
+      <ul className="divide-y divide-rule">
+        {modes
+          .filter((m) => m.active || !m.passed)
+          .map((m) => {
+            const met = m.needs.filter((n) => n.met).length;
+            return (
+              <li key={m.mode} className="grid gap-x-6 gap-y-3 px-4 py-4 md:grid-cols-[13rem_minmax(0,1fr)] md:px-5">
+                <div className="flex items-center justify-between gap-3 md:block">
+                  <h3 className="font-semibold">{MODE_NAMES[m.mode] ?? m.mode}</h3>
+                  <p className="md:mt-1.5">
+                    <Chip tone={m.ready ? "up" : "plain"}>{m.ready ? "Boleh mulai kecil" : `${met} dari ${m.needs.length} syarat`}</Chip>
+                  </p>
+                </div>
+                <ul className="grid grid-cols-2 gap-x-4 gap-y-3 lg:grid-cols-5">
+                  {m.needs.map((n) => (
+                    <Need key={n.code} n={n} />
+                  ))}
+                </ul>
+              </li>
+            );
+          })}
+      </ul>
+    </Panel>
   );
 }
 
@@ -311,51 +287,53 @@ export function SummaryView() {
     d && paper.data && risk.data && status.data && now !== null
       ? todos({ decisions: d, paper: paper.data, risk: risk.data, guard: guard.data, alerts: alerts.data, workerAlive: status.data.worker_alive }, now)
       : null;
+  const urgent = known?.filter((x) => x.rank !== "tidy") ?? [];
+  // next to a list of things to do it is a side note; with nothing to do it says why
+  const market = paper.data?.enabled ? <MarketNow modes={paper.data.modes} /> : null;
+  const tidy = known?.filter((x) => x.rank === "tidy") ?? [];
 
   return (
-    <div className="space-y-10">
-      <div className="space-y-10 lg:grid lg:grid-cols-[minmax(0,1fr)_21rem] lg:gap-14 lg:space-y-0">
-        <div className="space-y-6">
-          {known ? (
-            <ToDo list={known} state={errors.length ? "failed" : d?.enabled ? "ok" : "off"} unproven={now !== null && paper.data !== null && newSignals(paper.data, now).some(({ m }) => !m.ready)}>
-              {paper.data?.enabled ? (
-                <div>
-                  <MarketNow modes={paper.data.modes} />
-                  <Explain subject="today" label="Jelaskan keadaan sekarang pakai AI" />
-                </div>
+    <div className="space-y-5">
+      <h1 className="title max-w-3xl pb-1">{known ? headline(known, errors.length ? "failed" : d?.enabled ? "ok" : "off") : "Ringkasan"}</h1>
+      {errors.length ? <ErrorNote message={[...new Set(errors)].join(" ")} /> : null}
+      {!known && !errors.length ? <Loading /> : null}
+      {d && !d.enabled ? (
+        <Notice>
+          <p>
+            Jadi belum ada saran atau sinyal. Set <code>DECISION_ENGINE_ENABLED=true</code> di <code>.env</code> backend, lalu restart worker dan API.
+          </p>
+        </Notice>
+      ) : null}
+
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_21rem]">
+        <div className="space-y-5">
+          {urgent.length ? (
+            <section aria-label="Yang perlu dilakukan" className="panel">
+              <ul className="panel-rows">
+                {urgent.map((x) => (
+                  <Item key={x.key} x={x} />
+                ))}
+              </ul>
+              {urgent.some((x) => x.rank === "signal") ? (
+                <p className="border-t border-rule bg-brass/10 px-4 py-2.5 text-xs text-brass md:px-5">PAPER artinya uji coba. Jangan pakai uang asli sebelum syarat di bawah terpenuhi.</p>
               ) : null}
-              {d && !d.enabled ? (
-                <p className="max-w-prose text-muted">
-                  Jadi belum ada saran atau sinyal. Set <code>DECISION_ENGINE_ENABLED=true</code> di <code>.env</code> backend, lalu restart worker dan API.
-                </p>
-              ) : null}
-            </ToDo>
-          ) : (
-            <>
-              <h1 className="title">Ringkasan</h1>
-              {errors.length ? null : <Loading />}
-            </>
-          )}
-          {errors.length ? <ErrorNote message={[...new Set(errors)].join(" ")} /> : null}
+            </section>
+          ) : null}
+          {market && !urgent.length ? market : null}
+          {tidy.length ? <Tidy list={tidy} /> : null}
         </div>
-        <Section id="money-heading" title="Uangmu">
-          {portfolio.error ? <ErrorNote message={portfolio.error} /> : null}
-          {portfolio.data ? <Money p={portfolio.data} /> : portfolio.error ? null : <Loading />}
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-1">
+          <Panel title="Uangmu">
+            {portfolio.error ? <ErrorNote message={portfolio.error} /> : null}
+            {portfolio.data ? <Money p={portfolio.data} /> : portfolio.error ? null : <Loading />}
+          </Panel>
+          {market && urgent.length ? market : null}
           {risk.data ? <Journal r={risk.data} /> : null}
-        </Section>
+        </div>
       </div>
 
-      {d?.enabled ? (
-        <Section id="held-heading" title="Yang kamu pegang">
-          <Holding list={d.decisions.filter((x) => x.kind !== "pair")} p={portfolio.data} />
-        </Section>
-      ) : null}
-
-      {paper.data?.enabled && paper.data.modes.length ? (
-        <Section id="ready-heading" title="Kapan boleh pakai uang asli?">
-          <Ready modes={paper.data.modes} />
-        </Section>
-      ) : null}
+      {d?.enabled ? <Holding list={d.decisions.filter((x) => x.kind !== "pair")} p={portfolio.data} /> : null}
+      {paper.data?.enabled && paper.data.modes.length ? <Ready modes={paper.data.modes} /> : null}
     </div>
   );
 }

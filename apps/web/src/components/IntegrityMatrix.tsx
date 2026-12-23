@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 
+import { Panel } from "./ui";
 import { utcTime } from "@/lib/format";
 import type { Ticker, Timeframe, TimeframeStatus } from "@/lib/types";
 
@@ -30,18 +31,15 @@ export function IntegrityMatrix({ tickers, timeframes }: { tickers: Ticker[]; ti
   }
 
   return (
-    <section aria-labelledby="integrity-heading">
-      <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-rule pb-2">
-        <h2 id="integrity-heading" className="heading">
-          Kesehatan data per koin
-        </h2>
-        <p className="num text-muted">
-          {counts.ok} terbaru, {counts.stale} telat, {counts.missing} hilang dari {tickers.length} koin ×{" "}
-          {timeframes.length} timeframe
-        </p>
-      </div>
-
-      <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-muted" aria-hidden>
+    <Panel
+      title="Kesehatan data per koin"
+      aside={
+        <span className="num text-xs text-muted">
+          {counts.ok} terbaru, {counts.stale} telat, {counts.missing} hilang
+        </span>
+      }
+    >
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-muted" aria-hidden>
         <span className="dense">Kolom: {timeframes.join("  ")}</span>
         {(["ok", "stale", "missing"] as const).map((k) => (
           <span key={k} className="flex items-center gap-1.5">
@@ -55,7 +53,7 @@ export function IntegrityMatrix({ tickers, timeframes }: { tickers: Ticker[]; ti
         </span>
       </div>
 
-      <ul className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-x-8 gap-y-1">
+      <ul className="grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-x-8 gap-y-1">
         {tickers.map((t) => (
           <li key={t.symbol}>
             <Link
@@ -83,6 +81,6 @@ export function IntegrityMatrix({ tickers, timeframes }: { tickers: Ticker[]; ti
           </li>
         ))}
       </ul>
-    </section>
+    </Panel>
   );
 }

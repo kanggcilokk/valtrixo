@@ -521,6 +521,25 @@ Database: one new table. Rollback: `migrate.sh --rollback <commit>` drops it wit
 Tested with a stand-in for the provider. The real models have not been asked yet: how often they pass the check has to
 show in use (`SELECT status, count(*) FROM ai_explanations GROUP BY status`).
 
+## Step 5c: clearer pages — complete
+
+The pages said the right things but were tiring to read: everything on one background with hairlines nobody could see
+(1.3:1), small grey text (3.0:1), and every explanation always open.
+
+| Work | Where |
+| --- | --- |
+| What belongs together lies on one sheet with a title strip; larger text, every text colour at least 4.5:1 | `apps/web/src/app/globals.css`, `components/ui.tsx` |
+| Explanations fold behind "Penjelasan"; long evidence behind a button | `Panel`, `More` in `components/ui.tsx` |
+| The price line: stop, entry, targets and today's price to scale, with the distance to each | `lib/ladder.ts`, `components/Ladder.tsx` |
+| Phones: bottom bar with the four daily pages, the rest on a menu page; tables become blocks, or keep only the columns that matter | `components/Rail.tsx`, `app/menu`, `.stack` and `.slim` in `globals.css` |
+| "Salin hasil uji" copies the whole test of the modes as text | `app/performance/modes.tsx` |
+| Fixed on the way: "Tersimpan" vanished at once after saving risk or AI settings; the closing form of a journal trade was too wide for a phone; a long decimal tail in the AI answers | `app/settings`, `app/journal`, `app/ai` |
+
+No rule, number or API changed. Database: no change. Rollback: install the previous release.
+
+Checked by clicking through every page and form in a browser at 1440 and 390 pixels wide, with data, in a silent
+market, and with an empty database.
+
 ## Later: one app with Porto (not scheduled)
 
 Signal history and indicators in Asset analysis, a watchlist, and integration with the Porto portfolio

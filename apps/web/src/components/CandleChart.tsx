@@ -17,8 +17,8 @@ import { useEffect, useRef } from "react";
 import type { ConePoint } from "@/lib/forecast";
 import type { CandleRow, FormingCandle } from "@/lib/types";
 
-const UP = "#4dae8c";
-const DOWN = "#d46a64";
+const UP = "#58c79f";
+const DOWN = "#ee8a80";
 
 export interface ChartBar {
   time: number; // UTC seconds
@@ -52,7 +52,7 @@ export interface ChartLevel {
 const LEVEL_STYLE = {
   support: { color: UP, lineStyle: LineStyle.Dashed },
   resistance: { color: DOWN, lineStyle: LineStyle.Dashed },
-  invalidation: { color: "#c9a04a", lineStyle: LineStyle.Dotted },
+  invalidation: { color: "#deb45c", lineStyle: LineStyle.Dotted },
 } as const;
 
 const NO_CONE: ConePoint[] = [];
@@ -94,17 +94,17 @@ export function CandleChart({
     const c = createChart(host.current, {
       autoSize: true,
       layout: {
-        background: { type: ColorType.Solid, color: "#15171a" },
-        textColor: "#8e9299",
+        background: { type: ColorType.Solid, color: "#191c21" },
+        textColor: "#b0b6bf",
         fontFamily: "'Archivo Variable', ui-sans-serif, system-ui",
         fontSize: 11,
-        panes: { separatorColor: "#2a2e34", separatorHoverColor: "#3a3f46" },
+        panes: { separatorColor: "#333942", separatorHoverColor: "#4c545f" },
         attributionLogo: true,
       },
-      grid: { vertLines: { color: "#1f2226" }, horzLines: { color: "#1f2226" } },
-      rightPriceScale: { borderColor: "#2a2e34" },
-      timeScale: { borderColor: "#2a2e34", timeVisible: true, secondsVisible: false },
-      crosshair: { vertLine: { color: "#5f646b" }, horzLine: { color: "#5f646b" } },
+      grid: { vertLines: { color: "#23272e" }, horzLines: { color: "#23272e" } },
+      rightPriceScale: { borderColor: "#333942" },
+      timeScale: { borderColor: "#333942", timeVisible: true, secondsVisible: false },
+      crosshair: { vertLine: { color: "#8d949f" }, horzLine: { color: "#8d949f" } },
     });
     candles.current = c.addSeries(CandlestickSeries, {
       upColor: UP,

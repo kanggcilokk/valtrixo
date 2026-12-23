@@ -38,7 +38,8 @@ keys, never places orders and never requests withdrawal permissions. Leverage is
 | Step 6a | A guard that says on Telegram when something has stopped, a call to a service outside for when the server is down, and an encrypted backup copy with a tested restore | **Complete**; the last two are switched on by hand ([DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md)) |
 | Step 5a | Ringkasan as home page: what to do now, your money, what you hold, and what is still missing before real money | **Complete** |
 | Step 5b | The AI as explainer: a button that puts a decision into plain words; an answer with a number, promise or advice that is not in the engine's data is refused | **Complete**; needs your own AI key |
-| Next | 14 days of paper trading, dashboard, hardening | Planned, one pull request per step |
+| Step 5c | Clearer pages: one sheet per subject, larger text, explanations folded away, a price line for every trade, and a phone layout of its own | **Complete** |
+| Next | 14 days of paper trading, hardening | Planned, one pull request per step |
 | Later | One app with the Porto portfolio dashboard | Not scheduled |
 
 Why this order, and the verification for each phase: [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md).

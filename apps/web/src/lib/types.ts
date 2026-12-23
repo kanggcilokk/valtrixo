@@ -825,6 +825,8 @@ export interface Decision {
     term?: "days" | "weeks";
     stage?: string;
     stop?: number | null;
+    targets?: number[];
+    hits?: string[];
     best?: { strategy: string; strategy_name: string; side: "long" | "short"; score: ScoreCard; record: string };
   };
 }

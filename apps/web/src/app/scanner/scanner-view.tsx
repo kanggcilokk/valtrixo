@@ -6,6 +6,8 @@ import { useMemo, useState } from "react";
 import { useLiveData } from "@/components/LiveData";
 import { MarketSwitch } from "@/components/MarketSwitch";
 import { PageHeader } from "@/components/PageHeader";
+import { Search } from "@/components/Form";
+import { Panel } from "@/components/ui";
 import { Empty, ErrorNote, Loading } from "@/components/States";
 import { ago, bps, compactNumber, direction, percent, price, secondsSince } from "@/lib/format";
 import type { Ticker } from "@/lib/types";
@@ -14,6 +16,8 @@ import { useNow } from "@/lib/useApi";
 import { FuturesView } from "./futures-view";
 
 type SortKey = "rank" | "symbol" | "change" | "volume" | "spread";
+/** The columns a phone has room for; the rest is on the coin's own page. */
+const ON_PHONE = new Set<SortKey>(["symbol", "change"]);
 
 const STATUS_TEXT: Record<Ticker["data_status"], { label: string; tone: string }> = {
   ok: { label: "Terbaru", tone: "text-paper" },
@@ -65,7 +69,7 @@ export function ScannerView() {
   }, [tickers.data]);
 
   const header = (key: SortKey, label: string, right = false) => (
-    <th className={right ? "r" : undefined} aria-sort={sort.key === key ? (sort.desc ? "descending" : "ascending") : "none"}>
+    <th className={`${right ? "r" : ""} ${ON_PHONE.has(key) ? "" : "desk"}`} aria-sort={sort.key === key ? (sort.desc ? "descending" : "ascending") : "none"}>
       <button
         type="button"
         className="sort hover:text-paper"
@@ -79,78 +83,67 @@ export function ScannerView() {
   );
 
   return (
-    <div>
-      <PageHeader title="Scanner">
+    <div className="space-y-5">
+      <PageHeader title="Scanner" lead="Harga, volume dan kondisi data semua koin yang dipantau.">
         <MarketSwitch value={market} onChange={setMarket} />
-        {market === "spot" && tickers.data?.captured_at ? (
-          <span className={tickers.data.is_stale ? "text-brass" : undefined}>
-            Discan {ago(secondsSince(tickers.data.captured_at, now))}
-          </span>
-        ) : null}
       </PageHeader>
 
       {market === "futures" ? <FuturesView /> : null}
       {market === "spot" && movers.up.length ? (
-        <div className="grid gap-x-10 gap-y-3 pb-6 sm:grid-cols-2">
+        <div className="grid gap-5 sm:grid-cols-2">
           {(
             [
-              ["Naik paling tinggi 24 jam", movers.up],
-              ["Turun paling dalam 24 jam", movers.down],
+              ["Naik paling tinggi, 24 jam", movers.up],
+              ["Turun paling dalam, 24 jam", movers.down],
             ] as const
           ).map(([title, list]) => (
-            <div key={title}>
-              <h2 className="pb-1 text-muted">{title}</h2>
-              <ul className="num flex flex-wrap gap-x-4 gap-y-1">
+            <Panel key={title} title={title}>
+              <ul className="num grid grid-cols-3 gap-x-4 gap-y-2 lg:grid-cols-5">
                 {list.map((t) => (
                   <li key={t.symbol}>
-                    <a href={`/analysis?symbol=${t.symbol}`} className="hover:underline">
-                      {t.symbol.replace(/USDT$/, "")}
-                    </a>{" "}
-                    <span className={direction(t.price_change_pct_24h) === "up" ? "text-up" : "text-down"}>
-                      {percent(t.price_change_pct_24h)}
-                    </span>
+                    <a href={`/analysis?symbol=${t.symbol}`} className="block hover:underline">
+                      <span className="block font-medium">{t.symbol.replace(/USDT$/, "")}</span>
+                      <span className={direction(t.price_change_pct_24h) === "up" ? "text-up" : "text-down"}>{percent(t.price_change_pct_24h)}</span>
+                    </a>
                   </li>
                 ))}
               </ul>
-            </div>
+            </Panel>
           ))}
         </div>
       ) : null}
 
       {market === "spot" ? (
-      <>
-      <div className="flex flex-wrap items-center gap-4 pb-4">
-        <label className="flex items-center gap-3">
-          <span className="text-muted">Cari koin</span>
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="BTC, SOL…"
-            className="w-52 rounded-sm border border-rule-strong bg-panel px-2.5 py-1.5 text-paper placeholder:text-faint"
-          />
-        </label>
-      </div>
-
+        <Panel
+          title="Semua koin"
+          flush={rows.length > 0}
+          aside={
+            <>
+              {tickers.data?.captured_at ? <span className={`text-xs ${tickers.data.is_stale ? "text-brass" : "text-muted"}`}>Discan {ago(secondsSince(tickers.data.captured_at, now))}</span> : null}
+              <Search value={query} onChange={setQuery} />
+            </>
+          }
+        >
       {tickers.error ? <ErrorNote message={tickers.error} /> : null}
       {tickers.loading && !tickers.data ? <Loading label="Memuat scan terakhir" /> : null}
       {tickers.data && tickers.data.tickers.length === 0 ? (
         <Empty>Belum ada scan. Setelah worker jalan, daftar koin muncul di sini dalam sekitar satu menit.</Empty>
       ) : null}
+      {tickers.data?.tickers.length && !rows.length ? <Empty>Tidak ada koin yang cocok dengan &quot;{query}&quot;.</Empty> : null}
 
       {rows.length > 0 ? (
         <div className="overflow-x-auto">
-          <table className="grid-table">
+          <table className="grid-table slim">
             <thead>
               <tr>
-                {header("rank", "#", true)}
                 {header("symbol", "Koin")}
+                {header("rank", "Peringkat", true)}
                 <th className="r">Harga</th>
                 {header("change", "24 jam", true)}
                 {header("volume", "Volume (USDT)", true)}
                 {header("spread", "Spread", true)}
-                <th>Data</th>
-                <th title={timeframes.join(" ")}>Timeframe</th>
+                <th className="desk">Data</th>
+                <th className="desk" title={timeframes.join(" ")}>Timeframe</th>
               </tr>
             </thead>
             <tbody>
@@ -163,25 +156,27 @@ export function ScannerView() {
                     className="cursor-pointer"
                     onClick={() => router.push(`/analysis?symbol=${t.symbol}`)}
                   >
-                    <td className="r num text-muted">{t.universe_rank ?? "—"}</td>
                     <td>
                       <a
                         href={`/analysis?symbol=${t.symbol}`}
                         onClick={(e) => e.stopPropagation()}
-                        className="font-medium hover:underline"
+                        className="font-semibold hover:underline"
                       >
                         {t.symbol.replace(/USDT$/, "")}
                       </a>
-                      <span className="text-faint">/USDT</span>
+                      {t.data_status === "ok" ? null : <span className={`ml-2 text-xs sm:hidden ${st.tone}`}>{st.label}</span>}
+                    </td>
+                    <td className="desk r num text-muted">
+                      {t.universe_rank ?? "—"}
                     </td>
                     <td className="r num">{price(t.last_price)}</td>
-                    <td className={`r num ${dir === "up" ? "text-up" : dir === "down" ? "text-down" : "text-muted"}`}>
+                    <td className={`r num font-medium ${dir === "up" ? "text-up" : dir === "down" ? "text-down" : "text-muted"}`}>
                       {percent(t.price_change_pct_24h)}
                     </td>
-                    <td className="r num">{compactNumber(t.quote_volume_24h)}</td>
-                    <td className="r num text-muted">{bps(t.spread_bps)}</td>
-                    <td className={st.tone}>{st.label}</td>
-                    <td>
+                    <td className="desk r num">{compactNumber(t.quote_volume_24h)}</td>
+                    <td className="desk r num text-muted">{bps(t.spread_bps)}</td>
+                    <td className={`desk ${st.tone}`}>{st.label}</td>
+                    <td className="desk">
                       <span className="flex gap-[3px]" aria-label={timeframes.map((tf) => `${tf} ${t.timeframe_health[tf]?.status ?? "tidak dipantau"}`).join(", ")}>
                         {timeframes.map((tf) => {
                           const h = t.timeframe_health[tf];
@@ -202,7 +197,7 @@ export function ScannerView() {
           </table>
         </div>
       ) : null}
-      </>
+        </Panel>
       ) : null}
     </div>
   );

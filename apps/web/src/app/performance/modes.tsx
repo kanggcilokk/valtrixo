@@ -1,10 +1,13 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 
 import { EquityChart } from "@/components/EquityChart";
+import { Button } from "@/components/Form";
 import type { Market } from "@/components/MarketSwitch";
 import { ErrorNote, Loading } from "@/components/States";
+import { Chip, Figure, Figures, inlineLink, Mark, More, Notice, Panel, type Tone } from "@/components/ui";
 import { when } from "@/lib/format";
 import type { AccountFigures, HoldResult, ModeCheck, ModeReport, ModesResponse } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
@@ -51,18 +54,18 @@ const COMPARE: Record<string, string> = {
   futures_days_fade: DAILY,
   futures_days_short: "Short saat harga jebol (cara lama)",
 };
-const VERDICT: Record<ModeReport["verdict"], { label: string; tone: string; text: string }> = {
-  proven: { label: "Lolos, buktinya kuat", tone: "text-up", text: "Boleh lanjut ke sinyal PAPER. Ini hasil di histori, belum izin buat uang sungguhan." },
+const VERDICT: Record<ModeReport["verdict"], { label: string; tone: Tone; text: string }> = {
+  proven: { label: "Lolos, buktinya kuat", tone: "up", text: "Boleh lanjut ke sinyal PAPER. Ini hasil di histori, belum izin buat uang sungguhan." },
   paper: {
     label: "Lolos, belum terbukti",
-    tone: "text-brass",
+    tone: "brass",
     text: "Boleh lanjut ke sinyal PAPER, tapi untungnya masih bisa kebetulan: di batas bawah, hasilnya nol atau rugi.",
   },
-  failed: { label: "Tidak lolos", tone: "text-down", text: "Tidak boleh mengeluarkan sinyal." },
+  failed: { label: "Tidak lolos", tone: "down", text: "Tidak boleh mengeluarkan sinyal." },
 };
 
 const pct = (v: number | null | undefined, digits = 0) =>
-  v == null ? "—" : `${v > 0 ? "+" : ""}${v.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}%`;
+  v == null ? "—" : `${v > 0 ? "+" : ""}${v.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits }).replace(/^-(?=[0.]+$)/, "")}%`;
 const share = (v: number | null | undefined) => (v == null ? "—" : `${(v * 100).toFixed(0)}%`);
 const tone = (v: number | null | undefined) => (v == null || Math.abs(v) < 0.05 ? "" : v > 0 ? "text-up" : "text-down");
 const share1 = (v: number) => `${(v * 100).toFixed(1)}%`;
@@ -103,10 +106,12 @@ function checkText(code: ModeCheck, m: ModeReport): string {
   }
 }
 
-function Compare({ m, others }: { m: ModeReport; others: ModeReport[] }) {
-  type Row = { name: string; now: Partial<AccountFigures> & HoldResult; taken?: number; then?: Partial<AccountFigures> & HoldResult; main?: boolean };
+type CompareRow = { name: string; now: Partial<AccountFigures> & HoldResult; taken?: number; then?: Partial<AccountFigures> & HoldResult; main?: boolean };
+
+/** The mode next to its variants, random entries and simply holding. */
+function compareRows(m: ModeReport, others: ModeReport[]): CompareRow[] {
   const o = m.older;
-  const rows: Row[] = [
+  return [
     { name: "Mode ini", now: m.account, taken: m.account.taken, then: o?.account, main: true },
     { name: "Mode ini, biaya dobel", now: m.double_cost, taken: m.account.taken, then: o?.double_cost },
     { name: `Mode ini, tanpa ${m.without_best.left_out} trade terbaik`, now: m.without_best },
@@ -116,7 +121,12 @@ function Compare({ m, others }: { m: ModeReport; others: ModeReport[] }) {
     { name: "Simpan BTC", now: m.hold_btc, then: o?.hold_btc },
     { name: m.largest ? "Beli koin-koin itu rata" : "Beli semua koin rata", now: m.hold_basket, then: o?.hold_basket },
   ];
-  const fall = (x?: Partial<AccountFigures>) => (x?.max_drawdown_pct == null ? "—" : `-${x.max_drawdown_pct.toFixed(0)}%`);
+}
+const fall = (x?: Partial<AccountFigures>) => (x?.max_drawdown_pct == null ? "—" : `-${x.max_drawdown_pct.toFixed(0)}%`);
+
+function Compare({ m, others }: { m: ModeReport; others: ModeReport[] }) {
+  const o = m.older;
+  const rows = compareRows(m, others);
   return (
     <div className="overflow-x-auto">
       <table className="grid-table">
@@ -148,7 +158,7 @@ function Compare({ m, others }: { m: ModeReport; others: ModeReport[] }) {
         </thead>
         <tbody className="num">
           {rows.map(({ name, now, taken, then, main }) => (
-            <tr key={name} className={main ? "font-medium" : "text-muted"}>
+            <tr key={name} className={main ? "bg-raised font-semibold" : "text-muted"}>
               <td>{name}</td>
               <td className={`r ${tone(now.return_pct)}`}>{pct(now.return_pct)}</td>
               <td className="r">{pct(now.yearly_pct)}</td>
@@ -222,29 +232,16 @@ function Potential({ m }: { m: ModeReport }) {
   const c = m.potential_check;
   const until = m.term === "days" ? "paling lambat 7 hari" : "saat trend-nya patah, dicek tiap hari";
   return (
-    <div className="max-w-prose space-y-2">
-      <dl className="num grid grid-cols-[auto_1fr] gap-x-6 gap-y-1">
-        <dt className="text-muted">Stop loss</dt>
-        <dd>{pct(m.side === "long" ? p.stop_pct : -p.stop_pct, 1)} dari entry</dd>
-        <dt className="text-muted">Kalau berhasil</dt>
-        <dd>
-          <span className="text-up">{between(p.up_pct[0], p.up_pct[1])}</span>
-          , dalam {span(p.up_days)}
-        </dd>
-        <dt className="text-muted">Kalau gagal</dt>
-        <dd>
-          <span className="text-down">{between(p.down_pct[1], p.down_pct[0])}</span>
-          , dalam {span(p.down_days)}
-        </dd>
-        <dt className="text-muted">Yang untung</dt>
-        <dd>
-          {Math.round(p.win * 100)} dari 100 trade; rata-rata semua trade {pct(p.average_pct, 1)}
-        </dd>
-        <dt className="text-muted">Ditutup</dt>
-        <dd>{until}</dd>
-      </dl>
+    <div className="space-y-3">
+      <Figures>
+        <Figure name="Stop loss" value={pct(m.side === "long" ? p.stop_pct : -p.stop_pct, 1)} note="dari entry" />
+        <Figure name="Kalau berhasil" value={between(p.up_pct[0], p.up_pct[1])} tone="text-up" note={`dalam ${span(p.up_days)}`} />
+        <Figure name="Kalau gagal" value={between(p.down_pct[1], p.down_pct[0])} tone="text-down" note={`dalam ${span(p.down_days)}`} />
+        <Figure name="Yang untung" value={`${Math.round(p.win * 100)} dari 100`} note={`rata-rata semua ${pct(p.average_pct, 1)}`} />
+        <Figure name="Ditutup" value={until} />
+      </Figures>
       {c ? (
-        <p className="text-xs text-muted">
+        <p className="max-w-3xl text-xs text-faint">
           Dicek mundur di {c.trades.toLocaleString("en-US")} trade, pakai data sebelum trade-nya saja: {share(c.up_inside)} trade yang untung jatuh di rentang
           &quot;kalau berhasil&quot; (seharusnya sekitar 50%), dan lamanya cocok di {share(c.up_days_inside)}.
         </p>
@@ -258,49 +255,118 @@ function Mode({ m, others }: { m: ModeReport; others: ModeReport[] }) {
   const v = VERDICT[m.verdict];
   const spare = others.some((o) => COMPARE[o.mode] === DAILY && o.verdict !== "failed");
   return (
-    <section aria-labelledby={`mode-${m.mode}`} className="space-y-6">
-      <div>
-        <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 border-b border-rule pb-2">
-          <h2 id={`mode-${m.mode}`} className="heading">
-            {t.title}
-          </h2>
-          <span className={`font-medium ${v.tone}`}>{v.label}</span>
-        </div>
-        <p className="mt-3 max-w-prose">{t.rule}</p>
-        <p className="mt-2 max-w-prose text-muted">
-          {spare && m.verdict === "failed" ? `${v.text} Versi yang dicek sekali sehari lolos, jadi itu yang dipakai.` : v.text} Diuji di {day(m.from)} sampai {day(m.to)}, {m.coins} koin ({m.delisted_coins} sudah delisting).
-        </p>
+    <Panel
+      title={t.title}
+      rows
+      aside={<Chip tone={v.tone}>{v.label}</Chip>}
+      help={
+        <>
+          <p>{t.rule}</p>
+          <p>
+            Diuji di {day(m.from)} sampai {day(m.to)}, {m.coins} koin ({m.delisted_coins} sudah delisting).
+          </p>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <p className="max-w-3xl text-muted">{spare && m.verdict === "failed" ? `${v.text} Versi yang dicek sekali sehari lolos, jadi itu yang dipakai.` : v.text}</p>
+        <Figures>
+          <Figure name="Hasil" value={pct(m.account.return_pct)} tone={tone(m.account.return_pct)} note={`${day(m.from)} sampai ${day(m.to)}`} />
+          <Figure name="Per tahun" value={pct(m.account.yearly_pct)} tone={tone(m.account.yearly_pct)} />
+          <Figure name="Penurunan terdalam" value={fall(m.account)} />
+          <Figure name="Trade diambil" value={m.account.taken.toLocaleString("en-US")} />
+          {m.older ? <Figure name={older(m)} value={pct(m.older.account.return_pct)} tone={tone(m.older.account.return_pct)} note={`penurunan ${fall(m.older.account)}`} /> : null}
+          <Figure name="Kalau simpan BTC saja" value={pct(m.hold_btc.return_pct)} note={`penurunan ${fall(m.hold_btc)}`} />
+        </Figures>
       </div>
-      <ul className="space-y-1.5">
+      <ul className="grid gap-x-8 gap-y-3 lg:grid-cols-2">
         {m.checks.map((c) => (
-          <li key={c.code} className="grid grid-cols-[5.5rem_1fr] gap-3">
-            <span className={c.passed ? "text-up" : "text-down"}>{c.passed ? "Lolos" : "Tidak lolos"}</span>
+          <li key={c.code} className="flex items-start gap-2.5">
+            <Mark met={c.passed} />
             <span className={c.passed ? "text-muted" : ""}>{checkText(c.code, m)}</span>
           </li>
         ))}
       </ul>
-      <div className="space-y-3">
-        <Compare m={m} others={others} />
-        {m.unseen ? (
-          <p className="max-w-prose text-xs text-muted">
-            Aturan ini dipilih dari data sebelum {fullDay(m.unseen.from)}. Baris &quot;sejak {day(m.unseen.from)}&quot; memakai data sesudahnya saja, jadi paling
-            jujur, tapi contohnya masih sedikit.
-          </p>
-        ) : null}
-      </div>
-      <Years m={m} />
       {m.curve.length > 1 ? (
         <figure>
-          <figcaption className="pb-2 text-muted">Saldo mode ini (%)</figcaption>
+          <figcaption className="pb-2 font-medium">Saldo mode ini (%)</figcaption>
           <EquityChart points={m.curve} start={0} />
         </figure>
       ) : null}
       <div>
-        <h3 className="pb-2 font-medium">Potensi yang akan ditulis di sinyalnya</h3>
-        <Potential m={m} />
+        <More label="Rincian: perbandingan, per tahun, potensi">
+          <div className="space-y-6">
+            <div className="-mx-4 border-y border-rule md:-mx-5">
+              <Compare m={m} others={others} />
+            </div>
+            {m.unseen ? (
+              <p className="max-w-3xl text-xs text-muted">
+                Aturan ini dipilih dari data sebelum {fullDay(m.unseen.from)}. Baris &quot;sejak {day(m.unseen.from)}&quot; memakai data sesudahnya saja, jadi paling jujur, tapi
+                contohnya masih sedikit.
+              </p>
+            ) : null}
+            <div className="-mx-4 border-y border-rule md:-mx-5">
+              <Years m={m} />
+            </div>
+            <div className="space-y-3">
+              <h3 className="font-medium">Potensi yang akan ditulis di sinyalnya</h3>
+              <Potential m={m} />
+            </div>
+            {!m.delisted_known ? <p className="text-xs text-brass">Daftar koin delisting tidak bisa diambil, jadi hasil uji ini bisa terlalu bagus.</p> : null}
+          </div>
+        </More>
       </div>
-      {!m.delisted_known ? <p className="text-xs text-brass">Daftar koin delisting tidak bisa diambil, jadi hasil uji ini bisa terlalu bagus.</p> : null}
-    </section>
+    </Panel>
+  );
+}
+
+/** Everything on this page as plain text, Spot and Futures together: to keep, or to paste somewhere. */
+export function reportText(all: ModeReport[], measuredAt: string | null): string {
+  const lines = [`Uji dua mode, dihitung ${measuredAt ? when(measuredAt) : "-"}`];
+  for (const m of all.filter((x) => !x.compare_with)) {
+    lines.push("", `${TEXT[m.mode]?.title ?? m.mode}: ${VERDICT[m.verdict].label}`);
+    lines.push(`Diuji ${day(m.from)} sampai ${day(m.to)}, ${m.coins} koin (${m.delisted_coins} delisting)`);
+    for (const c of m.checks) lines.push(`${c.passed ? "[lolos]" : "[GAGAL]"} ${checkText(c.code, m)}`);
+    for (const r of compareRows(
+      m,
+      all.filter((o) => o.compare_with === m.mode),
+    )) {
+      const then = r.then ? `; ${older(m)}: ${pct(r.then.return_pct)}, turun ${fall(r.then)}` : "";
+      lines.push(`- ${r.name}: ${pct(r.now.return_pct)}, per tahun ${pct(r.now.yearly_pct)}, turun ${fall(r.now)}, ${r.taken ?? "-"} trade${then}`);
+    }
+    lines.push(`Per tahun: ${yearsOf(m).map((y) => `${y.year} ${pct(y.return_pct)} (BTC ${pct(y.btc_pct)})`).join(", ")}`);
+  }
+  return lines.join("\n");
+}
+
+/** Copies the whole result. Without permission for the clipboard (http) it shows the text to copy by hand. */
+function CopyResult({ text }: { text: () => string }) {
+  const [state, setState] = useState<"idle" | "done" | "show">("idle");
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text());
+      setState("done");
+      window.setTimeout(() => setState("idle"), 3000);
+    } catch {
+      setState("show");
+    }
+  };
+  return (
+    <>
+      <Button variant="quiet" onClick={() => void copy()}>
+        {state === "done" ? "Tersalin" : "Salin hasil uji"}
+      </Button>
+      {state === "show" ? (
+        <textarea
+          readOnly
+          aria-label="Hasil uji sebagai teks"
+          value={text()}
+          onFocus={(e) => e.target.select()}
+          rows={10}
+          className="num basis-full rounded-sm border border-rule-strong bg-ground px-3 py-2 text-xs"
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -308,7 +374,7 @@ function Mode({ m, others }: { m: ModeReport; others: ModeReport[] }) {
 function MarketNow({ now }: { now: NonNullable<ModeReport["market"]> }) {
   const far = Math.abs(now.distance_pct).toFixed(0);
   return (
-    <p className="max-w-4xl">
+    <p className="max-w-3xl">
       Saat dihitung, BTC {far}% di {now.strong ? "atas" : "bawah"} rata-rata 200 harinya, sejak {fullDay(now.since)}.{" "}
       <span className="text-muted">{now.strong ? "Mode-nya boleh membuka trade baru." : "Selama itu tidak ada trade baru dan uangnya tetap USDT."}</span>
     </p>
@@ -321,43 +387,48 @@ export function ModesView({ market }: { market: Market }) {
   const run = d?.evaluation;
   const shown = (d?.modes ?? []).filter((m) => (market === "futures") === m.mode.startsWith("futures"));
   return (
-    <div className="space-y-14">
-      <div className="space-y-2">
-        <p className="max-w-4xl">
-          Uji dua mode di histori.{" "}
-          <span className="text-muted">
-            Mode yang lolos dicoba di harga live tanpa uang: hasilnya di halaman{" "}
-            <Link href="/signals" className="text-paper underline decoration-faint underline-offset-4">
-              Sinyal
-            </Link>
-            .
-          </span>
-        </p>
-        {shown[0]?.market ? <MarketNow now={shown[0].market} /> : null}
-        {res.error ? <ErrorNote message={res.error} /> : null}
-        {res.loading && !d ? <Loading label="Memuat hasil uji" /> : null}
-        {run && run.state !== "done" ? (
-          <p className={run.state === "running" ? "" : "text-brass"}>
-            {run.state === "running" ? `Sedang dihitung: ${run.stage}.` : `Perhitungan terakhir gagal: ${run.error ?? run.stage}`}
-          </p>
-        ) : null}
-        {d && !d.modes.length && run?.state !== "running" ? (
+    <div className="space-y-5">
+      {shown[0]?.market ? <MarketNow now={shown[0].market} /> : null}
+      {res.error ? <ErrorNote message={res.error} /> : null}
+      {res.loading && !d ? <Loading label="Memuat hasil uji" /> : null}
+      {run && run.state !== "done" ? (
+        <Notice tone={run.state === "running" ? "plain" : "brass"}>
+          <p>{run.state === "running" ? `Sedang dihitung: ${run.stage}.` : `Perhitungan terakhir gagal: ${run.error ?? run.stage}`}</p>
+        </Notice>
+      ) : null}
+      {d && !d.modes.length && run?.state !== "running" ? (
+        <Notice tone="plain">
           <p className="text-muted">
             Belum pernah dihitung. Jalankan <code>systemctl start --no-block valtrixo-evaluate</code> di VPS.
           </p>
-        ) : null}
-      </div>
+        </Notice>
+      ) : null}
+      {d?.modes.length ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <CopyResult text={() => reportText(d.modes, d.measured_at)} />
+          <span className="text-xs text-muted">Spot dan Futures sekaligus, jadi teks. Dihitung {d.measured_at ? when(d.measured_at) : "—"}.</span>
+        </div>
+      ) : null}
       {shown
         .filter((m) => !m.compare_with)
         .map((m) => (
           <Mode key={m.mode} m={m} others={shown.filter((o) => o.compare_with === m.mode)} />
         ))}
       {shown.length ? (
-        <p className="max-w-4xl text-xs text-faint">
-          Ukurannya sama untuk semua mode dan tidak memakai pengaturanmu: risiko 1% per trade, maksimal 10 posisi, maksimal 20% modal per koin, tanpa pinjaman.
-          Syarat lolosnya ditulis sebelum hasil ini ada. Di data acak yang tidak bisa menghasilkan untung, bisa sampai 1 dari 11 uji tetap lolos karena kebetulan,
-          jadi mode yang lolos masih harus dibuktikan di paper trading. Dihitung {d?.measured_at ? when(d.measured_at) : "—"}.
-        </p>
+        <More label="Cara ujinya">
+          <p className="max-w-3xl text-muted">
+            Ukurannya sama untuk semua mode dan tidak memakai pengaturanmu: risiko 1% per trade, maksimal 10 posisi, maksimal 20% modal per koin, tanpa pinjaman. Syarat lolosnya
+            ditulis sebelum hasil ini ada.
+          </p>
+          <p className="max-w-3xl text-muted">
+            Di data acak yang tidak bisa menghasilkan untung, bisa sampai 1 dari 11 uji tetap lolos karena kebetulan. Karena itu mode yang lolos masih harus dibuktikan di paper
+            trading; hasilnya di halaman{" "}
+            <Link href="/signals" className={inlineLink}>
+              Sinyal
+            </Link>
+            .
+          </p>
+        </More>
       ) : null}
     </div>
   );

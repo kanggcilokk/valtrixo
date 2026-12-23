@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { Button, Field, isDecimal, Message } from "@/components/Form";
 import { PageHeader } from "@/components/PageHeader";
+import { Panel } from "@/components/ui";
 import { ErrorNote, Loading } from "@/components/States";
 import { apiSend } from "@/lib/send";
 import type { RiskSettings, RiskSettingsInput } from "@/lib/types";
@@ -54,10 +55,11 @@ function trim(v: string): string {
   return v.includes(".") ? v.replace(/0+$/, "").replace(/\.$/, "") : v;
 }
 
+/** What the server holds, as it stands in the fields. */
+const inFields = (settings: RiskSettings): Record<string, string> => Object.fromEntries(FIELDS.map((f) => [f.key, trim(String(settings[f.key]))]));
+
 function LimitsForm({ settings, onSaved }: { settings: RiskSettings; onSaved: () => void }) {
-  const [form, setForm] = useState<Record<string, string>>(() =>
-    Object.fromEntries(FIELDS.map((f) => [f.key, trim(String(settings[f.key]))])),
-  );
+  const [form, setForm] = useState(() => inFields(settings));
   const [state, setState] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -70,7 +72,7 @@ function LimitsForm({ settings, onSaved }: { settings: RiskSettings; onSaved: ()
     setSaving(true);
     try {
       const body = Object.fromEntries(FIELDS.map((f) => [f.key, f.int ? Number(form[f.key]) : form[f.key]]));
-      await apiSend<RiskSettings>("PUT", "settings/risk", body);
+      setForm(inFields(await apiSend<RiskSettings>("PUT", "settings/risk", body)));
       setState({ tone: "ok", text: "Tersimpan." });
       onSaved();
     } catch (err) {
@@ -82,17 +84,16 @@ function LimitsForm({ settings, onSaved }: { settings: RiskSettings; onSaved: ()
 
   return (
     <form
-      className="space-y-10"
+      className="space-y-5"
       onSubmit={(e) => {
         e.preventDefault();
         void save();
       }}
     >
       {GROUPS.map((g) => (
-        <fieldset key={g.title}>
-          <legend className="heading w-full border-b border-rule pb-2">{g.title}</legend>
-          {g.note ? <p className="mt-3 text-muted">{g.note}</p> : null}
-          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <Panel key={g.title} title={g.title}>
+          {g.note ? <p className="text-muted">{g.note}</p> : null}
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {g.fields.map((f) => (
               <Field
                 key={f.key}
@@ -105,7 +106,7 @@ function LimitsForm({ settings, onSaved }: { settings: RiskSettings; onSaved: ()
               />
             ))}
           </div>
-        </fieldset>
+        </Panel>
       ))}
       <div className="flex flex-wrap items-center gap-4">
         <Button type="submit" disabled={saving}>
@@ -120,14 +121,12 @@ function LimitsForm({ settings, onSaved }: { settings: RiskSettings; onSaved: ()
 export function RiskSettingsView() {
   const settings = useApi<RiskSettings>("settings/risk");
   return (
-    <div className="max-w-3xl">
-      <PageHeader title="Modal & risiko">
-        <span>Dipakai oleh sinyal, kalkulator posisi dan jurnal.</span>
-      </PageHeader>
+    <div className="max-w-5xl space-y-5">
+      <PageHeader title="Modal & risiko" lead="Dipakai oleh sinyal, kalkulator posisi dan jurnal." />
       {settings.error ? <ErrorNote message={settings.error} /> : null}
       {settings.loading && !settings.data ? <Loading /> : null}
       {settings.data ? (
-        <LimitsForm key={settings.data.updated_at} settings={settings.data} onSaved={settings.reload} />
+        <LimitsForm settings={settings.data} onSaved={settings.reload} />
       ) : null}
     </div>
   );

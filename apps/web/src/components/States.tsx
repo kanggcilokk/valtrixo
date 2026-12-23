@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 export function Loading({ label = "Memuat" }: { label?: string }) {
   return (
-    <p className="py-6 text-muted" role="status">
+    <p className="state py-4 text-muted" role="status">
       {label}…
     </p>
   );
@@ -10,13 +10,13 @@ export function Loading({ label = "Memuat" }: { label?: string }) {
 
 export function ErrorNote({ message, hint }: { message: string; hint?: ReactNode }) {
   return (
-    <div className="border-l-2 border-down py-2 pl-4" role="alert">
-      <p className="text-paper">{message}</p>
+    <div className="state-note rounded-md border border-down/50 bg-down/10 px-4 py-3" role="alert">
+      <p>{message}</p>
       {hint ? <p className="mt-1 text-muted">{hint}</p> : null}
     </div>
   );
 }
 
 export function Empty({ children }: { children: ReactNode }) {
-  return <div className="border-l-2 border-rule-strong py-2 pl-4 text-muted">{children}</div>;
+  return <div className="state max-w-3xl text-muted">{children}</div>;
 }

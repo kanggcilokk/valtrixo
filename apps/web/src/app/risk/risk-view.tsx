@@ -3,10 +3,12 @@
 import Link from "next/link";
 import { useState } from "react";
 
-import { Button, Field, isDecimal, Message } from "@/components/Form";
+import { Button, Field, isDecimal, Message, selectClass } from "@/components/Form";
+import { Ladder } from "@/components/Ladder";
 import { useLiveData } from "@/components/LiveData";
 import { PageHeader } from "@/components/PageHeader";
 import { Loading } from "@/components/States";
+import { ActionLink, Chip, Figure, Figures, gainTone, inlineLink, Panel, Segments } from "@/components/ui";
 import { price, usdt } from "@/lib/format";
 import { apiSend } from "@/lib/send";
 import type { Asset, Market, RiskCalculation, RiskStatus, Side } from "@/lib/types";
@@ -14,32 +16,6 @@ import { useApi } from "@/lib/useApi";
 
 function trim(v: string): string {
   return v.includes(".") ? v.replace(/0+$/, "").replace(/\.$/, "") : v;
-}
-
-function Toggle<T extends string>({ label, value, options, onChange }: {
-  label: string;
-  value: T;
-  options: [T, string][];
-  onChange: (v: T) => void;
-}) {
-  return (
-    <div role="group" aria-label={label}>
-      <span className="block text-muted">{label}</span>
-      <div className="mt-1 flex gap-2">
-        {options.map(([v, text]) => (
-          <button
-            key={v}
-            type="button"
-            aria-pressed={value === v}
-            onClick={() => onChange(v)}
-            className={`rounded-sm border px-2.5 py-1 ${value === v ? "border-paper text-paper" : "border-rule-strong text-muted hover:text-paper"}`}
-          >
-            {text}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
 }
 
 function Calculator({ assets }: { assets: Asset[] }) {
@@ -95,233 +71,192 @@ function Calculator({ assets }: { assets: Asset[] }) {
       }).toString()}`
     : "#";
 
+  const change = (f: () => void) => {
+    f();
+    setResult(null);
+  };
+
   return (
-    <section aria-labelledby="calc-heading">
-      <h2 id="calc-heading" className="heading border-b border-rule pb-2">
-        Hitung ukuran posisi
-      </h2>
-      <form
-        className="mt-4 grid gap-4 sm:grid-cols-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void calculate();
-        }}
-      >
-        <label className="block sm:col-span-2">
-          <span className="block text-muted">Koin</span>
-          <select
-            value={symbol}
-            onChange={(e) => {
-              setSymbol(e.target.value);
-              setResult(null);
-            }}
-            className="mt-1 w-full rounded-sm border border-rule-strong bg-panel px-2 py-1.5 text-paper"
-          >
-            {assets.map((a) => (
-              <option key={a.symbol} value={a.symbol}>
-                {a.symbol}
-              </option>
-            ))}
-          </select>
-        </label>
-        <Toggle
-          label="Market"
-          value={market}
-          options={[["spot", "Spot"], ["futures", "Futures (USDT-M)"]]}
-          onChange={(v) => {
-            setMarket(v);
-            if (v === "spot") setSide("long");
-            setResult(null);
+    <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+      <Panel title="Rencana trade">
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void calculate();
           }}
-        />
-        {market === "futures" ? (
-          <Toggle
-            label="Arah"
-            value={side}
-            options={[["long", "Long"], ["short", "Short"]]}
-            onChange={(v) => {
-              setSide(v);
-              setResult(null);
-            }}
-          />
-        ) : (
-          <div />
-        )}
-        <Field label="Harga entry" inputMode="decimal" value={entry} onChange={(e) => setEntry(e.target.value)}
-          placeholder={last ? `terakhir ${price(last)}` : undefined} />
-        <Field label="Stop loss" inputMode="decimal" value={stop} onChange={(e) => setStop(e.target.value)}
-          hint={side === "short" ? "Di atas entry untuk short" : "Di bawah entry untuk long"} />
-        {tps.map((tp, i) => (
-          <Field
-            key={i}
-            label={`Take profit ${i + 1}${i === 0 ? "" : " (opsional)"}`}
-            inputMode="decimal"
-            value={tp}
-            onChange={(e) => setTps((s) => s.map((x, j) => (j === i ? e.target.value : x)))}
-          />
-        ))}
-        <div className="flex items-end sm:col-span-2">
-          <Button type="submit" disabled={busy}>
-            {busy ? "Menghitung…" : "Hitung"}
-          </Button>
-        </div>
-      </form>
-
-      {error ? <div className="mt-4"><Message tone="error">{error}</Message></div> : null}
-
-      {result ? (
-        <div className="mt-6 border-t border-rule pt-5" aria-live="polite">
-          <p className={result.status === "ok" ? "text-up" : "text-down"}>
-            {result.status === "ok" ? "Masih dalam batas risikomu" : "Ditolak oleh batas risikomu"}
-          </p>
-          {result.reasons.length ? (
-            <ul className="mt-2 space-y-1">
-              {result.reasons.map((r) => (
-                <li key={r} className="text-down">{r}</li>
-              ))}
-            </ul>
-          ) : null}
-          <div className="mt-4 flex flex-wrap items-baseline gap-x-3">
-            <span className={`num text-2xl ${result.status === "ok" ? "" : "text-muted line-through"}`} style={{ fontStretch: "100%" }}>
-              {price(result.quantity)}
-            </span>
-            <span className="text-muted">
-              {result.symbol.replace(/USDT$/, "")}{" "}
-              {result.status !== "ok"
-                ? "(tidak diizinkan batas risikomu)"
-                : result.side === "short"
-                  ? "untuk short"
-                  : "untuk dibeli"}
-            </span>
+        >
+          <div className="flex flex-wrap gap-3">
+            <Segments
+              label="Market"
+              value={market}
+              options={[
+                ["spot", "Spot"],
+                ["futures", "Futures"],
+              ]}
+              onChange={(v) =>
+                change(() => {
+                  setMarket(v);
+                  if (v === "spot") setSide("long");
+                })
+              }
+            />
+            {market === "futures" ? (
+              <Segments
+                label="Arah"
+                value={side}
+                options={[
+                  ["long", "Long"],
+                  ["short", "Short"],
+                ]}
+                onChange={(v) => change(() => setSide(v))}
+              />
+            ) : null}
           </div>
-          {result.futures ? (
-            <div className="mt-4 border-l-2 border-brass pl-4">
-              <p className="text-md">
-                Pakai leverage <span className="num text-paper">{result.futures.leverage}x</span>, isolated margin
-              </p>
-              <dl className="mt-2 grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-3">
-                {[
-                  ["Margin terpakai", `${usdt(result.futures.margin)} USDT`],
-                  ["Likuidasi ≈", price(result.futures.liquidation_price)],
-                  ["Jarak ke likuidasi", `${trim(result.futures.liquidation_distance_pct)}%`],
-                  ["Jarak ke stop", `${trim(result.futures.stop_distance_pct)}%`],
-                  ["Aman sampai", `${result.futures.max_safe_leverage}x`],
-                  ["Batas maksimalmu", `${result.futures.max_leverage}x`],
-                ].map(([k, v]) => (
-                  <div key={k}>
-                    <dt className="text-muted">{k}</dt>
-                    <dd className="num">{v}</dd>
-                  </div>
-                ))}
-              </dl>
-              <p className="mt-2 text-xs text-faint">
-                Rugi di stop loss sama di leverage berapa pun; leverage cuma menentukan berapa margin yang terkunci.
-                Yang disarankan adalah leverage terkecil yang muat di margin per trade (modal ÷ maksimal posisi),
-                dan tidak pernah yang likuidasinya kurang dari dua kali jarak stop. Likuidasi hanya perkiraan:
-                Binance memakai maintenance margin bertingkat.
-              </p>
-            </div>
-          ) : null}
-          <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-3">
-            {[
-              ["Nilai order", `${usdt(result.notional)} USDT`],
-              ["Rugi kalau kena stop", `${usdt(result.risk_amount)} USDT`],
-              ["Dari modal", `${result.risk_pct_of_capital}%`],
-              ["Biaya kalau kena stop", `${usdt(result.estimated_costs_if_stopped)} USDT`],
-              [result.futures ? "Margin terpakai setelahnya" : "Eksposur setelahnya", `${result.exposure_after_pct}%`],
-              ["Spread dipakai", result.inputs.spread_bps ? `${trim(result.inputs.spread_bps)} bps` : "tidak ada"],
-            ].map(([k, v]) => (
-              <div key={k}>
-                <dt className="text-muted">{k}</dt>
-                <dd className="num">{v}</dd>
-              </div>
-            ))}
-          </dl>
-          {result.targets.length ? (
-            <table className="grid-table mt-4">
-              <thead>
-                <tr>
-                  <th>Target</th>
-                  <th className="r">Harga</th>
-                  <th className="r">Risk/reward</th>
-                  <th className="r">Profit kalau semua exit di sini</th>
-                </tr>
-              </thead>
-              <tbody>
-                {result.targets.map((t, i) => (
-                  <tr key={t.price}>
-                    <td>TP{i + 1}</td>
-                    <td className="r num">{price(t.price)}</td>
-                    <td className="r num">1 : {t.risk_reward}</td>
-                    <td className="r num">{usdt(t.profit)} USDT</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : null}
-          {result.warnings.length ? (
-            <ul className="mt-4 space-y-1">
-              {result.warnings.map((w) => (
-                <li key={w} className="text-brass">{w}</li>
+          <label className="block">
+            <span className="block text-muted">Koin</span>
+            <select value={symbol} onChange={(e) => change(() => setSymbol(e.target.value))} className={`mt-1 w-full ${selectClass}`}>
+              {assets.map((a) => (
+                <option key={a.symbol} value={a.symbol}>
+                  {a.symbol}
+                </option>
               ))}
-            </ul>
-          ) : null}
-          <p className="mt-4 text-xs text-faint">
-            Sudah termasuk fee {trim(result.inputs.fee_rate_pct)}% dan slippage {trim(result.inputs.slippage_bps)} bps per
-            order; jumlah dibulatkan ke bawah ke step {result.inputs.step_size ? trim(result.inputs.step_size) : "8 desimal"}.
+            </select>
+          </label>
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <Field label="Harga entry" inputMode="decimal" value={entry} onChange={(e) => setEntry(e.target.value)} />
+              {last ? (
+                <button type="button" onClick={() => setEntry(trim(last))} className="num mt-1 text-xs text-muted underline decoration-faint underline-offset-4 hover:text-paper">
+                  Pakai harga terakhir, {price(last)}
+                </button>
+              ) : null}
+            </div>
+            <Field label="Stop loss" inputMode="decimal" value={stop} onChange={(e) => setStop(e.target.value)} hint={side === "short" ? "Di atas entry untuk short" : "Di bawah entry"} />
+          </div>
+          <div className="grid grid-cols-3 gap-4">
+            {tps.map((tp, i) => (
+              <Field
+                key={i}
+                label={`TP${i + 1}`}
+                placeholder={i === 0 ? undefined : "opsional"}
+                inputMode="decimal"
+                value={tp}
+                onChange={(e) => setTps((s) => s.map((x, j) => (j === i ? e.target.value : x)))}
+              />
+            ))}
+          </div>
+          <Button type="submit" disabled={busy}>
+            {busy ? "Menghitung…" : "Hitung ukuran posisi"}
+          </Button>
+          {error ? <Message tone="error">{error}</Message> : null}
+        </form>
+      </Panel>
+      <div aria-live="polite">
+        <Panel
+          title="Hasil"
+          rows={result !== null}
+          help={
+            <>
+              <p>Rugi di stop loss sama di leverage berapa pun; leverage cuma menentukan berapa margin yang terkunci. Yang disarankan adalah leverage terkecil yang muat di margin per trade.</p>
+              <p>Likuidasi hanya perkiraan: Binance memakai maintenance margin bertingkat. Leverage yang likuidasinya kurang dari dua kali jarak stop tidak pernah disarankan.</p>
+            </>
+          }
+        >
+          {result ? <Outcome r={result} entry={entry} stop={stop} side={market === "spot" ? "long" : side} href={journalHref} /> : <p className="text-muted">Isi entry dan stop loss, nanti muncul berapa yang boleh dibeli supaya ruginya tetap sesuai batasmu.</p>}
+        </Panel>
+      </div>
+    </div>
+  );
+}
+
+/** How much to buy, and everything that follows from it. */
+function Outcome({ r, entry, stop, side, href }: { r: RiskCalculation; entry: string; stop: string; side: Side; href: string }) {
+  const ok = r.status === "ok";
+  const coin = r.symbol.replace(/USDT$/, "");
+  return (
+    <>
+      <div className="space-y-3">
+        <Chip tone={ok ? "up" : "down"}>{ok ? "Masih dalam batas risikomu" : "Ditolak batas risikomu"}</Chip>
+        <p>
+          <span className={`num text-2xl font-semibold ${ok ? "" : "text-muted line-through"}`}>{price(r.quantity)}</span>{" "}
+          <span className="text-md text-muted">
+            {coin} {ok ? (r.side === "short" ? "untuk short" : "untuk dibeli") : ""}
+          </span>
+        </p>
+        {r.reasons.map((x) => (
+          <p key={x} className="text-down">
+            {x}
           </p>
-          {result.status === "ok" ? (
-            <Link href={journalHref} className="mt-4 inline-block underline decoration-faint underline-offset-4 hover:decoration-paper">
-              Catat trade ini di jurnal
-            </Link>
-          ) : null}
+        ))}
+        {r.warnings.map((x) => (
+          <p key={x} className="text-brass">
+            {x}
+          </p>
+        ))}
+        <Ladder side={side} entry={Number(entry)} stop={Number(stop)} targets={r.targets.map((t) => Number(t.price))} price={null} />
+        {ok ? (
+          <ActionLink href={href} primary>
+            Catat trade ini di Jurnal
+          </ActionLink>
+        ) : null}
+      </div>
+      <Figures>
+        <Figure name="Nilai order" value={`${usdt(r.notional)} USDT`} />
+        <Figure name="Rugi kalau kena stop" value={`${usdt(r.risk_amount)} USDT`} tone="text-down" note={`${r.risk_pct_of_capital}% dari modal`} />
+        <Figure name={r.futures ? "Margin terpakai setelahnya" : "Eksposur setelahnya"} value={`${r.exposure_after_pct}%`} />
+        <Figure name="Biaya kalau kena stop" value={`${usdt(r.estimated_costs_if_stopped)} USDT`} />
+      </Figures>
+      {r.futures ? (
+        <div className="space-y-4">
+          <p className="text-md font-semibold">Pakai leverage {r.futures.leverage}x, isolated margin</p>
+          <Figures>
+            <Figure name="Margin" value={`${usdt(r.futures.margin)} USDT`} />
+            <Figure name="Likuidasi ≈" value={price(r.futures.liquidation_price)} note={`${trim(r.futures.liquidation_distance_pct)}% dari entry`} />
+            <Figure name="Jarak ke stop" value={`${trim(r.futures.stop_distance_pct)}%`} />
+            <Figure name="Aman sampai" value={`${r.futures.max_safe_leverage}x`} note={`batasmu ${r.futures.max_leverage}x`} />
+          </Figures>
         </div>
       ) : null}
-    </section>
+      {r.targets.length ? (
+        <Figures>
+          {r.targets.map((t, i) => (
+            <Figure key={t.price} name={`Untung kalau semua keluar di TP${i + 1}`} value={`${usdt(t.profit)} USDT`} tone="text-up" note={`risk/reward 1 : ${t.risk_reward}`} />
+          ))}
+        </Figures>
+      ) : null}
+      <p className="text-xs text-faint">
+        Sudah termasuk fee {trim(r.inputs.fee_rate_pct)}%, slippage {trim(r.inputs.slippage_bps)} bps{r.inputs.spread_bps ? ` dan spread ${trim(r.inputs.spread_bps)} bps` : ""} per order. Jumlah
+        dibulatkan ke bawah ke step {r.inputs.step_size ? trim(r.inputs.step_size) : "8 desimal"}.
+      </p>
+    </>
   );
 }
 
 function Status({ status }: { status: RiskStatus }) {
   const pnl = Number(status.realized_pnl_today);
   return (
-    <section aria-labelledby="status-heading">
-      <h2 id="status-heading" className="heading border-b border-rule pb-2">
-        Kondisi sekarang
-      </h2>
-      <dl className="mt-3 grid grid-cols-2 gap-x-6 gap-y-3">
-        <div>
-          <dt className="text-muted">Posisi terbuka</dt>
-          <dd className="num">{status.open_positions} dari {status.settings.max_open_positions}</dd>
-        </div>
-        <div>
-          <dt className="text-muted">Eksposur</dt>
-          <dd className="num">{status.exposure_pct ? `${status.exposure_pct}%` : "0%"} dari {trim(status.settings.max_portfolio_exposure_pct)}%</dd>
-        </div>
-        <div>
-          <dt className="text-muted">Hasil hari ini</dt>
-          <dd className={`num ${pnl > 0 ? "text-up" : pnl < 0 ? "text-down" : ""}`}>{usdt(status.realized_pnl_today)} USDT</dd>
-        </div>
-        <div>
-          <dt className="text-muted">Batas rugi harian terpakai</dt>
-          <dd className="num">{status.daily_loss_used_pct ? `${status.daily_loss_used_pct}%` : "—"}</dd>
-        </div>
-        <div>
-          <dt className="text-muted">Kalah beruntun</dt>
-          <dd className="num">{status.consecutive_losses}</dd>
-        </div>
-      </dl>
-      <div className="mt-4 space-y-2">
-        {status.alerts.length === 0 ? (
-          <p className="text-muted">Tidak ada peringatan risiko.</p>
-        ) : (
-          status.alerts.map((a) => (
-            <Message key={a.message} tone={a.level === "danger" ? "error" : "warn"}>
-              {a.message}
-            </Message>
-          ))
-        )}
-      </div>
-    </section>
+    <Panel
+      title="Kondisi sekarang"
+      aside={
+        <Link href="/settings" className={`text-xs ${inlineLink}`}>
+          Ubah modal dan batas
+        </Link>
+      }
+    >
+      <Figures>
+        <Figure name="Posisi terbuka" value={`${status.open_positions} dari ${status.settings.max_open_positions}`} />
+        <Figure name="Eksposur" value={`${trim(status.exposure_pct ?? "0")}%`} note={`batas ${trim(status.settings.max_portfolio_exposure_pct)}%`} />
+        <Figure name="Hasil hari ini" value={usdt(status.realized_pnl_today)} tone={gainTone(pnl)} note="USDT" />
+        <Figure name="Batas rugi harian terpakai" value={`${Number(status.daily_loss_used_pct ?? 0).toFixed(0)}%`} />
+        <Figure name="Kalah beruntun" value={status.consecutive_losses} />
+      </Figures>
+      {status.alerts.map((a) => (
+        <Message key={a.message} tone={a.level === "danger" ? "error" : "warn"}>
+          {a.message}
+        </Message>
+      ))}
+    </Panel>
   );
 }
 
@@ -330,29 +265,18 @@ export function RiskView() {
   const assets = useApi<Asset[]>("market/assets");
 
   return (
-    <div>
-      <PageHeader title="Kalkulator posisi">
-        <span>
-          Berapa yang dibeli supaya rugi di stop loss sesuai risikomu.{" "}
-          <Link href="/settings" className="underline decoration-faint underline-offset-4 hover:text-paper">
-            Ubah modal dan batas
-          </Link>
-        </span>
-      </PageHeader>
-      <div className="grid gap-12 xl:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
-        <div className="space-y-12">
-          {assets.data && assets.data.length > 0 ? (
-            <Calculator assets={assets.data} />
-          ) : assets.loading ? (
-            <Loading label="Memuat daftar koin" />
-          ) : (
-            <p className="text-muted">
-              Kalkulator butuh daftar koin dari scanner. Nyalakan worker supaya bisa memuat simbol Binance.
-            </p>
-          )}
-        </div>
-        <div>{status.data ? <Status status={status.data} /> : status.loading ? <Loading /> : null}</div>
-      </div>
+    <div className="space-y-5">
+      <PageHeader title="Kalkulator posisi" lead="Berapa yang boleh dibeli supaya rugi di stop loss tetap sesuai batasmu." />
+      {assets.data && assets.data.length > 0 ? (
+        <Calculator assets={assets.data} />
+      ) : assets.loading ? (
+        <Loading label="Memuat daftar koin" />
+      ) : (
+        <Panel title="Rencana trade">
+          <p className="text-muted">Kalkulator butuh daftar koin dari scanner. Nyalakan worker supaya bisa memuat simbol Binance.</p>
+        </Panel>
+      )}
+      {status.data ? <Status status={status.data} /> : status.loading ? <Loading /> : null}
     </div>
   );
 }
