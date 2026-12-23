@@ -111,6 +111,7 @@ class World:
     def build(self, **settings: Any) -> SignalEngine:
         options = {
             "DECISION_ENGINE_ENABLED": True,
+            "OLD_ENGINE_MESSAGES_ENABLED": True,
             "DECISION_MIN_SCORE": 40,
             "AI_KEY_ENCRYPTION_SECRET": SECRET,
         }
@@ -617,6 +618,24 @@ async def test_messages_wait_for_telegram_and_respect_the_switches(world: World)
     await world.step()  # both signals fill
     newest = (await world.rows(NotificationLog))[-1]
     assert newest.kind == "exit" and newest.status == "muted" and len(world.telegram.texts()) == 2
+
+
+async def test_signals_of_the_old_engine_go_on_without_telegram(world: World) -> None:
+    world.engine = world.build(OLD_ENGINE_MESSAGES_ENABLED=False)
+    world.up.targets = {world.last}
+    await world.records()
+    await world.engine.process(world.last)
+    await world.step()  # both signals fill
+    assert {s.state for s in await world.rows(Signal)} == {"TRIGGERED"}
+    async with world.sessions() as s, s.begin():
+        await drepo.queue_message(s, "forecast:1:2026-01-01:0", "decision", "old engine")
+        await drepo.queue_message(s, "decision:spot:ETHUSDT:holding:x", "decision", "held coin")
+        await drepo.queue_message(s, "mode:1:new", "signal", "trading mode")
+    await world.engine.messenger.flush()
+    assert world.telegram.texts() == ["held coin", "trading mode"]
+    old = [m for m in await world.rows(NotificationLog) if m.fingerprint.startswith(("signal:", "forecast:"))]
+    assert len(old) == 5  # two signals, two entries, a forecast
+    assert {(m.status, m.error) for m in old} == {("muted", "notif mesin lama dimatikan")}
 
 
 async def test_an_old_signal_message_is_not_sent_late(world: World) -> None:

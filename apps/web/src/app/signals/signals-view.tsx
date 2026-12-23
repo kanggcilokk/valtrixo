@@ -450,7 +450,7 @@ export function SignalsView() {
         </h2>
         {engineOn ? (
           <p className="max-w-4xl text-muted">
-            Mesin keputusan v1.0, juga PAPER. Di uji histori mesin ini <span className="text-paper">belum untung setelah biaya</span>, jadi jangan diikuti. Rinciannya di{" "}
+            Mesin keputusan v1.0, juga PAPER. Di uji histori mesin ini <span className="text-paper">belum untung setelah biaya</span>, jadi jangan diikuti dan tidak dikirim ke Telegram. Rinciannya di{" "}
             <Link href="/performance?view=sinyal" className="text-paper underline decoration-faint underline-offset-4">
               Riset › Performa
             </Link>
