@@ -52,14 +52,15 @@ class ModelStore:
         return QuantileModel.restore(data), data
 
 
-def status_path(data_dir: str | Path) -> Path:
-    return Path(data_dir) / "forecast" / "training.json"
+def status_path(data_dir: str | Path, name: str = "training") -> Path:
+    return Path(data_dir) / "forecast" / f"{name}.json"
 
 
-def read_status(data_dir: str | Path) -> dict[str, Any] | None:
-    """What the last or running training reported; None when there never was one."""
+def read_status(data_dir: str | Path, name: str = "training") -> dict[str, Any] | None:
+    """What the last or running training (or ``evaluation`` of the decision engine) reported; None when there
+    never was one."""
     try:
-        data = json.loads(status_path(data_dir).read_text())
+        data = json.loads(status_path(data_dir, name).read_text())
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None

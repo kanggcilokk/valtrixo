@@ -29,6 +29,7 @@ from valtrixo.db import repositories as repo
 from valtrixo.db import trading_repo as trepo
 from valtrixo.db.session import create_engine, session_factory
 from valtrixo.forecast.service import ForecastService
+from valtrixo.forecast.store import read_status
 from valtrixo.market.binance_rest import BinanceBannedError, BinanceRestClient, BinanceRestrictedLocationError
 from valtrixo.market.futures_data import FuturesDataService
 from valtrixo.market.rate_limit import WeightLimiter
@@ -106,6 +107,10 @@ class Supervisor:
         details["retry_at"] = self._retry_at_ms or None
         details["futures"] = self.futures_data.status()
         details["forecasts"] = self.forecasts.status()
+        details["decisions"] = {
+            "enabled": self.settings.decision_engine_enabled,
+            "evaluation": read_status(self.settings.data_dir, "evaluation"),
+        }
         async with self.sessions() as session, session.begin():
             await repo.report_observed_state(
                 session,

@@ -181,6 +181,11 @@ class Settings(BaseSettings):
     forecast_model_enabled: bool = Field(default=False, alias="FORECAST_MODEL_ENABLED")
     forecast_train_days: int = Field(default=1095, ge=800, le=2200, alias="FORECAST_TRAIN_DAYS")
 
+    # --- decision engine: scored signals (paper), HOLD/SELL for held coins, HOLD/CLOSE for futures positions
+    # in the journal, and their Telegram messages. Off until switched on ------------------------------------
+    decision_engine_enabled: bool = Field(default=False, alias="DECISION_ENGINE_ENABLED")
+    decision_min_score: float = Field(default=65.0, ge=0, le=100, alias="DECISION_MIN_SCORE")
+
     # --- market data -------------------------------------------------------------------------
     timeframes: Annotated[list[Timeframe], NoDecode] = Field(
         default_factory=lambda: list(DEFAULT_TIMEFRAMES), alias="TIMEFRAMES"

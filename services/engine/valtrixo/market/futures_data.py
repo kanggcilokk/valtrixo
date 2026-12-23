@@ -1,9 +1,9 @@
 """USDT-M futures market data, independent of Spot.
 
 - Universe: the most liquid trading perpetuals against USDT by 24h quote volume, with a spread and age filter.
-- Candles: closed 15m, 1h, 4h and 1d candles for the universe (and BTCUSDT for the market filter), backfilled
-  when a contract joins and gap-filled on every tick. Each tick spends a bounded request weight, so it never
-  holds up the rest of the worker for long.
+- Candles: closed 15m, 1h, 4h and 1d candles for the universe, BTCUSDT (the market filter) and contracts with
+  an open position in the journal, backfilled when a contract joins and gap-filled on every tick. Each tick
+  spends a bounded request weight, so it never holds up the rest of the worker for long.
 - Metrics: every few minutes, mark and index price, basis, last funding rate and open interest.
 
 Public endpoints only. Futures signals read what this stores and nothing from Spot.
@@ -303,8 +303,9 @@ class FuturesDataService:
     # --------------------------------------------------------------------------------------- candles
     async def _symbols(self, session: AsyncSession) -> list[str]:
         symbols = [r.symbol for r in await frepo.universe(session)]
-        if symbols and REGIME_SYMBOL not in symbols:
-            symbols.append(REGIME_SYMBOL)
+        if symbols:
+            extra = [REGIME_SYMBOL, *await frepo.position_symbols(session)]
+            symbols += [s for s in dict.fromkeys(extra) if s not in symbols]
         return symbols
 
     async def sync_candles(self, now: int) -> int:

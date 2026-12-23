@@ -66,13 +66,20 @@ async def sessions(migrated_db: str) -> AsyncIterator[async_sessionmaker[AsyncSe
         await conn.execute(text("DELETE FROM portfolio_transactions"))
         await conn.execute(text("DELETE FROM portfolio_assets"))
         await conn.execute(text("DELETE FROM trading_journal"))
+        await conn.execute(text("ALTER TABLE decision_events DISABLE TRIGGER USER"))
+        await conn.execute(text("DELETE FROM decision_events"))
+        await conn.execute(text("ALTER TABLE decision_events ENABLE TRIGGER USER"))
+        await conn.execute(text("DELETE FROM asset_decisions"))
+        await conn.execute(text("DELETE FROM notification_log"))
+        await conn.execute(text("DELETE FROM setup_records"))
         await conn.execute(text("DELETE FROM signals"))
         await conn.execute(text("DELETE FROM live_strategies"))
         await conn.execute(text("DELETE FROM futures_symbols"))
         await conn.execute(
             text(
                 "UPDATE alert_settings SET telegram_token_encrypted=NULL, telegram_token_hint=NULL, "
-                "telegram_chat_id=NULL, enabled=false, notify_signals=true, notify_exits=true"
+                "telegram_chat_id=NULL, enabled=false, notify_signals=true, notify_exits=true, "
+                "notify_decisions=true"
             )
         )
         await conn.execute(
