@@ -39,8 +39,9 @@ class History(StubHistory):
 
 
 async def test_records_and_the_engine_test_are_stored_per_market(
-    sessions: async_sessionmaker[AsyncSession], tmp_path: Path
+    sessions: async_sessionmaker[AsyncSession], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(mo, "UNSEEN_FROM", MIDNIGHT - 100 * 86_400_000)
     s = settings(tmp_path)
     async with sessions() as session:
         a = await ev.assumptions_from(session, s)

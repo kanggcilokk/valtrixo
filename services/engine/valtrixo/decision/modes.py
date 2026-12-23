@@ -1,7 +1,7 @@
 """Two trading modes, tested before either may give a signal. Pure functions; nothing here runs live.
 
-- **Days** (jangka pendek): the 4H and 1D trend breakouts with the engine's exits, closed after a week at
-  most. Spot and futures.
+- **Days** (jangka pendek): trend breakouts with the engine's exits, closed after a week at most. Buys (Spot
+  and futures) follow the daily candles, shorts the 4H and daily ones.
 - **Weeks** (jangka panjang): Spot only, decided once a day. Buy when the price is above where it was 10, 20,
   40 and 80 days ago, sell when no more than half of these still hold. A stop 3 daily ATR below the entry
   limits the damage of a crash in between.
@@ -14,8 +14,11 @@ taken because a person has to place them. Changing a rule means a new ``MODES_VE
 
 Version 3 corrects how the short-term buys are read. Version 2 bought a breakout on any of the 50 most traded
 coins and lost. Breakouts carry on in the largest coins and tend to be given back in smaller ones, so only the
-15 most traded coins of the month are bought now; nothing else about the rule changed. See
-docs/TRADING_MODES.md for how that was found and what was tried.
+15 most traded coins of the month are bought.
+
+Version 4 leaves the 4H breakout out of those buys. Its stops are so close that costs and noise ate most of
+its result; the daily breakout alone trades half as often and earns about three times as much per trade.
+docs/TRADING_MODES.md has how both were found and everything that was tried.
 """
 
 from __future__ import annotations
@@ -37,7 +40,7 @@ from valtrixo.signals import indicators as ind
 from valtrixo.signals.bars import Bars
 from valtrixo.signals.strategies import STRATEGIES
 
-MODES_VERSION = "3.0-uji"
+MODES_VERSION = "4.0-uji"
 WEEKS_START = 1_546_300_800_000  # 2019-01-01, the first year with enough liquid coins on Binance
 
 # --- the weeks mode
@@ -49,7 +52,7 @@ MIN_STOP, MAX_STOP = 0.003, 0.5
 
 # --- short-term buys
 LARGEST = 15  # only the coins that traded most in the month before; 5 to 20 all worked in the research
-UNSEEN_FROM = 1_779_580_800_000  # 2026-05-24: the data the number above was chosen on ends here
+UNSEEN_FROM = 1_798_070_400_000  # 2026-12-24: everything before was looked at when the rule was chosen
 
 # --- the account every mode is tested with, the same for everyone and apart from the owner's settings
 RISK = 0.01
@@ -63,8 +66,8 @@ MIN_PAST = 30  # finished trades before their results may be used to say what is
 WIN_TOLERANCE = 0.10
 RANGE_SHARE = (0.35, 0.65)  # of winners inside a range that should hold half of them
 BEST = 5
-# one-sided 95% when six candidates have been tested (Bonferroni): four modes, two of them in two versions
-Z_STRICT = 2.39
+# one-sided 95% when eight candidates have been tested (Bonferroni): four modes, two of them in three versions
+Z_STRICT = 2.50
 
 # --- the same coins and exits, bought at random moments: what the signal itself adds
 RANDOM_DRAWS = 6  # random moments per real trade
@@ -85,30 +88,33 @@ class Mode:
     of: str | None = None  # a comparison for this mode, not a candidate
 
 
-LONG_TREND, SHORT_TREND = ("trend_4h", "trend_1d"), ("trend_4h_short", "trend_1d_short")
+DAILY_TREND, LONG_TREND = ("trend_1d",), ("trend_4h", "trend_1d")
+SHORT_TREND = ("trend_4h_short", "trend_1d_short")
 MODES: tuple[Mode, ...] = (
-    Mode("spot_days", "spot", 1, "days", LONG_TREND, coins=LARGEST),
-    Mode("spot_days_any", "spot", 1, "days", LONG_TREND, market_filter=False, coins=LARGEST, of="spot_days"),
-    Mode("spot_days_10", "spot", 1, "days", LONG_TREND, coins=10, of="spot_days"),
-    Mode("spot_days_20", "spot", 1, "days", LONG_TREND, coins=20, of="spot_days"),
-    Mode("spot_days_all", "spot", 1, "days", LONG_TREND, of="spot_days"),
+    Mode("spot_days", "spot", 1, "days", DAILY_TREND, coins=LARGEST),
+    Mode("spot_days_any", "spot", 1, "days", DAILY_TREND, market_filter=False, coins=LARGEST, of="spot_days"),
+    Mode("spot_days_10", "spot", 1, "days", DAILY_TREND, coins=10, of="spot_days"),
+    Mode("spot_days_20", "spot", 1, "days", DAILY_TREND, coins=20, of="spot_days"),
+    Mode("spot_days_all", "spot", 1, "days", DAILY_TREND, of="spot_days"),
+    Mode("spot_days_4h", "spot", 1, "days", LONG_TREND, coins=LARGEST, of="spot_days"),
     Mode("spot_weeks", "spot", 1, "weeks"),
     Mode("spot_weeks_any", "spot", 1, "weeks", market_filter=False, of="spot_weeks"),
     Mode("spot_weeks_late", "spot", 1, "weeks", late_days=1, of="spot_weeks"),
-    Mode("futures_days_long", "futures", 1, "days", LONG_TREND, coins=LARGEST),
+    Mode("futures_days_long", "futures", 1, "days", DAILY_TREND, coins=LARGEST),
     Mode(
         "futures_days_long_any",
         "futures",
         1,
         "days",
-        LONG_TREND,
+        DAILY_TREND,
         market_filter=False,
         coins=LARGEST,
         of="futures_days_long",
     ),
-    Mode("futures_days_long_10", "futures", 1, "days", LONG_TREND, coins=10, of="futures_days_long"),
-    Mode("futures_days_long_20", "futures", 1, "days", LONG_TREND, coins=20, of="futures_days_long"),
-    Mode("futures_days_long_all", "futures", 1, "days", LONG_TREND, of="futures_days_long"),
+    Mode("futures_days_long_10", "futures", 1, "days", DAILY_TREND, coins=10, of="futures_days_long"),
+    Mode("futures_days_long_20", "futures", 1, "days", DAILY_TREND, coins=20, of="futures_days_long"),
+    Mode("futures_days_long_all", "futures", 1, "days", DAILY_TREND, of="futures_days_long"),
+    Mode("futures_days_long_4h", "futures", 1, "days", LONG_TREND, coins=LARGEST, of="futures_days_long"),
     # on the ten coins, shorting only in a weak market did worse than shorting always
     Mode("futures_days_short", "futures", -1, "days", SHORT_TREND, market_filter=False),
     Mode("futures_days_short_weak", "futures", -1, "days", SHORT_TREND, of="futures_days_short"),
@@ -583,6 +589,22 @@ def judge(
     return checks
 
 
+def market_now(btc_d1: Bars) -> dict[str, Any] | None:
+    """BTC against its 200-day average on the last finished day, and since when it has been on that side."""
+    average = ind.sma(btc_d1.close, MARKET_DAYS)
+    known = np.isfinite(average)
+    if not len(average) or not known[-1]:
+        return None
+    strong = btc_d1.close > average
+    other = np.flatnonzero(known & (strong != strong[-1]))
+    first = int(other[-1]) + 1 if len(other) else int(np.flatnonzero(known)[0])
+    return {
+        "strong": bool(strong[-1]),
+        "distance_pct": float(btc_d1.close[-1] / average[-1] - 1) * 100,
+        "since": int(btc_d1.open_time[first]) + DAY_MS,
+    }
+
+
 def beaten(random: Sequence[float], total: float) -> float:
     """Share of the random accounts that did worse."""
     return float(np.mean(np.array(random) < total)) if len(random) else 0.0
@@ -669,6 +691,7 @@ def report(
         if random
         else None,
         "unseen": unseen,
+        "market": market_now(btc_d1),
         "largest": mode.coins,
         "monthly_low_pct": ordinary * 100 if ordinary is not None else None,
         "monthly_low_strict_pct": low * 100 if low is not None else None,

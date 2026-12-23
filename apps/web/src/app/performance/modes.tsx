@@ -10,7 +10,7 @@ import { useApi } from "@/lib/useApi";
 const TEXT: Record<string, { title: string; rule: string }> = {
   spot_days: {
     title: "Spot jangka pendek",
-    rule: "Beli saat harga tembus high 5 hari (candle 4H) atau 20 hari (candle 1D), hanya di 15 koin paling ramai bulan itu, dan hanya saat BTC di atas rata-rata 200 hari. Ditutup lewat stop, target, atau paling lambat 7 hari.",
+    rule: "Beli saat harga tembus high 20 hari (candle 1D), hanya di 15 koin paling ramai bulan itu, dan hanya saat BTC di atas rata-rata 200 hari. Ditutup lewat stop, target, atau paling lambat 7 hari.",
   },
   spot_weeks: {
     title: "Spot jangka panjang",
@@ -29,13 +29,15 @@ const COMPARE: Record<string, string> = {
   spot_days_any: "Tanpa filter BTC",
   spot_days_10: "Hanya 10 koin paling ramai",
   spot_days_20: "20 koin paling ramai",
-  spot_days_all: "Semua koin (cara lama)",
+  spot_days_all: "Semua koin",
+  spot_days_4h: "Ditambah sinyal 4H (cara lama)",
   spot_weeks_any: "Tanpa filter BTC",
   spot_weeks_late: "Telat masuk 1 hari",
   futures_days_long_any: "Tanpa filter BTC",
   futures_days_long_10: "Hanya 10 koin paling ramai",
   futures_days_long_20: "20 koin paling ramai",
-  futures_days_long_all: "Semua koin (cara lama)",
+  futures_days_long_all: "Semua koin",
+  futures_days_long_4h: "Ditambah sinyal 4H (cara lama)",
   futures_days_short_weak: "Short hanya saat BTC lemah",
 };
 const VERDICT: Record<ModeReport["verdict"], { label: string; tone: string; text: string }> = {
@@ -228,7 +230,7 @@ function Mode({ m, others }: { m: ModeReport; others: ModeReport[] }) {
         <Compare m={m} others={others} />
         {m.unseen ? (
           <p className="max-w-prose text-xs text-muted">
-            Pilihan 15 koin dibuat dari data sebelum {fullDay(m.unseen.from)}. Baris &quot;sejak {day(m.unseen.from)}&quot; memakai data sesudahnya saja, jadi paling
+            Aturan ini dipilih dari data sebelum {fullDay(m.unseen.from)}. Baris &quot;sejak {day(m.unseen.from)}&quot; memakai data sesudahnya saja, jadi paling
             jujur, tapi contohnya masih sedikit.
           </p>
         ) : null}
@@ -249,6 +251,17 @@ function Mode({ m, others }: { m: ModeReport; others: ModeReport[] }) {
   );
 }
 
+/** Why there may be no buys at all for months. */
+function MarketNow({ now }: { now: NonNullable<ModeReport["market"]> }) {
+  const far = Math.abs(now.distance_pct).toFixed(0);
+  return (
+    <p className="max-w-4xl">
+      Saat dihitung, BTC {far}% di {now.strong ? "atas" : "bawah"} rata-rata 200 harinya, sejak {fullDay(now.since)}.{" "}
+      <span className="text-muted">{now.strong ? "Mode beli boleh membuka trade baru." : "Selama itu mode beli tidak membuka trade baru dan uangnya tetap USDT."}</span>
+    </p>
+  );
+}
+
 export function ModesView({ market }: { market: Market }) {
   const res = useApi<ModesResponse>("decisions/modes", 30_000);
   const d = res.data;
@@ -260,6 +273,7 @@ export function ModesView({ market }: { market: Market }) {
         <p className="max-w-4xl">
           Uji dua mode di histori. <span className="text-muted">Belum ada sinyal yang keluar dari sini; mesin yang sedang paper trading tidak berubah.</span>
         </p>
+        {shown[0]?.market ? <MarketNow now={shown[0].market} /> : null}
         {res.error ? <ErrorNote message={res.error} /> : null}
         {res.loading && !d ? <Loading label="Memuat hasil uji" /> : null}
         {run && run.state !== "done" ? (

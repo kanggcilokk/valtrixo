@@ -909,7 +909,9 @@ export interface ModeReport {
   without_best: AccountFigures & { left_out: number };
   /** Accounts with the same coins and exits that got in at random moments. Only for short-term candidates. */
   random: { accounts: number; beaten: number; return_pct: number; best_return_pct: number } | null;
-  /** The days after the data that the choice of coins was made on. */
+  /** BTC against its 200-day average when the test ran. */
+  market: { strong: boolean; distance_pct: number; since: number } | null;
+  /** The days after the data that the rule was chosen on. */
   unseen: (AccountFigures & { from: number; taken: number }) | null;
   /** Only the most traded so many coins of the month; null: every coin that counts. */
   largest: number | null;
