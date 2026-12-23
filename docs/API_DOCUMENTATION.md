@@ -53,6 +53,7 @@ Base URL: the `valtrixo-api` service (locally `http://localhost:8000`). Interact
 | GET | `/api/performance/forecasts` | read | Measured results per horizon and kind of model, all versions together (`market`, `days`, `by` none/regime); percentages are null below 30 distinct times |
 | GET | `/api/decisions` | read | Current decisions (`market` optional): held coins and futures positions first, then pairs; each with reasons, risks, score parts and whether its data is late |
 | GET | `/api/decisions/records` | read | Every strategy's record in history per market, the walk-forward test of the engine, and the last or running evaluation |
+| GET | `/api/decisions/paper` | read | PAPER trades of the modes that passed: the market filter now, running and finished trades with their potential, results next to the history test |
 | GET | `/api/decisions/modes` | read | The test of the two trading modes: per mode the verdict, conditions, results next to BTC, random entries and variants, years, equity curve and potential |
 | GET | `/api/decisions/{symbol}/history` | read | How the decisions for one symbol changed (`market`, `limit` ≤ 200) |
 | GET | `/api/performance/signals` | read | Paper results of the current engine version's signals per market; rates and averages are null below 30 finished trades |

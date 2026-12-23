@@ -1,7 +1,8 @@
 # Two trading modes: the test
 
-**Status:** a test on history only. No mode gives signals, and the engine that is paper trading (DECISION_ENGINE.md,
-version 1.0) is unchanged. Results appear under Riset › Performa › Uji dua mode.
+**Status:** three modes passed their test on history and give PAPER signals (see "PAPER trades" below). The engine of
+DECISION_ENGINE.md, version 1.0, runs next to them unchanged. The test's results are under Riset › Performa › Uji dua
+mode, the PAPER trades on the Sinyal page.
 
 Why: the first full test of the engine on the server (241 Spot and 350 futures pairs, delisted ones included) showed
 no edge: −0.08R per trade on Spot and 0.00R on futures. The owner wants two kinds of signals, short and long term, each
@@ -129,6 +130,18 @@ held for 7 days did on every size. The rule keeps those existing values.
 What this does not prove: everything up to 23 December 2026 was looked at while choosing, so good results there are
 expected. Only days from 24 December 2026 are new to the rule. The page shows them on their own line as they come.
 
+### Version 4 on the server
+
+| Mode, 23 December 2026 | Result | Deepest fall | Double cost | Halves | Verdict |
+| --- | --- | --- | --- | --- | --- |
+| Spot days | +48% (+14% a year) | 26% | +37% | +15 / +28% | passed, not proven |
+| Futures days, long | +55% (+16% a year) | 25% | +48% | +12 / +39% | passed, not proven |
+| Futures days, short | +221% | 27% | +145% | +167 / +26% | failed: better than 84% of random shorts |
+| Spot weeks | +517% since 2019 | 38% | +444% | +364 / +33% | passed, not proven |
+
+With 10, 15 and 20 coins the Spot buys made +56, +48 and +66%, the futures buys +36, +55 and +49%; with all 50 coins +5
+and +8%. Both follow the same daily breakout, so they are one piece of evidence, not two.
+
 ### Shorts: no edge found
 
 Short versions were tested on the wide daily data from 2019 to May 2026: the breakdown rule on 50 coins, only older or
@@ -162,6 +175,36 @@ counts.
   worse than shorting always, so the short mode has no filter; the other version is shown next to it.
 - Harvesting funding (long Spot, short futures) was left out: published results turned negative in 2025.
 
+## PAPER trades
+
+Since step 4e the modes that passed (`PAPER_MODES` in `decision/paper_service.py`: Spot days, futures days long, Spot
+weeks) are followed on live prices. Nothing is bought or sold and no order is sent.
+
+- **When.** Once a day, when the daily candles close at 00:00 UTC (07:00 WIB). A worker that starts later still decides
+  within three hours (days) or one hour (weeks); after that the next day decides.
+- **Which coins.** The most traded of the month by the 30 days before it, as in the test, but among the pairs whose
+  candles the worker stores (the live universe). A coin that traded a lot last month and has left the universe is missed.
+- **The account.** Every mode has its own PAPER account with the limits of the test: 1% risk, 10 positions, 20% per coin,
+  no borrowed money. Signals it had no room for are followed too, for the averages, but not sent.
+- **Following.** A trade is worked out again from its candles at every step (`decision/paper.py`), with the functions the
+  test uses. A stop is noticed within a quarter of an hour; a broken trend at the next daily close. Fees come from the
+  risk settings, futures funding from Binance when the trade closes.
+- **Messages.** One per new trade (entry, stop, targets, how much such trades usually made or lost, how long that took,
+  when it is closed at the latest), one per target, one at the end. One when BTC crosses its 200-day average. A futures
+  signal for a coin that got a Spot signal the same day is a short note to pick one of the two.
+- **Which figures.** "How much" is the middle half of the winners and losers in the test, scaled to this coin's stop.
+
+A mode that passed once with this version keeps going, also when a later weekly test just misses: stopping halfway would
+spoil the comparison. A new `MODES_VERSION` starts a new comparison.
+
+**Checked against the test.** Replaying the live engine over real 15-minute candles of ten coins (5 May to 20 June 2025)
+gave the same 12 short-term and 15 long-term Spot trades as the test on the same candles; the short-term account ended at
++4.19% in both. Unit tests repeat this on made-up prices, with funding.
+
+**When is it enough?** After two to three months in which the modes could buy, compare the table on the Sinyal page with
+the history next to it. While BTC is below its average there is nothing to compare. Real money only after that, small,
+and 1% risk.
+
 ## Running it
 
 `valtrixo-evaluate.service` runs it after the engine's own evaluation, every week. By hand:
@@ -173,11 +216,16 @@ cd /opt/valtrixo/services/engine && .venv/bin/python -m valtrixo.decision.evalua
 
 The first run downloads daily candles back to April 2018, for coins that were delisted since then too, so it takes longer.
 They stay in the cache. In a rehearsal with the history in place the whole evaluation took about three minutes and
-0.57 GB. Results are rows in `setup_records` with `strategy_key` `mode:…` and `engine_version` `4.0-uji`; there is no
-migration. Rows of earlier versions stay and are no longer shown.
+0.57 GB. Results are rows in `setup_records` with `strategy_key` `mode:…` and `engine_version` `4.0-uji`. Rows of earlier versions stay and are no longer shown.
+
+The PAPER trades run in the worker with `DECISION_ENGINE_ENABLED=true` and `MODES_PAPER_ENABLED` (on by default). They need
+migration `0011`, which adds `mode_trades` and `mode_state`.
 
 ## Rollback
 
-`migrate.sh --rollback <commit>` returns to the previous release; no database change has to be undone. The rows of the
-test may stay: nothing else reads them. `DELETE FROM setup_records WHERE engine_version = '4.0-uji'` removes them; the previous release then shows its
+1. **Switch off:** `MODES_PAPER_ENABLED=false`, restart worker and API. No new PAPER trades; those stored stay.
+2. **Previous release:** `migrate.sh --rollback <commit>` undoes migration `0011`: `mode_trades` and `mode_state` are
+   dropped with the PAPER results in them. Nothing else changes.
+
+The rows of the test may stay: nothing else reads them. `DELETE FROM setup_records WHERE engine_version = '4.0-uji'` removes them; the previous release then shows its
 own results again.

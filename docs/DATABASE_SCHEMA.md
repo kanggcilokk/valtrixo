@@ -71,6 +71,8 @@ transactions on every read (docs/PORTFOLIO.md).
 | `setup_records` | How each strategy's setups did in history by the engine's rules, per market and engine version; `strategy_key = 'engine'` holds the walk-forward test (`details`), `mode:…` the test of a trading mode (TRADING_MODES.md). A row per evaluation, the newest counts | `id` | tier `proven`, `trial`, `losing`, `unmeasured` or `report`; index (market, strategy_key, id desc) |
 | `asset_decisions` | The current decision per subject: a pair, a held coin or a journal position (`ref_id` = journal id), with reasons, risks, score and the data's time | `id`; unique (market, symbol, kind, ref_id) | decision and kind lists; FK signal (set null) |
 | `decision_events` | Every change of a decision; `to_decision` is null when the subject is gone | `id` | append-only (trigger) |
+| `mode_trades` | PAPER trades of the trading modes (TRADING_MODES.md), also those their account had no room for (`taken` false) | `id`; unique (`mode`, `symbol`, `signal_at`) | state `waiting`, `open`, `closed` or `missed`; worked out again from the candles at every step |
+| `mode_state` | Per mode: the newest day decided on and BTC against its 200-day average | `mode` | `version` changes start a new comparison |
 | `notification_log` | Outbox and log of the engine's Telegram messages | `id`; unique `fingerprint` | kind `signal`, `exit`, `decision`, `health`; status `queued`, `sent`, `failed`, `muted` |
 
 `signals` gains `source` (`strategy` or `engine`), `engine_version`, `entry_until`, `forecast` and `risks`, and the
@@ -142,7 +144,7 @@ alembic downgrade -1          # roll back one revision
 alembic check                 # fail if models and migrations differ
 alembic revision --autogenerate -m "describe change"   # then review the generated file by hand
 ```
-Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0010`
+Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0011`
 (`0002` journal checks, `0003` backtest jobs, `0004` AI analyst, `0005` live signals and alerts, `0006` futures:
 market and side on signals, live strategies and journal trades; leverage and funding on journal trades; futures
 risk settings; `futures_symbols`; short backtest trades; `0007` Spot portfolio: three new tables, nothing else
@@ -150,7 +152,8 @@ changed; its downgrade drops them with their data; `0008` futures data: `futures
 universe columns on `futures_symbols`, nothing else changed; its downgrade drops them, the candles are
 downloaded again; `0009` forecasts: `forecast_models` and `forecasts`, nothing else changed; `0010` decision engine: four new tables,
 five columns and two states on `signals`, one switch on `alert_settings`; its downgrade drops them, and signals that
-were waiting or cancelled before an entry become EXPIRED).
+were waiting or cancelled before an entry become EXPIRED; `0011` PAPER trades of the modes: `mode_trades` and
+`mode_state`, nothing else changed; its downgrade drops them with the PAPER results).
 
 On the VPS, migrations run only through `deploy/vps/migrate.sh` (backup and confirmation first; see
 DEPLOYMENT_GUIDE.md).

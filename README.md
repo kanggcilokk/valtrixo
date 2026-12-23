@@ -29,6 +29,7 @@ keys, never places orders and never requests withdrawal permissions. Leverage is
 | Step 4b | Test of two trading modes, days and weeks, on up to eight years including delisted coins, with conditions set in advance and a check of "how much and until when" | **Complete**; a test only, no signals ([TRADING_MODES.md](docs/TRADING_MODES.md)) |
 | Step 4c | Short-term buys corrected: only the 15 most traded coins of the month; every short-term mode compared with random entries | **Complete**; a test only, no signals |
 | Step 4d | Short-term buys on daily candles only, after the 4H breakout turned out to cost more than it earned; the page says whether BTC allows buying now | **Complete**; a test only, no signals |
+| Step 4e | PAPER signals of the three modes that passed: entry, stop, how much and until when; results next to the history test on the Sinyal page | **Complete**; PAPER only |
 | Next | 14 days of paper trading, dashboard, hardening | Planned, one pull request per step |
 | Later | One app with the Porto portfolio dashboard | Not scheduled |
 

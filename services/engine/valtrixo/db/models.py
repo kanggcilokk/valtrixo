@@ -1019,6 +1019,70 @@ class DecisionEvent(Base):
     )
 
 
+class ModeTrade(Base):
+    """A PAPER trade of a trading mode (``decision.modes``), apart from the decision engine's signals. No
+    order is ever placed. Signals for which the mode's paper account had no room are kept, not ``taken``."""
+
+    __tablename__ = "mode_trades"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    mode: Mapped[str] = mapped_column(String(30), nullable=False)
+    version: Mapped[str] = mapped_column(String(20), nullable=False)
+    market: Mapped[str] = mapped_column(String(8), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+    side: Mapped[str] = mapped_column(String(5), nullable=False)
+    state: Mapped[str] = mapped_column(String(8), nullable=False)
+    taken: Mapped[bool] = mapped_column(nullable=False)
+    signal_at: Mapped[datetime] = _ts(nullable=False)  # close of the daily candle it was decided on
+    first_at: Mapped[datetime] = _ts(nullable=False)  # first candle it may enter on
+    price: Mapped[float] = mapped_column(Float, nullable=False)  # at the signal
+    atr: Mapped[float] = mapped_column(Float, nullable=False)
+    value: Mapped[float] = mapped_column(Float, nullable=False)  # of the paper account's starting money
+    share: Mapped[float] = mapped_column(Float, nullable=False)  # of what the account was worth
+    stop_distance: Mapped[float] = mapped_column(Float, nullable=False)
+    stop: Mapped[float | None] = mapped_column(Float)  # where it is now
+    targets: Mapped[list[float]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    hits: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    potential: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    entry_at: Mapped[datetime | None] = _ts()
+    entry_price: Mapped[float | None] = mapped_column(Float)
+    exit_at: Mapped[datetime | None] = _ts()
+    exit_price: Mapped[float | None] = mapped_column(Float)
+    exit_reason: Mapped[str | None] = mapped_column(String(12))
+    result: Mapped[float | None] = mapped_column(Float)  # share of the position, after costs; so far if open
+    marks: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint("market IN ('spot','futures')", name="market"),
+        CheckConstraint("side IN ('long','short')", name="side"),
+        CheckConstraint("state IN ('waiting','open','closed','missed')", name="state"),
+        UniqueConstraint("mode", "symbol", "signal_at", name="uq_mode_trades_signal"),
+        Index("ix_mode_trades_running", "mode", postgresql_where="state IN ('waiting','open')"),
+    )
+
+
+class ModeState(Base):
+    """What a mode last decided on: the newest day it looked at and whether the market allowed buying."""
+
+    __tablename__ = "mode_state"
+
+    mode: Mapped[str] = mapped_column(String(30), primary_key=True)
+    version: Mapped[str] = mapped_column(String(20), nullable=False)
+    started_at: Mapped[datetime] = _ts(nullable=False)  # of the PAPER test with this version
+    day: Mapped[datetime] = _ts(nullable=False)  # close of the newest daily candle decided on
+    strong: Mapped[bool | None] = mapped_column()  # BTC above its 200-day average
+    distance_pct: Mapped[float | None] = mapped_column(Float)
+    since: Mapped[datetime | None] = _ts()
+    note: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
 class NotificationLog(Base):
     """Messages of the decision engine. The unique fingerprint keeps the same message from going out twice;
     a row is written in the same transaction as the change it reports and sent afterwards."""

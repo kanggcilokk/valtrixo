@@ -1,0 +1,274 @@
+"""PAPER trades of the modes: the same trades as the history test, candle by candle and after a restart."""
+
+from __future__ import annotations
+
+import math
+from datetime import UTC, datetime
+from typing import Any
+
+import numpy as np
+import pytest
+
+from tests.synthetic import T0, trending_15m
+from valtrixo.backtest.positions import ExecutionRules
+from valtrixo.core.timeframes import DAY_MS, Timeframe
+from valtrixo.db.models import ModeTrade
+from valtrixo.decision import modes as mo
+from valtrixo.decision import paper as pp
+from valtrixo.decision import paper_messages as text
+from valtrixo.decision import records as rec
+from valtrixo.decision import rules as dr
+from valtrixo.forecast.features import Funding
+from valtrixo.signals import indicators as ind
+from valtrixo.signals.bars import Bars, aggregate
+
+COSTS = rec.costs_for("spot", 0.1, None, 5)
+FREE = ExecutionRules(fee=0.0, market_cost=0.0)
+M15 = rec.M15
+
+
+def cut(b: Bars, a: int, z: int) -> Bars:
+    return Bars(b.timeframe, *(x[a:z] for x in (b.open_time, b.open, b.high, b.low, b.close, b.volume)))
+
+
+@pytest.mark.parametrize(("seed", "wave", "reach"), [(1, 0.02, 9), (2, 0.05, 2), (3, 0.08, 4)])
+def test_short_term_trades_are_those_of_the_history_test(seed: int, wave: float, reach: float) -> None:
+    b = trending_15m(60 * 96, seed=seed, drift=0.0, wave=wave, period=700)
+    atr = float(np.mean(b.high - b.low)) * reach
+    t = np.arange(int(b.open_time[0]), int(b.open_time[-1]), 32 * M15, dtype=np.int64)
+    funding = Funding(t, np.full(len(t), 0.0004))
+    reasons, same = set(), 0
+    for i in range(500, 60 * 96 - 1000, 137):
+        for paid in (None, funding):
+            old = rec.simulate(b, i, "trend_1d", 1, atr, math.nan, COSTS, paid, daily_marks=True)
+            signal = int(b.open_time[i]) + M15
+            new = pp.follow_days(
+                cut(b, i + 1, len(b)), "trend_1d", signal, signal, float(b.close[i]), atr, COSTS, 1, paid
+            )
+            if old is None:
+                assert new.state == "missed"
+                continue
+            assert new.state == "closed" and old.closed
+            assert (new.entry_ms, new.exit_ms) == (old.entry_ms, old.exit_ms)
+            assert new.result == pytest.approx(old.result, abs=1e-9)
+            assert new.stop_distance == pytest.approx(old.stop_distance)
+            assert [m for m, _x in new.marks] == [m for m, _x in old.marks]
+            assert [x for _m, x in new.marks] == pytest.approx([x for _m, x in old.marks], abs=1e-9)
+            reasons.add(new.reason)
+            same += 1
+    assert same > 20 and (reach == 9 or len(reasons) >= 3)  # stops, targets and time limits all agree
+
+
+def test_a_short_term_trade_is_known_in_steps_that_never_contradict() -> None:
+    """Seen candle by candle, a trade waits, opens and closes once; the entry never moves afterwards."""
+    b = trending_15m(40 * 96, seed=4, drift=0.0002, wave=0.06, period=800)
+    atr = float(np.mean(b.high - b.low)) * 9
+    i = 1000
+    signal, price = int(b.open_time[i]) + M15, float(b.close[i])
+
+    def at(n: int, first: int = signal) -> pp.Trade:
+        return pp.follow_days(cut(b, i + 1, n), "trend_1d", signal, first, price, atr, COSTS)
+
+    whole = at(len(b))
+    assert whole.state == "closed" and whole.exit_ms is not None
+    assert at(i + 1).state == "waiting" and at(i + 1).stop is not None
+    seen = [at(n) for n in range(i + 2, i + 1 + (whole.exit_ms - signal) // M15 + 1)]
+    opened = [t for t in seen if t.state != "waiting"]
+    assert {(t.entry_ms, t.entry) for t in opened} == {(whole.entry_ms, whole.entry)}
+    assert [t.state for t in opened[:-1]] == ["open"] * (len(opened) - 1) and opened[-1].state == "closed"
+    stops = [t.stop for t in opened if t.state == "open"]
+    assert stops == sorted(stops)  # a long's stop is only ever raised
+    # decided an hour late: it cannot enter on candles from before that
+    late = at(len(b), signal + 4 * M15)
+    assert late.entry_ms is None or late.entry_ms >= signal + 4 * M15
+
+
+def test_a_price_that_runs_away_or_falls_through_the_stop_is_not_bought() -> None:
+    t = T0 + np.arange(40, dtype=np.int64) * M15
+
+    def flat(p: float) -> Bars:
+        x = np.full(40, p)
+        return Bars(Timeframe.M15, t, x, x * 1.001, x * 0.999, x, np.full(40, 1.0))
+
+    far = pp.follow_days(flat(120), "trend_1d", T0, T0, 100, 5, COSTS)
+    assert far.state == "missed" and far.reason == "zone"
+    fell = pp.follow_days(flat(80), "trend_1d", T0, T0, 100, 5, COSTS)
+    assert fell.state == "missed" and fell.reason == "invalid"
+    assert pp.follow_days(cut(flat(120), 0, 15), "trend_1d", T0, T0, 100, 5, COSTS).state == "waiting"
+
+
+def weeks_world(seed: int) -> tuple[Bars, Bars, mo.Market]:
+    m15 = trending_15m(420 * 96, seed=seed, drift=0.00004, wave=0.25, period=9000)
+    d1 = aggregate(m15, Timeframe.D1)
+    strong = np.ones(len(d1), dtype=bool)
+    strong[330:] = False
+    return m15, d1, mo.Market(d1.open_time + DAY_MS, strong)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3, 4])
+def test_long_term_trades_are_those_of_the_history_test(seed: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mo, "MARKET_DAYS", 1)
+    m15, d1, market = weeks_world(seed)
+    atr = ind.atr(d1.high, d1.low, d1.close, 14)
+    old = mo.weeks_trades("AUSDT", d1, market, [(T0, T0 + 500 * DAY_MS)], COSTS)
+    assert len(old) >= 2
+    nothing = cut(m15, 0, 0)
+    for t in old:
+        i = int(np.searchsorted(d1.open_time, t.signal_ms)) - 1
+        new = pp.follow_weeks(d1, nothing, t.signal_ms, t.signal_ms, float(atr[i]), market, COSTS)
+        assert (new.state == "closed") == t.closed and new.entry_ms == t.entry_ms
+        assert new.result == pytest.approx(t.result, abs=1e-9)
+        assert new.stop_distance == pytest.approx(t.stop_distance)
+        assert [x for _m, x in new.marks] == pytest.approx([x for _m, x in t.marks], abs=1e-9)
+        if not t.closed:
+            continue
+        assert new.exit_ms == t.exit_ms
+        # seen live: closed daily candles plus today's 15m ones, at any hour of the trade's life
+        entry = pp.follow_weeks(
+            cut(d1, 0, i + 1),
+            cut(m15, (i + 1) * 96, (i + 1) * 96 + 1),
+            t.signal_ms,
+            t.signal_ms,
+            float(atr[i]),
+            market,
+            COSTS,
+        )
+        assert entry.state == "open" and entry.entry == new.entry
+        ref = (t.entry_ms, float(d1.open[i + 1]))
+        for n in range((i + 1) * 96 + 7, (t.exit_ms - T0) // M15 - 96, 501):
+            days = n // 96
+            live = pp.follow_weeks(
+                cut(d1, 0, days),
+                cut(m15, days * 96, n),
+                t.signal_ms,
+                t.signal_ms,
+                float(atr[i]),
+                market,
+                COSTS,
+                ref,
+            )
+            assert live.state == "open" and live.entry == new.entry
+        done = pp.follow_weeks(
+            cut(d1, 0, (t.exit_ms - T0) // DAY_MS),
+            nothing,
+            t.signal_ms,
+            t.signal_ms,
+            float(atr[i]),
+            market,
+            COSTS,
+            ref,
+        )
+        assert done.state == "closed" and done.reason == new.reason
+        assert done.result == pytest.approx(new.result, abs=2e-3)  # today's open instead of tomorrow's
+
+
+def test_a_long_term_stop_is_noticed_during_the_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mo, "MARKET_DAYS", 1)
+    closes = np.linspace(100, 200, 120)
+    t = T0 + np.arange(120, dtype=np.int64) * DAY_MS
+    d1 = Bars(Timeframe.D1, t, closes, closes * 1.01, closes * 0.99, closes, np.ones(120))
+    market = mo.Market(t + DAY_MS, np.ones(120, dtype=bool))
+    now = int(t[-1]) + DAY_MS
+    q = now + np.arange(4, dtype=np.int64) * M15
+    x = np.array([200.0, 190.0, 170.0, 175.0])
+    today = Bars(Timeframe.M15, q, x, x + 1, np.array([199.0, 189.0, 165.0, 174.0]), x, np.ones(4))
+    got = pp.follow_weeks(d1, today, now, now, 10.0, market, FREE)
+    assert got.state == "closed" and got.reason == "stop" and got.exit == 170.0  # 200 - 3 x 10
+    assert got.exit_ms == int(q[2]) + M15 and got.result == pytest.approx(-0.15)
+    gone = pp.stopped_trading(
+        pp.follow_weeks(d1, cut(today, 0, 2), now, now, 10.0, market, FREE), 190.0, now, now + 4 * DAY_MS
+    )
+    assert gone.state == "closed" and gone.reason == "gone" and gone.exit == 190.0
+
+
+# ------------------------------------------------------------------------------------------- the account
+def test_new_positions_follow_the_limits_of_the_history_test() -> None:
+    assert pp.position_value([], 0.10) == (pytest.approx(0.10), 1.0)  # 1% risk over a 10% stop
+    assert pp.position_value([], 0.01)[0] == pytest.approx(0.20)  # at most 20% in one coin
+    ten = [pp.Held(0.05, 0.0, True)] * 10
+    assert pp.position_value(ten, 0.10)[0] == 0.0
+    full = [pp.Held(0.20, 0.0, True)] * 5
+    assert pp.position_value(full, 0.10)[0] == 0.0  # never more than the account's own money
+    grown = [pp.Held(0.20, 0.50, False), pp.Held(0.10, -0.10, True)]
+    value, worth = pp.position_value(grown, 0.10)
+    assert worth == pytest.approx(1.09) and value == pytest.approx(0.0109 / 0.10)
+
+
+# -------------------------------------------------------------------------------------------- messages
+REPORT: dict[str, Any] = {
+    "potential": {
+        "trades": 240,
+        "stop_pct": -10.0,
+        "win": 0.46,
+        "up_pct": [5.0, 17.0],
+        "down_pct": [-10.0, -3.0],
+        "up_days": [7.0, 7.0],
+        "down_days": [3.0, 7.0],
+    }
+}
+
+
+def row(**kw: Any) -> ModeTrade:
+    values = {
+        "id": 1,
+        "mode": "spot_days",
+        "market": "spot",
+        "symbol": "SOLUSDT",
+        "side": "long",
+        "price": 100.0,
+        "atr": 5.0,
+        "share": 0.10,
+        "stop": 90.0,
+        "targets": [120.0, 140.0],
+        "hits": [],
+        "potential": pp.potential_for(REPORT, 0.10),
+    }
+    return ModeTrade(**(values | kw))
+
+
+def test_potential_is_scaled_to_the_coins_own_stop() -> None:
+    p = pp.potential_for(REPORT, 0.05)
+    assert p is not None and p["up_pct"] == [2.5, 8.5] and p["down_pct"] == [-5.0, -1.5]
+    assert p["up_days"] == [7.0, 7.0] and p["win"] == 0.46
+    assert pp.potential_for({"potential": None}, 0.05) is None
+
+
+def test_a_signal_says_what_how_much_and_until_when() -> None:
+    until, by = datetime(2026, 12, 24, 4, tzinfo=UTC), datetime(2026, 12, 31, 4, tzinfo=UTC)
+    said = text.signal_text(row(), "days", until=until, close_by=by)
+    for words in (
+        "PAPER · JANGKA PENDEK",
+        "BUY SOL/USDT</b> (Spot)",
+        "sampai 24/12 11:00 WIB",
+        "Stop loss: 90 (-10.0%)",
+        "TP1: 120 (+20.0%, jual 30%)",
+        "+5% sampai +17%, dalam 7 hari",
+        "Kalau gagal: -3% sampai -10%, dalam 3 sampai 7 hari",
+        "46 dari 100",
+        "Bukan jaminan",
+        "paling lambat 31/12 11:00 WIB",
+        "10% modal",
+        "jangan pakai uang asli",
+    ):
+        assert words in said, words
+    zone = dr.entry_zone(100, 5, 1)
+    assert f"{zone.low:g}" in said
+    long_term = text.signal_text(row(mode="spot_weeks", targets=[]), "weeks", until=None, close_by=None)
+    assert "JANGKA PANJANG" in long_term and "TP1" not in long_term and "trend-nya patah" in long_term
+    futures = text.same_text(row(market="futures"), "days")
+    assert "LONG SOL/USDT</b> (Futures 1x)" in futures and "Pilih salah satu" in futures
+
+
+def test_later_messages_say_what_happened() -> None:
+    t = row(entry_price=101.0)
+    assert "TP1 tercapai di 120. Jual 30%. Stop dipindah" in text.target_text(t, "days", "tp1")
+    assert "Jual 20%. Sisanya ikut trailing stop" in text.target_text(t, "days", "tp2")
+    t = row(exit_price=88.0, exit_reason="trend", result=-0.123)
+    assert "JUAL</b>, trend-nya patah" in text.closed_text(t, "weeks") and "-12.3%" in text.closed_text(
+        t, "weeks"
+    )
+    assert "TUTUP" in text.closed_text(row(market="futures", exit_reason="stop", result=0.0), "days")
+    assert "zona entry" in text.missed_text(t, "days", "zone")
+    down = text.start_text(["Spot jangka pendek"], False, -30.2)
+    assert "BTC 30% di bawah rata-rata 200 harinya" in down and "tidak ada sinyal beli" in down
+    assert "sehat lagi" in text.market_text(True, 1.4) and "melemah" in text.market_text(False, -0.5)

@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { EquityChart } from "@/components/EquityChart";
 import type { Market } from "@/components/MarketSwitch";
 import { ErrorNote, Loading } from "@/components/States";
@@ -271,7 +273,14 @@ export function ModesView({ market }: { market: Market }) {
     <div className="space-y-14">
       <div className="space-y-2">
         <p className="max-w-4xl">
-          Uji dua mode di histori. <span className="text-muted">Belum ada sinyal yang keluar dari sini; mesin yang sedang paper trading tidak berubah.</span>
+          Uji dua mode di histori.{" "}
+          <span className="text-muted">
+            Mode beli yang lolos dicoba di harga live tanpa uang: hasilnya di halaman{" "}
+            <Link href="/" className="text-paper underline decoration-faint underline-offset-4">
+              Sinyal
+            </Link>
+            .
+          </span>
         </p>
         {shown[0]?.market ? <MarketNow now={shown[0].market} /> : null}
         {res.error ? <ErrorNote message={res.error} /> : null}

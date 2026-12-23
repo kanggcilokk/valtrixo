@@ -1,0 +1,67 @@
+// Words and figures for the modes' PAPER trades.
+
+import type { PaperMode, PaperTrade } from "./types";
+
+export const MODE_NAMES: Record<string, string> = {
+  spot_days: "Spot jangka pendek",
+  futures_days_long: "Futures LONG jangka pendek",
+  spot_weeks: "Spot jangka panjang",
+};
+
+export const EXIT_WORDS: Record<string, string> = {
+  stop: "Kena stop loss",
+  breakeven: "Kena stop di harga entry",
+  trail: "Kena trailing stop",
+  time: "Sudah 7 hari",
+  trend: "Trend patah",
+  market: "BTC di bawah rata-rata 200 hari",
+  gone: "Koin berhenti diperdagangkan",
+};
+
+export function percent0(v: number): string {
+  const n = Math.round(v);
+  return n === 0 ? "0%" : `${n > 0 ? "+" : ""}${n}%`;
+}
+
+/** "+5% sampai +17%", or one figure when both ends round to the same. */
+export function between(a: number, b: number): string {
+  return percent0(a) === percent0(b) ? `sekitar ${percent0(a)}` : `${percent0(a)} sampai ${percent0(b)}`;
+}
+
+export function days([a, b]: [number, number]): string {
+  const [x, y] = [Math.max(1, Math.round(a)), Math.max(1, Math.round(b))];
+  return x === y ? `${x} hari` : `${x} sampai ${y} hari`;
+}
+
+const clock = (v: string) =>
+  new Date(v).toLocaleString("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+export function waitingNote(t: Pick<PaperTrade, "state" | "until" | "hits">, term: PaperMode["term"]): string {
+  if (t.state === "open") return t.hits.length ? `${t.hits.at(-1)?.toUpperCase()} tercapai` : "Posisi berjalan";
+  if (term === "weeks" || !t.until) return "Dibeli di candle berikutnya";
+  return `Menunggu harga di zona entry, sampai ${clock(t.until)}`;
+}
+
+/** What the market filter says now, and what follows from it. */
+export function paperMarket(modes: PaperMode[]): { text: string; then: string } {
+  const known = modes.find((m) => m.strong !== null && m.distance_pct !== null);
+  if (!known) {
+    const passed = modes.some((m) => m.passed);
+    return passed
+      ? { text: "Uji coba belum mulai.", then: "Mulainya sendiri di candle 15 menit berikutnya setelah worker jalan." }
+      : {
+          text: "Belum ada mode yang lolos uji histori versi ini.",
+          then: "Hasil ujinya ada di Riset › Performa › Uji dua mode.",
+        };
+  }
+  const away = Math.abs(known.distance_pct ?? 0).toFixed(0);
+  const since = known.since
+    ? `, sejak ${new Date(known.since).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })}`
+    : "";
+  return known.strong
+    ? { text: `BTC ${away}% di atas rata-rata 200 harinya${since}.`, then: "Mode beli boleh membuka trade baru kalau ada setup." }
+    : {
+        text: `BTC ${away}% di bawah rata-rata 200 harinya${since}.`,
+        then: "Selama itu mode beli tidak membuka trade baru dan uangnya tetap USDT. Kamu dikabari di Telegram begitu pasarnya sehat lagi.",
+      };
+}

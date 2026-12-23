@@ -1,0 +1,438 @@
+"""The modes' PAPER trades on PostgreSQL: decided once a day, followed on live candles, one message each, and
+never in the way of the decision engine."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from typing import Any
+
+import httpx
+import numpy as np
+import pytest
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from tests.fake_futures import FakeFutures
+from tests.fake_telegram import TOKEN, FakeTelegram
+from tests.integration.test_ai_api import READ, SECRET, to_candles
+from tests.integration.test_decisions import contract, info
+from valtrixo.ai.crypto import KeyBox
+from valtrixo.api.main import create_app
+from valtrixo.core.config import Settings
+from valtrixo.core.timeframes import DAY_MS, HOUR_MS, Timeframe, ms_to_datetime, now_ms
+from valtrixo.db import futures_repo as frepo
+from valtrixo.db import mode_repo as mrepo
+from valtrixo.db import repositories as repo
+from valtrixo.db.models import (
+    AlertSettings,
+    Asset,
+    ModeState,
+    ModeTrade,
+    NotificationLog,
+    SetupRecord,
+    Signal,
+    SignalEngineState,
+)
+from valtrixo.decision import modes as mo
+from valtrixo.decision import paper_service as ps
+from valtrixo.paper.live import SignalEngine
+from valtrixo.signals.bars import Bars
+
+pytestmark = pytest.mark.integration
+BAR = Timeframe.M15.milliseconds
+R = {"Authorization": f"Bearer {READ}"}
+COINS = ("BTCUSDT", "ETHUSDT", "SOLUSDT")
+POTENTIAL = {
+    "trades": 300,
+    "stop_pct": -10.0,
+    "win": 0.4,
+    "up_pct": [5.0, 20.0],
+    "down_pct": [-10.0, -4.0],
+    "up_days": [7.0, 7.0],
+    "down_days": [2.0, 5.0],
+    "average_pct": 2.0,
+}
+
+
+def one(tf: Timeframe, t: int, o: float, h: float, lo: float, c: float, v: float) -> Bars:
+    return Bars(tf, np.array([t], dtype=np.int64), *(np.array([x]) for x in (o, h, lo, c, v)))
+
+
+class World:
+    """Three coins with daily candles up to midnight and 15m candles from then on."""
+
+    def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
+        self.sessions = sessions
+        self.day = now_ms() // DAY_MS * DAY_MS - 5 * DAY_MS  # the daily close that is decided on first
+        self.now = self.day
+        self.last = dict.fromkeys(COINS, 0.0)
+        self.today: dict[str, list[float]] = {}
+        self.telegram, self.futures = FakeTelegram(), FakeFutures()
+        self.futures.contracts = {
+            s: {"step": "0.001", "min_qty": "0.001", "min_notional": "5", "tick": "0.01"} for s in COINS
+        }
+        self.engine = self.build()
+
+    def build(self, **settings: Any) -> SignalEngine:
+        options = {"DECISION_ENGINE_ENABLED": True, "AI_KEY_ENCRYPTION_SECRET": SECRET}
+        e = SignalEngine(
+            Settings(**(options | settings)),
+            self.sessions,
+            telegram=self.telegram.client(),
+            futures=self.futures.client(),
+            clock=lambda: self.now + 40_000,
+        )
+        e.decisions = None  # its own tests are elsewhere
+        return e
+
+    async def put(self, symbol: str, b: Bars) -> None:
+        async with self.sessions() as s, s.begin():
+            await repo.upsert_closed_candles(s, to_candles(symbol, b), await repo.asset_ids(s))
+            await frepo.upsert_candles(s, to_candles(symbol, b))
+
+    async def history(self, symbol: str, closes: np.ndarray, volume: float) -> None:
+        n = len(closes)
+        t = self.day - DAY_MS * np.arange(n, 0, -1, dtype=np.int64)
+        o = np.concatenate([[closes[0]], closes[:-1]])
+        top, bottom = np.maximum(o, closes) * 1.01, np.minimum(o, closes) * 0.99
+        await self.put(symbol, Bars(Timeframe.D1, t, o, top, bottom, closes, np.full(n, volume / closes)))
+        self.last[symbol] = float(closes[-1])
+
+    async def step(self, moves: dict[str, float] | None = None, bars: int = 1) -> dict[str, Any]:
+        """One more 15m candle per coin, ``moves`` times the last close, then the engine's step. The day's
+        candle is stored when it ends. ``bars`` more than one skips the engine's steps in between."""
+        out: dict[str, Any] = {}
+        for i in range(bars):
+            t = self.now
+            for symbol in COINS:
+                before = self.last[symbol]
+                p = before * ((moves or {}).get(symbol, 1.0) if i == 0 else 1.0)
+                high, low = max(before, p) * 1.0005, min(before, p) * 0.9995
+                await self.put(symbol, one(Timeframe.M15, t, before, high, low, p, 1000.0))
+                d = self.today.setdefault(symbol, [before, high, low, p])
+                d[1:] = [max(d[1], high), min(d[2], low), p]
+                self.last[symbol] = p
+                if (t + BAR) % DAY_MS == 0:
+                    start = t + BAR - DAY_MS
+                    await self.put(symbol, one(Timeframe.D1, start, *d, 2e8 / p))  # type: ignore[arg-type]
+                    del self.today[symbol]
+            self.now = t + BAR
+            self.futures.marks = dict(self.last)
+            if i == bars - 1:
+                out = await self.engine.process(t)
+        return out
+
+    async def close(self) -> dict[str, Any]:
+        """The engine's step at the first midnight, for which the daily candles are there already."""
+        for symbol in COINS:
+            p = self.last[symbol]
+            await self.put(symbol, one(Timeframe.M15, self.now - BAR, p, p, p, p, 1000.0))
+        self.futures.marks = dict(self.last)
+        return await self.engine.process(self.now - BAR)
+
+    async def next_midnight(self, moves: dict[str, float] | None = None) -> dict[str, Any]:
+        return await self.step(moves, bars=(DAY_MS - self.now % DAY_MS) // BAR)
+
+    async def report(self, mode: str = "spot_weeks", verdict: str = "paper", **kw: Any) -> None:
+        details = {
+            "mode": mode,
+            "verdict": verdict,
+            "potential": POTENTIAL,
+            "win_rate": 0.4,
+            "average_pct": 2.0,
+            "account": {"yearly_pct": 14.0, "max_drawdown_pct": 26.0},
+        }
+        async with self.sessions() as s, s.begin():
+            s.add(
+                SetupRecord(
+                    **{
+                        "strategy_key": f"mode:{mode}",
+                        "market": "futures" if mode.startswith("futures") else "spot",
+                        "side": "long",
+                        "engine_version": mo.MODES_VERSION,
+                        "tier": "report",
+                        "trades": 300,
+                        "weeks": 150,
+                        "data_from": ms_to_datetime(self.day - 1000 * DAY_MS),
+                        "data_to": ms_to_datetime(self.day),
+                        "details": details,
+                    }
+                    | kw
+                )
+            )
+
+    async def rows(self, model: Any) -> list[Any]:
+        async with self.sessions() as s:
+            return list((await s.execute(select(model))).scalars())
+
+    async def trades(self, mode: str = "spot_weeks") -> dict[str, ModeTrade]:
+        found = sorted(await self.rows(ModeTrade), key=lambda t: t.id)
+        return {t.symbol: t for t in found if t.mode == mode}
+
+
+# a little up and down every day: a coin that hardly moves counts as a stablecoin
+WIGGLE = 1 + 0.004 * np.where(np.arange(260) % 2, 1, -1)
+RISING, FALLING = np.linspace(100, 200, 260) * WIGGLE, np.linspace(200, 100, 260) * WIGGLE
+
+
+@pytest.fixture
+async def world(sessions: async_sessionmaker[AsyncSession]) -> AsyncIterator[World]:
+    w = World(sessions)
+    async with sessions() as s, s.begin():
+        await repo.upsert_assets(s, [info(x) for x in COINS])
+        for rank, symbol in enumerate(COINS, 1):
+            await s.execute(
+                update(Asset).where(Asset.symbol == symbol).values(in_universe=True, universe_rank=rank)
+            )
+            s.add(contract(symbol, rank))
+        cfg = await s.get(AlertSettings, 1)
+        assert cfg is not None
+        cfg.telegram_token_encrypted = KeyBox(SECRET).encrypt("telegram", TOKEN)
+        cfg.telegram_chat_id, cfg.enabled = "42", True
+    yield w
+
+
+async def healthy(w: World) -> None:
+    await w.history("BTCUSDT", RISING, 9e8)
+    await w.history("ETHUSDT", RISING / 10, 5e8)
+    await w.history("SOLUSDT", np.concatenate([RISING, [170.0]])[1:], 2e8)  # fell back: no trend
+
+
+# ------------------------------------------------------------------------------------------------ rules
+async def test_a_mode_that_did_not_pass_gives_nothing(world: World) -> None:
+    await healthy(world)
+    await world.report(verdict="failed")
+    await world.report(engine_version="3.0-uji")
+    await world.close()
+    assert await world.rows(ModeTrade) == [] and await world.rows(ModeState) == []
+    assert world.telegram.texts() == []
+
+
+async def test_a_long_term_trade_from_signal_to_sale(world: World) -> None:
+    await healthy(world)
+    await world.report()
+    await world.report(verdict="failed")  # a later weekly test that just misses does not stop the comparison
+    await world.close()
+    t = await world.trades()
+    assert set(t) == {"BTCUSDT", "ETHUSDT"} and all(x.taken and x.state == "waiting" for x in t.values())
+    eth = t["ETHUSDT"]
+    assert eth.signal_at == eth.first_at == ms_to_datetime(world.day) and eth.price == pytest.approx(20.08)
+    assert eth.share == pytest.approx(min(0.01 / eth.stop_distance, 0.20))
+    assert eth.potential["up_pct"][1] == pytest.approx(20.0 * eth.stop_distance / 0.10, abs=0.01)
+    start, *signals = world.telegram.texts()
+    assert "Uji coba mode dimulai" in start and "di atas rata-rata" in start
+    assert [("BTC/USDT" in x, "ETH/USDT" in x) for x in signals] == [(True, False), (False, True)]
+    assert "JANGKA PANJANG" in signals[0] and "40 dari 100" in signals[0]
+
+    # bought at the next open; the same candle again changes nothing
+    await world.step()
+    eth = (await world.trades())["ETHUSDT"]
+    assert eth.state == "open" and eth.entry_price == pytest.approx(20.08 * 1.0006, rel=1e-6)
+    entry = (eth.entry_at, eth.entry_price)
+    await world.engine.process(world.now - BAR)
+    world.engine = world.build()  # a restart
+    await world.step(bars=8)
+    assert len(await world.rows(ModeTrade)) == 2 and len(world.telegram.texts()) == 3
+
+    # two days later ETH drops below half of its horizons: sold at the close of that day
+    await world.next_midnight()
+    assert ((await world.trades())["ETHUSDT"]).state == "open"
+    await world.next_midnight({"ETHUSDT": 0.94})
+    t = await world.trades()
+    eth = t["ETHUSDT"]
+    assert (eth.entry_at, eth.entry_price) == entry
+    assert (
+        eth.state == "closed" and eth.exit_reason == "trend" and eth.result == pytest.approx(-0.063, abs=2e-3)
+    )
+    assert t["BTCUSDT"].state == "open" and len(t["BTCUSDT"].marks) == 2
+    last = world.telegram.texts()[-1]
+    assert "JUAL</b>, trend-nya patah" in last and "-6.3%" in last
+    # it is not bought again while its trend is broken
+    await world.next_midnight()
+    assert len(await world.rows(ModeTrade)) == 2
+
+
+async def test_a_stop_is_reported_the_same_quarter_hour(world: World) -> None:
+    await healthy(world)
+    await world.report()
+    await world.close()
+    await world.step()
+    await world.step({"BTCUSDT": 0.80})
+    btc = (await world.trades())["BTCUSDT"]
+    assert btc.state == "closed" and btc.exit_reason == "stop" and btc.exit_at == ms_to_datetime(world.now)
+    assert (
+        btc.exit_price == pytest.approx(200.8 - 3 * btc.atr)
+        and "kena stop loss" in world.telegram.texts()[-1]
+    )
+
+
+async def test_a_weak_market_waits_and_says_when_it_turns(world: World) -> None:
+    await world.history("BTCUSDT", np.concatenate([FALLING, np.linspace(100, 128, 30)]), 9e8)
+    await world.history("ETHUSDT", RISING / 10, 5e8)
+    await world.history("SOLUSDT", RISING, 2e8)
+    await world.report("spot_days")
+    await world.report()
+    await world.close()
+    assert await world.rows(ModeTrade) == []
+    states = {s.mode: s for s in await world.rows(ModeState)}
+    assert set(states) == {"spot_days", "spot_weeks"} and states["spot_weeks"].strong is False
+    (start,) = world.telegram.texts()
+    assert "di bawah rata-rata" in start and "tidak ada sinyal beli" in start
+    await world.next_midnight({"BTCUSDT": 1.4})  # above its average now
+    texts = world.telegram.texts()
+    assert "Pasar sehat lagi" in texts[1] and {t.mode for t in await world.rows(ModeTrade)} >= {"spot_weeks"}
+    assert sum("Pasar" in x for x in texts) == 1
+
+
+async def test_a_day_is_decided_once_and_not_hours_too_late(world: World) -> None:
+    await healthy(world)
+    await world.report()
+    world.now += 2 * HOUR_MS  # switched on at 02:00 UTC: the first decision is at the next close
+    await world.close()
+    (state,) = await world.rows(ModeState)
+    assert await world.rows(ModeTrade) == [] and "berikutnya" in state.note
+    await world.next_midnight()
+    assert set(await world.trades()) == {"BTCUSDT", "ETHUSDT"}
+
+
+async def test_the_account_limits_decide_what_is_sent(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mo, "MAX_POSITIONS", 1)
+    await healthy(world)
+    await world.report()
+    await world.close()
+    t = await world.trades()
+    assert t["BTCUSDT"].taken and not t["ETHUSDT"].taken  # BTC trades most
+    assert not any("ETH/USDT" in x for x in world.telegram.texts())
+    await world.step({"ETHUSDT": 0.5})
+    await world.step({"ETHUSDT": 0.5})
+    assert (await world.trades())["ETHUSDT"].state == "closed"  # still followed, silently
+    assert not any("ETH/USDT" in x for x in world.telegram.texts())
+
+
+async def test_an_error_in_the_modes_leaves_the_rest_alone(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await healthy(world)
+    await world.report()
+
+    async def broken(*_a: Any, **_k: Any) -> int:
+        raise RuntimeError("rusak")
+
+    monkeypatch.setattr(ps.ModesPaper, "_decide", broken)
+    out = await world.close()
+    assert "rusak" in out["modes"]["spot_weeks"]["error"]
+    (state,) = await world.rows(SignalEngineState)
+    assert state.last_error is None and state.last_bar_open == ms_to_datetime(world.now - BAR)
+    assert await world.rows(ModeState) == []  # undone, so the next candle tries the day again
+    monkeypatch.undo()
+    await world.step()
+    assert set(await world.trades()) == {"BTCUSDT", "ETHUSDT"}
+
+
+# ------------------------------------------------------------------------------------- short-term trades
+async def test_a_short_term_signal_in_both_markets_warns_against_doubling(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await healthy(world)
+    await world.report("spot_days")
+    await world.report("futures_days_long")
+
+    async def found(_self: Any, _s: Any, m: mo.Mode, coins: dict[str, Bars], _day: int) -> list[Any]:
+        assert set(coins) == set(COINS)
+        return [ps._Candidate("SOLUSDT", 170.0, 8.0, 1e8)]
+
+    monkeypatch.setattr(ps.ModesPaper, "_days", found)
+    await world.close()
+    _start, spot, futures = world.telegram.texts()
+    assert "BUY SOL/USDT" in spot and "TP1" in spot and "Ditutup paling lambat" in spot
+    assert "LONG SOL/USDT" in futures and "Pilih salah satu" in futures
+    await world.step()
+    for mode in ("spot_days", "futures_days_long"):
+        t = (await world.trades(mode))["SOLUSDT"]
+        assert t.state == "open" and t.entry_at == ms_to_datetime(world.day)
+    async with world.sessions() as s:  # their candles stay followed, also outside the universe
+        assert (
+            await mrepo.running_symbols(s, "spot") == await mrepo.running_symbols(s, "futures") == ["SOLUSDT"]
+        )
+    # the futures trade closes only once its funding is known
+    world.futures.refuse = 451
+    await world.step({"SOLUSDT": 0.85})
+    assert (await world.trades("spot_days"))["SOLUSDT"].state == "closed"
+    assert (await world.trades("futures_days_long"))["SOLUSDT"].state == "open"
+    world.futures.refuse = None
+    await world.step()
+    t = (await world.trades("futures_days_long"))["SOLUSDT"]
+    assert t.state == "closed" and t.exit_reason == "stop" and t.result == pytest.approx(-0.096, abs=5e-3)
+    assert {m.kind for m in await world.rows(NotificationLog)} == {"decision", "signal", "exit"}
+
+
+async def test_the_strategy_itself_decides_on_the_daily_close(world: World) -> None:
+    """The real daily breakout, on real candle series: it fires on the day that breaks the 20-day high."""
+    await world.report("spot_days")
+    flat = np.concatenate([np.linspace(100, 150, 230), np.full(30, 150.0)]) * WIGGLE
+    await world.history("BTCUSDT", RISING, 9e8)
+    await world.history("ETHUSDT", flat, 5e8)
+    await world.history("SOLUSDT", flat, 2e8)
+    for symbol in COINS:  # the intraday frames the strategy looks at
+        p = world.last[symbol]
+        for tf, n in ((Timeframe.H4, 300), (Timeframe.H1, 400), (Timeframe.M15, 200)):
+            t = world.day - tf.milliseconds * np.arange(n, 0, -1, dtype=np.int64)
+            x = np.linspace(p * 0.97, p, n)
+            await world.put(symbol, Bars(tf, t, x, x * 1.001, x * 0.999, x, np.full(n, 1000.0)))
+    await world.close()
+    assert "ETHUSDT" not in await world.trades("spot_days")
+    world.engine.decisions = None
+    n = DAY_MS // BAR
+    p = world.last["ETHUSDT"]
+    for tf in (Timeframe.H1, Timeframe.H4):
+        k = DAY_MS // tf.milliseconds
+        t = world.day + tf.milliseconds * np.arange(k, dtype=np.int64)
+        for symbol in COINS:
+            q = world.last[symbol]
+            x = np.linspace(q, q * (1.05 if symbol == "ETHUSDT" else 1.001), k)
+            await world.put(symbol, Bars(tf, t, x, x * 1.001, x * 0.999, x, np.full(k, 1000.0)))
+    await world.step({"ETHUSDT": 1.05}, bars=n)
+    t = (await world.trades("spot_days")).get("ETHUSDT")
+    assert t is not None and t.state == "waiting" and t.price == pytest.approx(p * 1.05)
+    assert "SOLUSDT" not in await world.trades("spot_days")
+
+
+# -------------------------------------------------------------------------------------------------- api
+async def test_the_page_shows_what_runs_until_when_and_the_history_next_to_it(world: World) -> None:
+    settings = Settings(API_READ_TOKEN=READ, API_WS_TICKET_SECRET="s" * 32, DECISION_ENGINE_ENABLED=True)
+    app = create_app(settings, world.sessions)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as api:
+        empty = (await api.get("/api/decisions/paper", headers=R)).json()
+        assert [m["mode"] for m in empty["modes"]] == list(ps.PAPER_MODES)
+        assert not any(m["passed"] for m in empty["modes"]) and empty["modes"][0]["started_at"] is None
+        await healthy(world)
+        await world.report()
+        await world.close()
+        await world.step()
+        await world.step({"ETHUSDT": 0.80})
+        got = (await api.get("/api/decisions/paper", headers=R)).json()
+        assert (await api.get("/api/decisions/paper")).status_code == 401
+    weeks = got["modes"][2]
+    assert weeks["passed"] and weeks["strong"] and weeks["term"] == "weeks"
+    assert weeks["expected"] == {
+        "win_rate": 0.4,
+        "average_pct": 2.0,
+        "yearly_pct": 14.0,
+        "max_drawdown_pct": 26.0,
+    }
+    (btc,), (eth,) = weeks["running"], weeks["finished"]
+    assert btc["symbol"] == "BTCUSDT" and btc["state"] == "open" and btc["until"] is None
+    assert btc["potential"]["win"] == 0.4 and btc["stop"] < btc["price"]
+    assert eth["exit_reason"] == "stop" and eth["result_pct"] < 0
+    results = weeks["results"]
+    assert results["closed"] == 1 and results["win_rate"] == 0.0 and results["return_pct"] < 0
+    assert results["max_drawdown_pct"] == pytest.approx(-results["return_pct"], abs=0.05)
+    assert await world.rows(Signal) == []  # nothing of this is a signal of the decision engine
+
+
+async def test_it_can_be_switched_off(world: World) -> None:
+    await healthy(world)
+    await world.report()
+    world.engine = world.build(MODES_PAPER_ENABLED=False)
+    out = await world.close()
+    assert "modes" not in out and await world.rows(ModeState) == []

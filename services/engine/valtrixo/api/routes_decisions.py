@@ -1,5 +1,5 @@
 """The decision engine's output: current decisions with their reasons, their history, strategy records, the
-engine's test on history, paper results and the message log. Read-only."""
+engine's test on history, paper results and the message log; the modes' test and PAPER trades. Read-only."""
 
 from __future__ import annotations
 
@@ -15,11 +15,14 @@ from valtrixo.api.deps import ReadRole, SessionDep, SettingsDep
 from valtrixo.api.routes_forecast import TrainingOut, reported
 from valtrixo.api.schemas import DecimalStr
 from valtrixo.db import decision_repo as drepo
+from valtrixo.db import mode_repo as mrepo
 from valtrixo.db import repositories as repo
-from valtrixo.db.models import AssetDecision, SetupRecord, SignalEngineState
+from valtrixo.db.models import AssetDecision, ModeTrade, SetupRecord, SignalEngineState
 from valtrixo.decision import modes as mo
+from valtrixo.decision import paper as pp
 from valtrixo.decision import records as rec
 from valtrixo.decision import rules as dr
+from valtrixo.decision.paper_service import PAPER_MODES, selected
 from valtrixo.paper.live import OPEN_STATES
 from valtrixo.signals.strategies import STRATEGIES
 
@@ -27,6 +30,7 @@ router = APIRouter(tags=["decisions"])
 Market = Literal["spot", "futures"]
 MIN_RESULTS = 30  # fewer finished trades than this say nothing about the engine
 PAPER_DAYS = 14
+FINISHED_SHOWN = 20
 
 
 class DecisionOut(BaseModel):
@@ -108,6 +112,60 @@ class ModesOut(BaseModel):
     evaluation: TrainingOut | None
     measured_at: datetime | None
     modes: list[dict[str, Any]]  # reports in a fixed order, each comparison after its mode
+
+
+class PaperTradeOut(BaseModel):
+    id: int
+    market: Market
+    symbol: str
+    side: Literal["long", "short"]
+    state: Literal["waiting", "open", "closed", "missed"]
+    signal_at: datetime
+    until: (
+        datetime | None
+    )  # waiting: the entry ends then; open: a short-term trade is closed then at the latest
+    price: float  # at the signal
+    share_pct: float  # of the PAPER account
+    entry_price: float | None
+    stop: float | None
+    targets: list[float]
+    hits: list[str]
+    potential: dict[str, Any] | None
+    exit_at: datetime | None
+    exit_price: float | None
+    exit_reason: str | None
+    result_pct: float | None  # after costs; so far for an open trade
+
+
+class PaperResultsOut(BaseModel):
+    closed: int  # finished trades, also those the account had no room for, as in the history test
+    win_rate: float | None
+    average_pct: float | None
+    return_pct: float  # of the PAPER account, open trades included
+    max_drawdown_pct: float
+
+
+class PaperModeOut(BaseModel):
+    mode: str
+    market: Market
+    term: Literal["days", "weeks"]
+    passed: bool  # its history test, for this version
+    started_at: datetime | None
+    checked: datetime | None  # the newest daily close it decided on
+    strong: bool | None  # BTC above its 200-day average then
+    distance_pct: float | None
+    since: datetime | None
+    note: str | None
+    results: PaperResultsOut
+    expected: dict[str, float] | None  # what the history test says about the same figures
+    running: list[PaperTradeOut]
+    finished: list[PaperTradeOut]  # the newest first
+
+
+class PaperOut(BaseModel):
+    enabled: bool
+    version: str
+    modes: list[PaperModeOut]
 
 
 class ResultsOut(BaseModel):
@@ -244,6 +302,122 @@ async def modes(session: SessionDep, _: ReadRole) -> ModesOut:
         measured_at=max((r.created_at for r in rows), default=None),
         modes=[r.details for r in rows],
     )
+
+
+def _paper_trade(t: ModeTrade, term: str) -> PaperTradeOut:
+    entry_ends = t.signal_at + timedelta(milliseconds=dr.ENTRY_BARS * rec.M15)
+    until = None
+    if term == "days" and t.state == "waiting":
+        until = entry_ends
+    elif term == "days" and t.state == "open" and t.entry_at is not None:
+        until = t.entry_at + timedelta(hours=dr.TREND_PLAN.max_hold_hours)
+    return PaperTradeOut.model_validate(
+        {
+            "id": t.id,
+            "market": t.market,
+            "symbol": t.symbol,
+            "side": t.side,
+            "state": t.state,
+            "signal_at": t.signal_at,
+            "until": until,
+            "price": t.price,
+            "share_pct": t.share * 100,
+            "entry_price": t.entry_price,
+            "stop": t.stop,
+            "targets": t.targets,
+            "hits": t.hits,
+            "potential": t.potential,
+            "exit_at": t.exit_at,
+            "exit_price": t.exit_price,
+            "exit_reason": t.exit_reason,
+            "result_pct": t.result * 100 if t.result is not None else None,
+        }
+    )
+
+
+def _paper_results(rows: Sequence[ModeTrade], start: datetime | None, now: datetime) -> PaperResultsOut:
+    done = [t.result for t in rows if t.state == "closed" and t.result is not None]
+    counted = [
+        pp.Counted(
+            t.value,
+            _ms(t.entry_at),
+            _ms(t.exit_at) if t.state == "closed" and t.exit_at is not None else None,
+            t.result or 0.0,
+            [(int(ms), float(x)) for ms, x in t.marks],
+        )
+        for t in rows
+        if t.taken and t.entry_at is not None
+    ]
+    path = np.array([1.0, *pp.account_days(counted, _ms(start), _ms(now))]) if start else np.array([1.0])
+    path = np.append(path, 1 + sum(c.value * c.result for c in counted))
+    return PaperResultsOut(
+        closed=len(done),
+        win_rate=float(np.mean([r > 0 for r in done])) if done else None,
+        average_pct=float(np.mean(done)) * 100 if done else None,
+        return_pct=float(path[-1] - 1) * 100,
+        max_drawdown_pct=float((1 - path / np.maximum.accumulate(path)).max()) * 100,
+    )
+
+
+def _ms(at: datetime) -> int:
+    return int(at.timestamp() * 1000)
+
+
+@router.get("/api/decisions/paper", response_model=PaperOut)
+async def paper(session: SessionDep, settings: SettingsDep, _: ReadRole) -> PaperOut:
+    """PAPER trades of the modes that passed their history test, next to what that test promised."""
+    reports = await mrepo.passed_reports(session, mo.MODES_VERSION)
+    states = await mrepo.states(session)
+    rows = await mrepo.trades(session, mo.MODES_VERSION, PAPER_MODES)
+    now = datetime.now(UTC)
+    out = []
+    for m in selected():
+        if m.market == "futures" and not settings.futures_enabled:
+            continue
+        state = states.get(m.key)
+        if state is not None and state.version != mo.MODES_VERSION:
+            state = None
+        report = reports.get(mo.row_key(m))
+        mine = [t for t in rows if t.mode == m.key]
+        shown = [t for t in mine if t.taken]
+        said = report.details if report is not None else {}
+        expected = {
+            k: float(v)
+            for k, v in (
+                ("win_rate", said.get("win_rate")),
+                ("average_pct", said.get("average_pct")),
+                ("max_drawdown_pct", (said.get("account") or {}).get("max_drawdown_pct")),
+                ("yearly_pct", (said.get("account") or {}).get("yearly_pct")),
+            )
+            if v is not None
+        }
+        ended = sorted(
+            (t for t in shown if t.state in ("closed", "missed")),
+            key=lambda t: (t.exit_at or t.signal_at, t.id),
+            reverse=True,
+        )
+        out.append(
+            PaperModeOut.model_validate(
+                {
+                    "mode": m.key,
+                    "market": m.market,
+                    "term": m.term,
+                    "passed": report is not None,
+                    "started_at": state.started_at if state else None,
+                    "checked": state.day if state else None,
+                    "strong": state.strong if state else None,
+                    "distance_pct": state.distance_pct if state else None,
+                    "since": state.since if state else None,
+                    "note": state.note if state else None,
+                    "results": _paper_results(mine, state.started_at if state else None, now),
+                    "expected": expected or None,
+                    "running": [_paper_trade(t, m.term) for t in shown if t.state in mrepo.RUNNING],
+                    "finished": [_paper_trade(t, m.term) for t in ended[:FINISHED_SHOWN]],
+                }
+            )
+        )
+    enabled = settings.decision_engine_enabled and settings.modes_paper_enabled
+    return PaperOut(enabled=enabled, version=mo.MODES_VERSION, modes=out)
 
 
 @router.get("/api/decisions/{symbol}/history", response_model=list[DecisionEventOut])
