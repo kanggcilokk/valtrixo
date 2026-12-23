@@ -68,7 +68,7 @@ transactions on every read (docs/PORTFOLIO.md).
 
 | Table | Purpose | Key | Notable constraints |
 | --- | --- | --- | --- |
-| `setup_records` | How each strategy's setups did in history by the engine's rules, per market and engine version; `strategy_key = 'engine'` holds the walk-forward test (`details`). A row per evaluation, the newest counts | `id` | tier `proven`, `trial`, `losing`, `unmeasured` or `report`; index (market, strategy_key, id desc) |
+| `setup_records` | How each strategy's setups did in history by the engine's rules, per market and engine version; `strategy_key = 'engine'` holds the walk-forward test (`details`), `mode:…` the test of a trading mode (TRADING_MODES.md). A row per evaluation, the newest counts | `id` | tier `proven`, `trial`, `losing`, `unmeasured` or `report`; index (market, strategy_key, id desc) |
 | `asset_decisions` | The current decision per subject: a pair, a held coin or a journal position (`ref_id` = journal id), with reasons, risks, score and the data's time | `id`; unique (market, symbol, kind, ref_id) | decision and kind lists; FK signal (set null) |
 | `decision_events` | Every change of a decision; `to_decision` is null when the subject is gone | `id` | append-only (trigger) |
 | `notification_log` | Outbox and log of the engine's Telegram messages | `id`; unique `fingerprint` | kind `signal`, `exit`, `decision`, `health`; status `queued`, `sent`, `failed`, `muted` |

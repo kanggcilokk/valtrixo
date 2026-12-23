@@ -75,7 +75,9 @@ stores its results in `setup_records`.
   evidence.
 - **The engine's test** walks through the last 18 months. In each month the engine knows only trades that had
   closed before it, decides with the live rules, and trades one account with your risk per trade and position limit.
-  The page shows it next to taking every setup, holding BTC and holding all coins.
+  The page shows it next to taking every setup, holding BTC and holding all coins. All positions together stay within
+  your exposure limit (times the maximum leverage on futures); before 23 December 2026 the test ignored that limit and
+  overstated losses at high risk settings. The average per trade was not affected.
 
 Without records of the current `ENGINE_VERSION`, or with records older than 30 days, there are no new signals.
 
@@ -94,6 +96,10 @@ ones and replaces these figures). Score at least 65, reward/risk at least 2, 1% 
 | Futures rules on Spot prices without funding, Jan 2025 to Dec 2026 | 301 | +0.04R (**−0.15R**) | +6% | 34% |
 | BTC held, Jan 2025 to Dec 2026 | | | −52% | 65% |
 | Every setup taken, Spot, Jan 2025 to Dec 2026 | 2,932 | −0.27R | −100% | 100% |
+
+On the server, with 241 Spot and 350 futures pairs including delisted ones (July 2025 to December 2026): **−0.08R per
+trade on Spot (103 trades) and 0.00R on futures (407 trades). The engine has no edge there.** The next attempt is
+tested first: TRADING_MODES.md.
 
 What this says:
 

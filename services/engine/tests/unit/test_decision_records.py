@@ -147,6 +147,16 @@ def test_the_account_limits_open_positions_and_one_per_coin() -> None:
     assert walk([*past, *many, *again], 60, 240, max_open=5)["engine"]["trades"] == base + 5
 
 
+def test_the_account_does_not_trade_money_it_does_not_have() -> None:
+    free, capped = rec.Account(10.0, 5), rec.Account(10.0, 5, max_value=1.0)
+    for a in (free, capped):  # 10% risk over a 5% stop would be a position of twice the account
+        assert a.take(trade(0, 1.0, symbol="AUSDT", hold=1))
+        a.settle(T0 + 2 * DAY_MS)
+    assert free.equity == pytest.approx(1.10) and capped.equity == pytest.approx(1.05)
+    full = rec.Account(10.0, 5, max_value=1.0)
+    assert full.take(trade(0, 1.0, symbol="AUSDT")) and not full.take(trade(0.1, 1.0, symbol="BUSDT"))
+
+
 def test_no_new_trades_after_the_daily_loss() -> None:
     a = rec.Account(1.0, 10)
     for i in range(4):

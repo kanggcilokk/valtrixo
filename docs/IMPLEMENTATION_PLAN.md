@@ -368,6 +368,22 @@ flipped back after a stop was hit, and unreadable small prices), and with a full
 futures coins, 50 a month: two and a half minutes, 0.57 GB at its peak). On that stand-in, whose coins are shuffled noise,
 the engine ends at −2%: it does not find profit where there is none. Not yet run against the real Binance.
 
+## Step 4b: test of two trading modes — complete
+
+| Delivered | Where |
+| --- | --- |
+| Days and weeks modes as pure rules, one account valued every day, comparisons, potential with a backward check, conditions fixed in advance | `decision/modes.py` |
+| Part of the weekly evaluation; daily candles from 2018, kept in the cache next to the training's | `decision/evaluate.py`, `forecast/history.py` |
+| The engine's own test keeps positions within the exposure limit | `decision/records.py` |
+| Riset › Performa › Uji dua mode; the engine's test says plainly when there is no edge | `apps/web/src/app/performance` |
+
+Database: no change. No signals, no change to the engine that is paper trading. Rollback: docs/TRADING_MODES.md.
+
+Checked with unit tests (no look-ahead, gaps, delisting, accounting, every condition, noise against planted trends),
+integration tests (storage, API, dry run), simulated markets without any edge (nothing earned before costs), ten real
+coins, and a full-size rehearsal against a stand-in for Binance. Not yet run on the real delisted coins: that is what
+the server is for.
+
 ## Later: one app with Porto (not scheduled)
 
 Signal history and indicators in Asset analysis, a watchlist, and integration with the Porto portfolio

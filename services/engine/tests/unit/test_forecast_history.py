@@ -231,6 +231,34 @@ async def test_a_second_run_downloads_only_what_is_new(
     assert np.all(np.diff(more.open_time) == HOUR_MS)
 
 
+async def test_daily_candles_of_earlier_years_stay_in_the_cache(
+    history: Factory, exchange: FakeExchange, archive_files: FakeArchive
+) -> None:
+    """The weeks mode reads daily candles from 2018, the weekly training only the last years. Neither may make
+    the other download everything again."""
+    old, start, end = at("2020-01-01"), at("2025-01-01"), at("2025-04-01")
+    week = 7 * DAY_MS
+    await history().bars("spot", "AAAUSDT", Timeframe.D1, old, end, False)
+    exchange.calls.clear()
+    short = await history().bars("spot", "AAAUSDT", Timeframe.D1, start, end + week, False)
+    assert short.open_time[0] == start and len(exchange.calls) == 1  # one page with the new week
+    exchange.calls.clear()
+    full = await history().bars("spot", "AAAUSDT", Timeframe.D1, old, end + week, False)
+    assert full.open_time[0] == old and full.open_time[-1] == end + week - DAY_MS and not exchange.calls
+    assert np.all(np.diff(full.open_time) == DAY_MS)
+
+    for month in ("2024-12", "2025-01", "2025-02", "2025-03"):
+        f = ArchiveFile("GONEUSDT", "1d", "monthly", month)
+        publish(archive_files, exchange, f, month_csv("GONEUSDT", month, DAY_MS))
+    early = at("2024-12-01")
+    await history().bars("spot", "GONEUSDT", Timeframe.D1, early, end, True)
+    late = await history().bars("spot", "GONEUSDT", Timeframe.D1, start, end + week, True)
+    assert late.open_time[0] == start
+    archive_files.requests.clear()
+    whole = await history().bars("spot", "GONEUSDT", Timeframe.D1, early, end + week, True)
+    assert whole.open_time[0] == early and len(whole) == 121 and not archive_files.requests
+
+
 async def test_futures_requests_wait_out_a_rate_limit_but_not_a_refused_location(
     history: Factory, exchange: FakeExchange
 ) -> None:
