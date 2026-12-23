@@ -6,6 +6,7 @@ from __future__ import annotations
 import math
 from collections.abc import AsyncIterator, Sequence
 from datetime import timedelta
+from itertools import pairwise
 from typing import Any
 
 import httpx
@@ -205,9 +206,11 @@ def info(symbol: str) -> SymbolInfo:
 
 @pytest.fixture
 async def world(
-    sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+    sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch, request: Any
 ) -> AsyncIterator[World]:
     last = now_ms() // HOUR_MS * HOUR_MS - 3 * HOUR_MS - BAR
+    if (hour := getattr(request, "param", None)) is not None:  # this many hours after 00, 06, 12 or 18 UTC
+        last = (now_ms() // (6 * HOUR_MS) - 2) * 6 * HOUR_MS + hour * HOUR_MS - BAR
     w = World(sessions, last)
     n = 8000
     for i, symbol in enumerate(("ETHUSDT", "BTCUSDT")):
@@ -399,6 +402,7 @@ async def test_open_paper_positions_are_limited_and_the_best_score_goes_first(wo
     assert a.decision == "BUY" and b.decision == "WAIT" and "sudah penuh" in b.reasons[-1]
 
 
+@pytest.mark.parametrize("world", range(6), indirect=True)  # whatever the time of day
 async def test_a_pair_with_late_data_keeps_its_decision_and_gets_no_signal(world: World) -> None:
     await world.records()
     await world.engine.process(world.last)
@@ -416,6 +420,20 @@ async def test_a_pair_with_late_data_keeps_its_decision_and_gets_no_signal(world
         await world.step(spot=False)
     health = [t for t in world.telegram.texts() if "telat" in t]
     assert len(health) == 1 and "Data spot" in health[0]
+
+
+@pytest.mark.parametrize(
+    "world", [4], indirect=True
+)  # the first warning comes just before 6-hour blocks change
+async def test_a_warning_about_late_data_is_repeated_after_six_hours(world: World) -> None:
+    await world.records()
+    await world.engine.process(world.last)
+    at = []
+    for _ in range(4 * 15):
+        n = len(world.telegram.texts())
+        await world.step(spot=False)
+        at += [world.last] * (len(world.telegram.texts()) - n)
+    assert len(at) == 3 and all(b - a == 6 * HOUR_MS for a, b in pairwise(at))
 
 
 async def test_futures_signals_use_futures_data_and_know_both_directions(world: World) -> None:

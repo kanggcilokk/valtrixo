@@ -147,6 +147,19 @@ async def queue_message(
     return (await session.execute(once)).scalar_one_or_none() is not None
 
 
+async def last_time(session: AsyncSession, prefix: str) -> int:
+    """The time at the end of the newest fingerprint that starts with ``prefix``, or 0."""
+    q = (
+        select(NotificationLog.fingerprint)
+        .where(NotificationLog.fingerprint.startswith(prefix, autoescape=True))
+        .order_by(desc(NotificationLog.id))
+        .limit(1)
+    )
+    found = (await session.execute(q)).scalar_one_or_none()
+    tail = found.removeprefix(prefix) if found else ""
+    return int(tail) if tail.isdigit() else 0
+
+
 async def queued_messages(session: AsyncSession) -> list[NotificationLog]:
     q = select(NotificationLog).where(NotificationLog.status == "queued").order_by(NotificationLog.id)
     return list((await session.execute(q.limit(QUEUE_LIMIT))).scalars())

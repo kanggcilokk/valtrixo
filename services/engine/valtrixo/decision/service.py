@@ -69,6 +69,7 @@ REGIME_SYMBOL = "BTCUSDT"
 SETUP_KEY = "engine"  # first part of an engine signal's setup key
 LEFTOVER = Decimal("0.005")  # a free part this small next to followed ones is rounding, not a holding
 FORECAST_HORIZONS = ("24H", "3D", "7D")  # those that matter for a trade of days
+HEALTH_EVERY_MS = 6 * HOUR_MS  # a warning about late data is repeated this often at most
 Frames = dict[Timeframe, Bars]
 
 
@@ -286,10 +287,15 @@ class DecisionService:
                 await drepo.retire(session, row, now, "Pair keluar dari universe.")
         # one late hour is normal after a restart; two in a row for most pairs is a problem
         old = sum(now - row.data_as_of >= timedelta(hours=2) for row in before.values())
-        if len(m.stale) > len(pairs) / 2 and old > len(pairs) / 2:
+        said = f"health:stale:{market}:"
+        if (
+            len(m.stale) > len(pairs) / 2
+            and old > len(pairs) / 2
+            and run.bar - await drepo.last_time(session, said) >= HEALTH_EVERY_MS
+        ):
             await drepo.queue_message(
                 session,
-                f"health:stale:{market}:{run.bar // (6 * HOUR_MS)}",
+                f"{said}{run.bar}",
                 "health",
                 f"<b>Data {market} telat</b>\n{len(m.stale)} dari {len(pairs)} pair sudah 2 jam "
                 "tanpa data baru. Sinyal ditahan sampai datanya kembali normal.",
