@@ -29,6 +29,7 @@ const READ_GET = [
   /^signals\/\d+$/,
   /^live\/strategies$/,
   /^alerts\/settings$/,
+  /^guard$/,
 ];
 
 // Non-GET routes the dashboard may call. `write: true` uses the write token and needs a protected dashboard.

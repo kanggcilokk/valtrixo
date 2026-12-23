@@ -461,6 +461,25 @@ Database: no change. Rollback: set `OLD_ENGINE_MESSAGES_ENABLED=true` and restar
 Database: no migration; rows `mode:…@2020` in `setup_records`. Rollback: the previous release ignores them, and
 `DELETE FROM setup_records WHERE strategy_key LIKE '%@2020'` removes them.
 
+## Step 6a: the guard and backup copies — complete
+
+Taken before step 5, because two to three months of PAPER results must not have holes that nobody noticed.
+
+| Work | Where |
+| --- | --- |
+| A check every five minutes, told on Telegram | `valtrixo/ops/guard.py`, `deploy/vps/valtrixo-guard.{service,timer}` |
+| A call to a service outside the server after every check | `HEARTBEAT_URL`, `deploy/vps/guard.sh` |
+| An encrypted copy of the backup to Telegram, and restoring | `deploy/vps/backup-copy.sh`, `valtrixo/ops/backup.py` |
+| Both on the system page | `GET /api/guard`, `apps/web/src/app/settings/system/system-view.tsx` |
+
+Database: no change; the state is in `guard.json` and `backup.json` in the data folder. Rollback: the previous release
+ignores them and the timer skips quietly; to switch it off, `systemctl disable --now valtrixo-guard.timer` and
+`backup-copy.sh off`.
+
+Rehearsed on a pretend server with a stand-in for Telegram: a copy sent whole and in parts, data deleted and restored from
+the copy with the key typed in, a wrong key, a damaged and an incomplete file, a backup older and newer than the app. Not
+yet run with the real Telegram and systemd.
+
 ## Later: one app with Porto (not scheduled)
 
 Signal history and indicators in Asset analysis, a watchlist, and integration with the Porto portfolio

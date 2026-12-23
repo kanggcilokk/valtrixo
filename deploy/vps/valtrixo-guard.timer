@@ -1,0 +1,10 @@
+# /etc/systemd/system/valtrixo-guard.timer — every five minutes.
+[Unit]
+Description=Check every five minutes that Valtrixo still works
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

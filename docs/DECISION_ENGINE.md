@@ -156,8 +156,8 @@ the history test of engine v1.0 lost money, and next to the signals of the tradi
 `OLD_ENGINE_MESSAGES_ENABLED=true` in the backend `.env` and a restart of the worker sends them again. Advice on held
 coins and futures positions, health warnings and the modes' messages are not affected.
 
-There are no quiet hours. A worker that stopped cannot report itself; the dashboard shows it, and an outside check is
-part of step 6.
+There are no quiet hours. A worker that stopped cannot report itself; the guard does
+(DEPLOYMENT_GUIDE.md, "The guard").
 
 ## Paper trading
 

@@ -4,8 +4,8 @@ import { IntegrityMatrix } from "@/components/IntegrityMatrix";
 import { useLiveData } from "@/components/LiveData";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorNote } from "@/components/States";
-import { ago, secondsSince } from "@/lib/format";
-import type { ScannerRun } from "@/lib/types";
+import { ago, secondsSince, when } from "@/lib/format";
+import type { GuardState, ScannerRun } from "@/lib/types";
 import { useApi, useNow } from "@/lib/useApi";
 
 const STATES: Record<string, string> = {
@@ -31,6 +31,53 @@ const COUNTERS: { key: string; label: string; help: string }[] = [
   { key: "reconciled", label: "Candle timeframe besar dicek", help: "Candle buatan lokal dibandingkan dengan milik Binance" },
   { key: "reconcile_mismatches", label: "Selisih diperbaiki", help: "Diganti dengan kline Binance" },
 ];
+
+/** Whether anyone is told when Valtrixo stops, and whether the data survives the loss of this server. */
+function Guard() {
+  const { data: g, error } = useApi<GuardState>("guard", 60_000);
+  const now = useNow(30_000);
+  if (error) return <ErrorNote message={error} />;
+  if (!g) return null;
+  const b = g.backup;
+  const rows: [string, React.ReactNode, string?][] = [
+    [
+      "Pengecekan tiap 5 menit",
+      g.active ? `Aktif, terakhir ${ago(secondsSince(g.checked_at!, now))}` : g.checked_at ? `Berhenti sejak ${when(g.checked_at)}` : "Belum pernah jalan",
+      g.active ? "text-up" : "text-down",
+    ],
+    ["Kabar kalau VPS mati", g.outside_error ? `Gagal: ${g.outside_error}` : g.outside ? "Aktif" : "Belum diaktifkan", g.outside_error ? "text-down" : g.outside ? "text-up" : "text-brass"],
+    ["Backup harian", b.at ? `${when(b.at)}${b.bytes ? `, ${(b.bytes / 1e6).toFixed(1)} MB` : ""}` : "Belum tercatat, dibuat sekali sehari", b.at ? undefined : "text-muted"],
+    [
+      "Salinan di Telegram",
+      b.copy_error ? `Gagal: ${b.copy_error}` : b.copies ? (b.copy_at ? `Terkirim ${when(b.copy_at)}` : "Aktif, belum ada yang terkirim") : "Belum diaktifkan",
+      b.copy_error ? "text-down" : b.copies ? "text-up" : "text-brass",
+    ],
+  ];
+  return (
+    <section className="max-w-3xl" aria-labelledby="guard-heading">
+      <h2 id="guard-heading" className="heading border-b border-rule pb-2">
+        Penjaga dan backup
+      </h2>
+      {g.problems.length ? (
+        <ul className="mt-3 space-y-1">
+          {g.problems.map((p) => (
+            <li key={p.code} className="text-down">
+              {p.text} <span className="num text-muted">Sejak {when(p.since)}.</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <dl className="mt-3 grid grid-cols-1 gap-y-2 sm:grid-cols-[14rem_1fr]">
+        {rows.map(([k, v, cls]) => (
+          <div key={k} className="contents">
+            <dt className="text-muted">{k}</dt>
+            <dd className={`num mb-2 sm:mb-0 ${cls ?? ""}`}>{v}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
 
 export function SystemView() {
   const { status, tickers, timeframes } = useLiveData();
@@ -78,6 +125,8 @@ export function SystemView() {
           dengan <code className="text-muted">Authorization: Bearer $API_ADMIN_TOKEN</code>.
         </p>
       </section>
+
+      <Guard />
 
       {list.length ? <IntegrityMatrix tickers={list} timeframes={timeframes} /> : null}
 
