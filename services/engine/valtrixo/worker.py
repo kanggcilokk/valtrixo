@@ -1,5 +1,5 @@
 """Always-on worker process: supervises the market-data engine and scanner, runs queued backtests, turns
-closed candles into live signals and paper trades, and scores AI predictions.
+closed candles into live signals and paper trades, issues and scores forecasts, and scores AI predictions.
 
 The worker runs independently of the dashboard. Control is database-mediated: the API writes the
 desired state (``scanner_state.desired_state``); the worker polls it, starts or stops the engine, and
@@ -28,6 +28,7 @@ from valtrixo.core.timeframes import MINUTE_MS, ms_to_datetime, now_ms
 from valtrixo.db import repositories as repo
 from valtrixo.db import trading_repo as trepo
 from valtrixo.db.session import create_engine, session_factory
+from valtrixo.forecast.service import ForecastService
 from valtrixo.market.binance_rest import BinanceBannedError, BinanceRestClient, BinanceRestrictedLocationError
 from valtrixo.market.futures_data import FuturesDataService
 from valtrixo.market.rate_limit import WeightLimiter
@@ -54,6 +55,7 @@ class Supervisor:
         self._desired = "stopped"
         self.jobs = BacktestJobs(settings, self.sessions)
         self.futures_data = FuturesDataService(settings, self.sessions)  # futures universe, candles, metrics
+        self.forecasts = ForecastService(settings, self.sessions)  # issues and scores price forecasts
         self.signals = SignalEngine(
             settings, self.sessions, ai_client_factory=lambda: AIClient(provider_config(settings))
         )
@@ -103,6 +105,7 @@ class Supervisor:
         details: dict[str, Any] = self.engine.status() if self.engine is not None else {}
         details["retry_at"] = self._retry_at_ms or None
         details["futures"] = self.futures_data.status()
+        details["forecasts"] = self.forecasts.status()
         async with self.sessions() as session, session.begin():
             await repo.report_observed_state(
                 session,
@@ -177,6 +180,11 @@ class Supervisor:
                         await self.signals.tick()  # live signals and paper trades on each closed 15m candle
                     except Exception:
                         log.exception("worker.signals_tick_failed")
+                    if self._desired == "running":
+                        try:
+                            await self.forecasts.tick()  # after signals, a few symbols at a time
+                        except Exception:
+                            log.exception("worker.forecasts_tick_failed")
                     if loop.time() - last_ai_score >= 300:
                         last_ai_score = loop.time()
                         await self._score_ai()
@@ -194,6 +202,8 @@ class Supervisor:
             await self._stop_engine()
             with contextlib.suppress(Exception):
                 await self.futures_data.aclose()
+            with contextlib.suppress(Exception):
+                await self.forecasts.aclose()
             with contextlib.suppress(Exception):
                 await self._heartbeat()
             await self.db.dispose()

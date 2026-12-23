@@ -16,6 +16,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -818,4 +819,94 @@ class PortfolioTransactionAudit(Base):
     __table_args__ = (
         CheckConstraint("action IN ('create','edit','reverse')", name="action"),
         Index("ix_portfolio_transaction_audit_tx", "transaction_id", "at"),
+    )
+
+
+# -------------------------------------------------------------------------------------------- forecasts
+class ForecastModel(Base):
+    """Registry: one row per model, version, market and horizon, because each horizon is validated on its own.
+    ``baseline`` rows are the yardstick; only an ``active`` row may be shown as a prediction with an edge."""
+
+    __tablename__ = "forecast_models"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    key: Mapped[str] = mapped_column(String(40), nullable=False)
+    version: Mapped[str] = mapped_column(String(40), nullable=False)
+    market: Mapped[str] = mapped_column(String(8), nullable=False)
+    horizon: Mapped[str] = mapped_column(String(3), nullable=False)
+    status: Mapped[str] = mapped_column(String(10), nullable=False)
+    params: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    features: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    data_from: Mapped[datetime | None] = _ts()  # training period, for trained models
+    data_to: Mapped[datetime | None] = _ts()
+    validation: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )  # out-of-sample results before activation
+    created_at: Mapped[datetime] = _created()
+    activated_at: Mapped[datetime | None] = _ts()
+
+    __table_args__ = (
+        UniqueConstraint("key", "version", "market", "horizon", name="uq_forecast_models_identity"),
+        CheckConstraint("market IN ('spot','futures')", name="market"),
+        CheckConstraint("horizon IN ('1H','4H','24H','3D','7D')", name="horizon"),
+        CheckConstraint("status IN ('baseline','candidate','active','retired')", name="status"),
+        Index(
+            "uq_forecast_models_one_active",
+            "market",
+            "horizon",
+            unique=True,
+            postgresql_where=text("status = 'active'"),
+        ),
+    )
+
+
+class Forecast(Base):
+    """One forecast: what was predicted, from which price, and later what happened. The prediction never
+    changes after it is stored and a scored row never changes again (trigger); rows are never deleted."""
+
+    __tablename__ = "forecasts"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    model_id: Mapped[int] = mapped_column(
+        ForeignKey("forecast_models.id", ondelete="RESTRICT"), nullable=False
+    )
+    symbol: Mapped[str] = mapped_column(String(30), nullable=False)
+    reference_at: Mapped[datetime] = _ts(nullable=False)  # close of the last candle used
+    target_at: Mapped[datetime] = _ts(nullable=False)
+    valid_until: Mapped[datetime] = _ts(nullable=False)  # a newer forecast replaces it by then
+    issued_at: Mapped[datetime] = _created()
+    reference_price: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
+    q10: Mapped[float] = mapped_column(Float, nullable=False)  # log returns
+    q50: Mapped[float] = mapped_column(Float, nullable=False)
+    q90: Mapped[float] = mapped_column(Float, nullable=False)
+    direction: Mapped[str] = mapped_column(String(8), nullable=False)
+    uncertainty: Mapped[str] = mapped_column(String(6), nullable=False)
+    regime: Mapped[str | None] = mapped_column(String(10))
+    evidence: Mapped[list[Any] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )  # on the random-walk row only, to save space
+    # outcome, filled once
+    status: Mapped[str] = mapped_column(String(8), nullable=False, server_default=text("'open'"))
+    scored_at: Mapped[datetime | None] = _ts()
+    actual_price: Mapped[Decimal | None] = mapped_column(Numeric)
+    actual_return: Mapped[float | None] = mapped_column(Float)
+    in_range: Mapped[bool | None] = mapped_column(Boolean)
+    direction_correct: Mapped[bool | None] = mapped_column(Boolean)
+    pinball: Mapped[float | None] = mapped_column(Float)
+
+    __table_args__ = (
+        UniqueConstraint("symbol", "model_id", "reference_at", name="uq_forecasts_symbol_model_reference"),
+        CheckConstraint("reference_price > 0", name="reference_positive"),
+        CheckConstraint("q10 <= q50 AND q50 <= q90", name="quantile_order"),
+        CheckConstraint("target_at > reference_at AND issued_at >= reference_at", name="time_order"),
+        CheckConstraint("direction IN ('BULLISH','BEARISH','NEUTRAL')", name="direction"),
+        CheckConstraint("uncertainty IN ('low','normal','high')", name="uncertainty"),
+        CheckConstraint("status IN ('open','scored','no_data')", name="status"),
+        CheckConstraint(
+            "(status = 'scored') = (actual_price IS NOT NULL AND actual_return IS NOT NULL "
+            "AND in_range IS NOT NULL AND pinball IS NOT NULL)",
+            name="scored_complete",
+        ),
+        Index("ix_forecasts_open", "target_at", postgresql_where=text("status = 'open'")),
+        Index("ix_forecasts_reference", "reference_at"),
     )

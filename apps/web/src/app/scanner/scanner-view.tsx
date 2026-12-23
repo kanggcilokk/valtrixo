@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
 import { useLiveData } from "@/components/LiveData";
+import { MarketSwitch } from "@/components/MarketSwitch";
 import { PageHeader } from "@/components/PageHeader";
 import { Empty, ErrorNote, Loading } from "@/components/States";
 import { ago, bps, compactNumber, direction, percent, price, secondsSince } from "@/lib/format";
@@ -80,20 +81,7 @@ export function ScannerView() {
   return (
     <div>
       <PageHeader title="Scanner">
-        <div role="radiogroup" aria-label="Market" className="flex border border-rule-strong">
-          {(["spot", "futures"] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              role="radio"
-              aria-checked={market === m}
-              onClick={() => setMarket(m)}
-              className={`px-3 py-1.5 ${market === m ? "bg-paper text-ground" : "text-muted hover:text-paper"}`}
-            >
-              {m === "spot" ? "Spot" : "Futures"}
-            </button>
-          ))}
-        </div>
+        <MarketSwitch value={market} onChange={setMarket} />
         {market === "spot" && tickers.data?.captured_at ? (
           <span className={tickers.data.is_stale ? "text-brass" : undefined}>
             Discan {ago(secondsSince(tickers.data.captured_at, now))}

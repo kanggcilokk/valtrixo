@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 
 import { Message } from "@/components/Form";
 import { Empty, ErrorNote, Loading } from "@/components/States";
-import { ago, bps, compactNumber, direction, percent, price, secondsSince, when } from "@/lib/format";
+import { ago, avgPrice, bps, compactNumber, direction, percent, secondsSince, when } from "@/lib/format";
 import type { CandleState, FuturesContract, FuturesUniverse } from "@/lib/types";
 import { useApi, useNow } from "@/lib/useApi";
 
@@ -160,7 +160,7 @@ export function FuturesView() {
                       <span className="font-medium">{c.symbol.replace(/USDT$/, "")}</span>
                       <span className="text-faint">/USDT perp</span>
                     </td>
-                    <td className="r num">{price(c.mark_price ?? c.last_price)}</td>
+                    <td className="r num">{avgPrice(c.mark_price ?? c.last_price)}</td>
                     <td className={`r num ${dir === "up" ? "text-up" : dir === "down" ? "text-down" : "text-muted"}`}>
                       {percent(c.price_change_pct)}
                     </td>

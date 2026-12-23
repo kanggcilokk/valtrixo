@@ -25,6 +25,7 @@ from valtrixo.core.config import Settings
 from valtrixo.core.logging import ctx
 from valtrixo.core.models import Candle, CandleSource
 from valtrixo.core.timeframes import MINUTE_MS, Timeframe, ms_to_datetime, now_ms
+from valtrixo.db import portfolio_repo as prepo
 from valtrixo.db import repositories as repo
 from valtrixo.market.aggregator import CandleAggregator, IngestResult
 from valtrixo.market.binance_rest import BinanceError, BinanceRestClient
@@ -175,7 +176,7 @@ class MarketDataEngine:
         }
 
     # ================================================================= universe
-    def _universe_params(self) -> UniverseParams:
+    def _universe_params(self, held: frozenset[str] = frozenset()) -> UniverseParams:
         s = self.settings
         return UniverseParams(
             quote_asset=s.universe_quote_asset,
@@ -185,12 +186,16 @@ class MarketDataEngine:
             min_history_days=s.universe_min_history_days,
             excluded_base_assets=frozenset(s.universe_excluded_base_assets),
             excluded_symbols=frozenset(s.universe_excluded_symbols),
+            held_symbols=held,
         )
 
     async def refresh_universe(self) -> UniverseSelection:
         async with self.sessions() as session:
             self.listing.update(await repo.listing_cache(session))
-        selection = await build_universe(self.rest, self._universe_params(), self.listing, self.clock_ms())
+            held = frozenset(await prepo.held_symbols(session))
+        selection = await build_universe(
+            self.rest, self._universe_params(held), self.listing, self.clock_ms()
+        )
         if selection.weight_limit_per_minute:
             self.rest.limiter.set_budget(
                 int(selection.weight_limit_per_minute * self.settings.binance_weight_budget_fraction)
@@ -546,7 +551,8 @@ class MarketDataEngine:
         ok = degraded = 0
         async with self.sessions() as session:
             latest = {tf: await repo.latest_closed_open_times(session, tf) for tf in self.timeframes}
-        ranks = {s: i for i, s in enumerate(self.selection.symbols if self.selection else symbols, start=1)}
+        ranked = self.selection.ranked_symbols if self.selection else symbols
+        ranks = {s: i for i, s in enumerate(ranked, start=1)}
         for sym in symbols:
             aid = self.asset_ids.get(sym)
             if aid is None:

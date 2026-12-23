@@ -57,6 +57,13 @@ Conventions:
 Holdings, average cost, P/L and the USDT balance are not stored: they are replayed from the active
 transactions on every read (docs/PORTFOLIO.md).
 
+### Forecasts (step 3a, migration `0009`)
+
+| Table | Purpose | Key | Notable constraints |
+| --- | --- | --- | --- |
+| `forecast_models` | Model registry: one row per model, version, market and horizon with its parameters, features, training period, validation results and status | `id`; unique (key, version, market, horizon) | status `baseline`, `candidate`, `active` or `retired`; at most one `active` per market and horizon (partial unique index) |
+| `forecasts` | One forecast (10/50/90% quantiles of the log return, direction, uncertainty, regime, evidence) and its outcome | `id`; unique (symbol, model, reference time); FK model (restrict) | quantiles in order; target after reference; a scored row has its outcome; trigger refuses changing a prediction, changing a closed row, DELETE and TRUNCATE; partial index on open rows |
+
 ### AI analyst (phase 3)
 
 | Table | Purpose | Key | Notable constraints |
@@ -122,13 +129,13 @@ alembic downgrade -1          # roll back one revision
 alembic check                 # fail if models and migrations differ
 alembic revision --autogenerate -m "describe change"   # then review the generated file by hand
 ```
-Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0008`
+Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0009`
 (`0002` journal checks, `0003` backtest jobs, `0004` AI analyst, `0005` live signals and alerts, `0006` futures:
 market and side on signals, live strategies and journal trades; leverage and funding on journal trades; futures
 risk settings; `futures_symbols`; short backtest trades; `0007` Spot portfolio: three new tables, nothing else
 changed; its downgrade drops them with their data; `0008` futures data: `futures_candles`, `futures_metrics` and
 universe columns on `futures_symbols`, nothing else changed; its downgrade drops them, the candles are
-downloaded again).
+downloaded again; `0009` forecasts: `forecast_models` and `forecasts`, nothing else changed).
 
 On the VPS, migrations run only through `deploy/vps/migrate.sh` (backup and confirmation first; see
 DEPLOYMENT_GUIDE.md).

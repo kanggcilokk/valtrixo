@@ -1,4 +1,5 @@
-"""Dynamic scanning universe: the top-N eligible Binance Spot USDT pairs ranked by 24h quote volume."""
+"""Dynamic scanning universe: the top-N eligible Binance Spot USDT pairs ranked by 24h quote volume, plus the
+pairs of coins the owner holds (watched, but not ranked: they get no new BUY signals from being held)."""
 
 from __future__ import annotations
 
@@ -38,6 +39,7 @@ class UniverseParams:
     min_history_days: int
     excluded_base_assets: frozenset[str]
     excluded_symbols: frozenset[str]
+    held_symbols: frozenset[str] = frozenset()  # portfolio coins, always watched while they trade
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,13 +59,19 @@ class Candidate:
 @dataclass(slots=True)
 class UniverseSelection:
     selected: list[Candidate] = field(default_factory=list)  # ranked, rank 1 = most liquid
+    held: list[str] = field(default_factory=list)  # portfolio pairs outside the ranked selection
     excluded: dict[str, ExclusionReason] = field(default_factory=dict)
     weight_limit_per_minute: int | None = None
     market_symbols: list[SymbolInfo] = field(default_factory=list)  # every symbol quoted in the quote asset
 
     @property
-    def symbols(self) -> list[str]:
+    def ranked_symbols(self) -> list[str]:
         return [c.symbol for c in self.selected]
+
+    @property
+    def symbols(self) -> list[str]:
+        """Every pair to stream and store: the ranked selection, then held pairs outside it."""
+        return self.ranked_symbols + self.held
 
 
 def prefilter(
@@ -155,8 +163,22 @@ async def build_universe(
                 listed,
             )
         )
+    ranked_now = set(selection.ranked_symbols)
+    selection.held = sorted(
+        s.symbol
+        for s in selection.market_symbols
+        if s.symbol in params.held_symbols
+        and s.symbol not in ranked_now
+        and s.status == "TRADING"
+        and s.is_spot_trading_allowed
+    )
     log.info(
         "universe.built",
-        extra=ctx(selected=len(selection.selected), candidates=len(ranked), excluded=len(selection.excluded)),
+        extra=ctx(
+            selected=len(selection.selected),
+            held=len(selection.held),
+            candidates=len(ranked),
+            excluded=len(selection.excluded),
+        ),
     )
     return selection

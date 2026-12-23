@@ -23,7 +23,8 @@ keys, never places orders and never requests withdrawal permissions. Leverage is
 | 4e | Strategies grouped into short-term spot, futures and long-term spot, with three long-term daily strategies; updates no longer apply database migrations (review, backup and confirm with `migrate.sh`, rollback per release) | **Complete** ([DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md)) |
 | Step 1 | Spot portfolio from your own transactions: BUY, SELL, deposits and withdrawals, weighted average cost, realized and unrealized P/L, USDT balance, BNB fees, edits and reversals with an audit trail | **Complete** ([PORTFOLIO.md](docs/PORTFOLIO.md)) |
 | Step 2 | Separate USDT-M futures data: own universe, candles (15m to 1d), funding, basis and open interest; futures signals decided on futures data only | **Complete** ([SIGNAL_ENGINE.md](docs/SIGNAL_ENGINE.md)) |
-| Next | Market intelligence: multi-horizon forecasts tested against baselines, decision engine with Telegram, 14 days of paper trading, dashboard, hardening | Planned, one pull request per step |
+| Step 3a | Forecast baselines for 1H, 4H, 24H, 3D and 7D on Spot and futures, scored automatically; 50 Spot pairs plus every held coin | **Complete**, off until `FORECAST_ENABLED=true` ([FORECASTS.md](docs/FORECASTS.md)) |
+| Next | Market intelligence: trained forecast models that have to beat the baselines, decision engine with Telegram, 14 days of paper trading, dashboard, hardening | Planned, one pull request per step |
 | Later | One app with the Porto portfolio dashboard | Not scheduled |
 
 Why this order, and the verification for each phase: [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md).
