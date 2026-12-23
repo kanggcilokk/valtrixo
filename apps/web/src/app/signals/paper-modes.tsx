@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 
+import { Explain } from "@/components/Explain";
 import { Empty, ErrorNote } from "@/components/States";
 import { when } from "@/lib/format";
 import { EXIT_WORDS, MODE_NAMES, between, cadence, days, paperMarket, percent0, waitingNote } from "@/lib/paper";
@@ -74,6 +75,7 @@ function Running({ t, term }: { t: PaperTrade; term: PaperMode["term"] }) {
           {t.followed ? (t.market === "futures" ? "Catat posisi lagi" : "Catat pembelian lagi") : t.market === "futures" ? "Sudah buka posisi ini? Catat di Jurnal" : "Sudah beli karena sinyal ini? Catat di Portfolio"}
         </Link>
       </p>
+      <Explain subject={`signal:${t.id}`} label="Jelaskan sinyal ini pakai AI" />
     </article>
   );
 }

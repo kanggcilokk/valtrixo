@@ -3,11 +3,11 @@
 import { useState } from "react";
 
 import { Button, Field, Message } from "@/components/Form";
+import { useLiveData } from "@/components/LiveData";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorNote, Loading } from "@/components/States";
 import { apiSend } from "@/lib/send";
 import type { AIProvider, AISettings } from "@/lib/types";
-import { useApi } from "@/lib/useApi";
 
 export const AI_NAMES: Record<AIProvider, string> = { openai: "OpenAI", anthropic: "Claude (Anthropic)" };
 const PLACEHOLDER: Record<AIProvider, string> = { openai: "sk-...", anthropic: "sk-ant-..." };
@@ -199,12 +199,12 @@ function Preferences({ s, onSaved }: { s: AISettings; onSaved: () => void }) {
 }
 
 export function AISettingsView() {
-  const settings = useApi<AISettings>("ai/settings");
+  const settings = useLiveData().ai; // shared, so the Jelaskan buttons appear as soon as a key is saved
   const s = settings.data;
   return (
     <div className="max-w-3xl space-y-10">
       <PageHeader title="Koneksi AI">
-        <span>Key OpenAI atau Claude milikmu sendiri, untuk AI analyst dan pendapat AI di sinyal.</span>
+        <span>Key OpenAI atau Claude milikmu sendiri, untuk tombol Jelaskan, AI analyst dan pendapat AI di sinyal.</span>
       </PageHeader>
       {settings.error ? <ErrorNote message={settings.error} /> : null}
       {settings.loading && !s ? <Loading /> : null}
@@ -218,7 +218,8 @@ export function AISettingsView() {
           ) : (
             <p className="text-muted">
               Key dienkripsi di server kamu dan tidak pernah dikirim balik ke browser. Biaya pemakaian ditagih ke akun
-              AI kamu; batas harian di bawah membatasinya.
+              AI kamu; batas harian di bawah membatasinya. Tombol Jelaskan cuma mengirim saran mesin, harga dan
+              persentase. Jumlah koin dan saldomu tidak ikut dikirim.
             </p>
           )}
           {s.providers.map((p) => (

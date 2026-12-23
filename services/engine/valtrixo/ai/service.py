@@ -21,7 +21,14 @@ from valtrixo.core.logging import ctx
 from valtrixo.core.timeframes import MINUTE_MS, Timeframe, ms_to_datetime
 from valtrixo.db import repositories as repo
 from valtrixo.db import trading_repo as trepo
-from valtrixo.db.models import AIPrediction, AIProviderKey, AISettings, Asset, MarketCandleForming
+from valtrixo.db.models import (
+    AIExplanation,
+    AIPrediction,
+    AIProviderKey,
+    AISettings,
+    Asset,
+    MarketCandleForming,
+)
 from valtrixo.risk.sizing import CostModel, SymbolRules
 from valtrixo.signals.bars import Bars
 from valtrixo.signals.strategies import REQUIRED_TFS
@@ -119,8 +126,11 @@ async def decrypted_key(session: AsyncSession, settings: Settings, provider: Pro
 
 async def used_today(session: AsyncSession, now: datetime) -> int:
     start = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
-    q = select(func.count()).select_from(AIPrediction).where(AIPrediction.created_at >= start)
-    return int((await session.execute(q)).scalar_one())
+    used = 0
+    for table in (AIPrediction, AIExplanation):  # one limit for everything the provider bills
+        q = select(func.count()).select_from(table).where(table.created_at >= start)
+        used += int((await session.execute(q)).scalar_one())
+    return used
 
 
 # ---------------------------------------------------------------------------------------- analysis

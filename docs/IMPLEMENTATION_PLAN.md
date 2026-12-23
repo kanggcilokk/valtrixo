@@ -506,6 +506,21 @@ One page that answers "what do I have to do now", because the answer was spread 
 
 Database: no change. Rollback: install the previous release; nothing is stored by this step.
 
+## Step 5b: the AI as explainer — complete
+
+| Work | Where |
+| --- | --- |
+| Finished facts per subject, without quantities or balances | `valtrixo/ai/facts.py` |
+| The request, and the check that refuses numbers, promises and advice that are not in the facts | `valtrixo/ai/explain.py`, `POST /api/ai/explain` |
+| Table `ai_explanations`; one daily limit for everything the AI is asked | migration `0013` |
+| The button | `apps/web/src/components/Explain.tsx` |
+| A warning on the older AI analyst page that its levels are the AI's own | `apps/web/src/app/ai/ai-view.tsx` |
+
+Database: one new table. Rollback: `migrate.sh --rollback <commit>` drops it with its texts; no decision depends on them.
+
+Tested with a stand-in for the provider. The real models have not been asked yet: how often they pass the check has to
+show in use (`SELECT status, count(*) FROM ai_explanations GROUP BY status`).
+
 ## Later: one app with Porto (not scheduled)
 
 Signal history and indicators in Asset analysis, a watchlist, and integration with the Porto portfolio

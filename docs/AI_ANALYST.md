@@ -1,3 +1,31 @@
+# AI
+
+Two separate uses of the same key. **Jelaskan** puts a decision of the engine into plain words and decides nothing.
+**AI analyst** is an older experiment in which the AI proposes a trade itself; its levels do not come from Valtrixo's
+calculations and it has shown no profit, so the page says not to trade on it.
+
+## Jelaskan: the AI as explainer
+
+A button on the Ringkasan page, on every signal's card and on the advice for a coin in the portfolio. It appears once a
+key is saved (Pengaturan › AI). The AI gets a list of finished sentences (`ai/facts.py`): the decision, the mode's rules,
+the levels, what such trades did in the history test, the state of the market, and what is still missing before real
+money. How much of a coin is held, balances and the portfolio's value are never sent.
+
+What it writes is checked before it is shown (`ai/explain.py`):
+
+- every number has to be one of the numbers in those facts, also a number inside a word such as TP1;
+- no promise and no price prediction ("pasti untung", "akan naik"), unless it is denied in the same sentence;
+- no advice of its own ("sebaiknya ...").
+
+An answer that fails is asked for once more, with the reason, and is then thrown away; the page says so. The engine never
+reads an answer back, so an explanation cannot change a decision.
+
+What the check cannot see: a wrong reason in words without numbers, or a number written as a word. The engine's own
+reasons stand next to every explanation and are the ones that count.
+
+The same facts are explained only once: a second press returns the stored answer without a request. Every request counts
+for the daily limit, refused ones too, because the provider bills them. They are kept in `ai_explanations`.
+
 # AI analyst
 
 The AI analyst sends one pair's market data to **your own** OpenAI or Anthropic (Claude) account and asks for a

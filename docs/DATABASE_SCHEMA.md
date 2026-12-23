@@ -86,6 +86,7 @@ pair of the same name gets an `assets` row with `exchange_status = 'FUTURES_ONLY
 | `ai_provider_keys` | Your OpenAI / Anthropic key, AES-256-GCM encrypted, with the last four characters and the chosen model | PK `provider` | `provider IN ('openai','anthropic')` |
 | `ai_settings` | Default provider, answer language, daily request limit, answer length limit | PK `id = 1` (single row, seeded) | language `id`/`en`; limit 1–1000; tokens 256–32000 |
 | `ai_predictions` | Every AI request: model, pair, time of the newest candle sent, price, answer, rule checks, sizing, tokens, latency, error, hash of the data sent, and the forward outcome | `id`; optional FK asset (set null) | status `accepted/rejected/wait/error`; action `BUY/WAIT`; indexes on `created_at DESC` and `(outcome, status)` |
+| `ai_explanations` | Every request to explain a decision (AI_ANALYST.md): subject, digest of the facts sent, the answer that was shown or why it was refused, tokens | `id` | status `shown/rejected/error`; an answer only when shown; index `(subject, digest)` and `created_at` |
 
 Signal states: `WAIT → CANDIDATE → ACTIVE → TRIGGERED → TP1 → TP2 → TP3 → COMPLETED`, with terminal
 alternatives `STOPPED` and `EXPIRED`.
@@ -144,7 +145,7 @@ alembic downgrade -1          # roll back one revision
 alembic check                 # fail if models and migrations differ
 alembic revision --autogenerate -m "describe change"   # then review the generated file by hand
 ```
-Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0012`
+Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0013`
 (`0002` journal checks, `0003` backtest jobs, `0004` AI analyst, `0005` live signals and alerts, `0006` futures:
 market and side on signals, live strategies and journal trades; leverage and funding on journal trades; futures
 risk settings; `futures_symbols`; short backtest trades; `0007` Spot portfolio: three new tables, nothing else
@@ -155,7 +156,8 @@ five columns and two states on `signals`, one switch on `alert_settings`; its do
 were waiting or cancelled before an entry become EXPIRED; `0011` PAPER trades of the modes: `mode_trades` and
 `mode_state`, nothing else changed; its downgrade drops them with the PAPER results; `0012` the signal a trade
 follows: `mode_trade_id` on `portfolio_transactions` (BUY and SELL only) and `trading_journal`, both empty for existing
-rows; its downgrade drops the columns, so only the links are lost).
+rows; its downgrade drops the columns, so only the links are lost; `0013` `ai_explanations`,
+a new table, nothing else changed; its downgrade drops it with the texts).
 
 On the VPS, migrations run only through `deploy/vps/migrate.sh` (backup and confirmation first; see
 DEPLOYMENT_GUIDE.md).

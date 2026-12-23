@@ -52,6 +52,7 @@ const MUTATIONS: { method: string; path: RegExp; write: boolean; timeoutMs?: num
   { method: "DELETE", path: /^ai\/keys\/(openai|anthropic)$/, write: true },
   { method: "POST", path: /^ai\/keys\/(openai|anthropic)\/models$/, write: true, timeoutMs: 30_000 },
   { method: "POST", path: /^ai\/analyze$/, write: true, timeoutMs: 150_000 },
+  { method: "POST", path: /^ai\/explain$/, write: true, timeoutMs: 260_000 }, // it may ask twice
   { method: "PUT", path: /^live\/strategies\/[a-z0-9_]{1,40}$/, write: true },
   { method: "PUT", path: /^alerts\/telegram$/, write: true, timeoutMs: 25_000 },
   { method: "DELETE", path: /^alerts\/telegram$/, write: true },

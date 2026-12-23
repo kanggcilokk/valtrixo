@@ -79,6 +79,7 @@ Base URL: the `valtrixo-api` service (locally `http://localhost:8000`). Interact
 | DELETE | `/api/ai/keys/{provider}` | write | Remove a saved key |
 | POST | `/api/ai/keys/{provider}/models` | write | Check the saved key by listing its models |
 | POST | `/api/ai/analyze` | write | Ask the AI about one pair; returns the checked prediction |
+| POST | `/api/ai/explain` | write | One decision in plain words. `subject` is `today`, `signal:<PAPER trade id>` or `held:<market>:<symbol>:<ref_id>`. Returns `short`, `why`, `watch` and `cached`; 404 when the subject is gone, 422 without a key, 429 at the daily limit, 502 when the provider fails or its answer holds a number, promise or advice that is not in the engine's data |
 | GET | `/api/ai/predictions` | read | Prediction log and per-model track record |
 | GET | `/api/ai/predictions/{id}` | read | One prediction |
 | GET | `/api/signals` | read | Live signals (`status=open|closed|all`, `limit` ≤ 500) and results per strategy |

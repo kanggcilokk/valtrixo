@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { Button, Message } from "@/components/Form";
+import { useLiveData } from "@/components/LiveData";
 import { PageHeader } from "@/components/PageHeader";
 import { Empty, ErrorNote, Loading } from "@/components/States";
 import { price, when } from "@/lib/format";
@@ -333,7 +334,7 @@ function History({ list, onPick }: { list: AIPrediction[]; onPick: (p: AIPredict
 }
 
 export function AIView() {
-  const settings = useApi<AISettings>("ai/settings");
+  const settings = useLiveData().ai;
   const history = useApi<AIPredictionList>("ai/predictions?limit=100", 60_000);
   const [current, setCurrent] = useState<AIPrediction | null>(null);
   const s = settings.data;
@@ -348,6 +349,13 @@ export function AIView() {
           </Link>
         </span>
       </PageHeader>
+      <p className="max-w-prose border-l-2 border-brass py-1 pl-4">
+        Halaman ini eksperimen lama: entry, stop dan target di sini usulan AI, bukan hitungan mesin Valtrixo, dan belum terbukti untung. Jangan dipakai buat trading. Sinyal dari mesin ada di{" "}
+        <Link href="/signals" className="underline decoration-faint underline-offset-4 hover:decoration-paper">
+          Trading › Sinyal
+        </Link>
+        .
+      </p>
 
       {settings.error ? <ErrorNote message={settings.error} /> : null}
       {settings.loading && !s ? <Loading /> : null}
