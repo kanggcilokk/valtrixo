@@ -6,9 +6,10 @@ import { useState } from "react";
 import { Button, Field, isDecimal, Message } from "@/components/Form";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorNote, Loading } from "@/components/States";
+import { choices, firstStop, signalLine, signalName } from "@/lib/follow";
 import { price, usdt, when } from "@/lib/format";
 import { apiSend } from "@/lib/send";
-import type { Asset, JournalEntry, JournalList, JournalStats, Market, Side } from "@/lib/types";
+import type { Asset, JournalEntry, JournalList, JournalStats, Linkable, Market, Side } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 
 /** datetime-local value (browser local time) for "now". */
@@ -81,19 +82,22 @@ interface Draft {
   closed: boolean;
   exit_time: string;
   exit_price: string;
+  signal: string; // id of the signal it follows, or ""
 }
 
-function AddTrade({ assets, isPaper, onDone }: { assets: Asset[]; isPaper: boolean; onDone: () => void }) {
+function AddTrade({ assets, signals, isPaper, onDone }: { assets: Asset[]; signals: Linkable[]; isPaper: boolean; onDone: () => void }) {
   const params = useSearchParams();
+  const from = signals.find((s) => String(s.id) === params.get("sinyal"));
   const [draft, setDraft] = useState<Draft>(() => ({
-    symbol: params.get("symbol") ?? assets[0]?.symbol ?? "",
-    market: params.get("market") === "futures" ? "futures" : "spot",
-    side: params.get("side") === "short" ? "short" : "long",
-    leverage: params.get("leverage") ?? "",
+    signal: from ? String(from.id) : "",
+    symbol: from?.symbol ?? params.get("symbol") ?? assets[0]?.symbol ?? "",
+    market: from || params.get("market") === "futures" ? "futures" : "spot",
+    side: (from?.side ?? params.get("side")) === "short" ? "short" : "long",
+    leverage: from ? "1" : (params.get("leverage") ?? ""),
     entry_time: localNow(),
     entry_price: params.get("entry") ?? "",
     quantity: params.get("qty") ?? "",
-    stop_loss: params.get("stop") ?? "",
+    stop_loss: (from ? firstStop(from) : params.get("stop")) ?? "",
     take_profit: params.get("tp") ?? "",
     fees: "0",
     setup: params.get("setup") ?? "",
@@ -104,6 +108,8 @@ function AddTrade({ assets, isPaper, onDone }: { assets: Asset[]; isPaper: boole
   }));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const offered = isPaper || draft.market !== "futures" ? [] : choices(signals, { symbol: draft.symbol, side: draft.side });
+  const link = offered.find((s) => String(s.id) === draft.signal)?.id ?? null;
   const signalId = /^\d+$/.test(params.get("signal") ?? "") ? Number(params.get("signal")) : null;
   const set = (k: keyof Draft) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
     setDraft((d) => ({ ...d, [k]: e.target.type === "checkbox" ? (e.target as HTMLInputElement).checked : e.target.value }));
@@ -128,6 +134,7 @@ function AddTrade({ assets, isPaper, onDone }: { assets: Asset[]; isPaper: boole
         symbol: draft.symbol,
         is_paper: isPaper,
         signal_id: signalId,
+        mode_trade_id: link,
         market: draft.market,
         side: draft.market === "futures" ? draft.side : "long",
         leverage: draft.market === "futures" && draft.leverage.trim() ? Number(draft.leverage) : null,
@@ -196,9 +203,25 @@ function AddTrade({ assets, isPaper, onDone }: { assets: Asset[]; isPaper: boole
         <Field label="Jumlah" inputMode="decimal" value={draft.quantity} onChange={set("quantity")} />
         <Field label="Stop loss" inputMode="decimal" value={draft.stop_loss} onChange={set("stop_loss")}
           hint={draft.market === "futures" && draft.side === "short" ? "Di atas entry untuk short" : "Perlu untuk mengukur trade dalam R"} />
-        <Field label="Take profit" inputMode="decimal" value={draft.take_profit} onChange={set("take_profit")} />
+        <Field label="Take profit" inputMode="decimal" value={draft.take_profit} onChange={set("take_profit")}
+          hint={link !== null ? "Kosongkan kalau ikut sinyal: TP1 cuma menutup sebagian" : undefined} />
         <Field label="Fee dibayar" suffix="USDT" inputMode="decimal" value={draft.fees} onChange={set("fees")} />
         <Field label="Setup" placeholder="mis. breakout 4H retest" maxLength={80} value={draft.setup} onChange={set("setup")} />
+        {offered.length ? (
+          <label className="block sm:col-span-2 lg:col-span-4">
+            <span className="block text-muted">Ikut sinyal?</span>
+            <select value={link === null ? "" : String(link)} onChange={set("signal")}
+              className="mt-1 w-full rounded-sm border border-rule-strong bg-panel px-2 py-1.5 text-paper">
+              <option value="">Bukan dari sinyal</option>
+              {offered.map((s) => (
+                <option key={s.id} value={s.id}>{signalLine(s)}</option>
+              ))}
+            </select>
+            <span className="mt-1 block text-xs text-faint">
+              Kalau dipilih, saran TUTUP-nya ikut aturan sinyal itu, dihitung dari harga dan waktu entry-mu. Stop dan target yang kamu isi di atas tetap dihitung juga.
+            </span>
+          </label>
+        ) : null}
         <label className="block sm:col-span-2 lg:col-span-4">
           <span className="block text-muted">Catatan</span>
           <textarea value={draft.notes} onChange={set("notes")} rows={2} maxLength={4000}
@@ -273,10 +296,11 @@ export function JournalView() {
   const router = useRouter();
   const pathname = usePathname();
   const [isPaper, setIsPaper] = useState(params.get("paper") === "1");
-  const [adding, setAdding] = useState(params.has("entry"));
+  const [adding, setAdding] = useState(params.has("entry") || params.has("sinyal"));
   const [closing, setClosing] = useState<number | null>(null);
   const journal = useApi<JournalList>(`journal?is_paper=${isPaper}`);
   const assets = useApi<Asset[]>("market/assets?universe_only=true");
+  const linkable = useApi<Linkable[]>(adding ? "decisions/linkable?market=futures" : null);
 
   const remove = async (e: JournalEntry) => {
     if (!window.confirm(`Hapus trade ${e.symbol} dari ${when(e.entry_time)}? Tidak bisa dibatalkan.`)) return;
@@ -306,9 +330,10 @@ export function JournalView() {
       </PageHeader>
 
       {journal.error ? <ErrorNote message={journal.error} /> : null}
-      {adding && assets.data ? (
+      {adding && assets.data && (linkable.data || linkable.error) ? (
         <AddTrade
           assets={assets.data}
+          signals={linkable.data ?? []}
           isPaper={isPaper}
           onDone={() => {
             setAdding(false);
@@ -371,7 +396,10 @@ export function JournalView() {
                       <td className={`r num ${pnl.tone}`}>{pnl.text}</td>
                       <td className={`r num ${signed(e.r_multiple).tone}`}>{e.r_multiple ?? "—"}</td>
                       <td className="r num text-muted">{e.holding_hours ? `${e.holding_hours} jam` : "—"}</td>
-                      <td className="max-w-48 truncate text-muted" title={e.notes ?? undefined}>{e.setup ?? ""}</td>
+                      <td className="max-w-48 truncate text-muted" title={e.notes ?? undefined}>
+          {e.setup ?? ""}
+          {e.follows ? <span className="block text-xs">ikut sinyal {signalName(e.follows)}</span> : null}
+        </td>
                       <td className="r">
                         <button type="button" onClick={() => remove(e)} className="text-faint hover:text-down">Hapus</button>
                       </td>
@@ -403,7 +431,10 @@ function FragmentRows({ entry: e, closing, onClose, onDone, onDelete }: {
         </td>
         <td className={`r num ${e.stop_loss ? "" : "text-brass"}`}>{e.stop_loss ? price(e.stop_loss) : "tidak ada"}</td>
         <td className="r num text-muted">{e.initial_risk ? usdt(e.initial_risk) : "—"}</td>
-        <td className="max-w-48 truncate text-muted" title={e.notes ?? undefined}>{e.setup ?? ""}</td>
+        <td className="max-w-48 truncate text-muted" title={e.notes ?? undefined}>
+          {e.setup ?? ""}
+          {e.follows ? <span className="block text-xs">ikut sinyal {signalName(e.follows)}</span> : null}
+        </td>
         <td className="r whitespace-nowrap">
           <button type="button" onClick={onClose} className="mr-4 hover:underline">Tutup</button>
           <button type="button" onClick={onDelete} className="text-faint hover:text-down">Hapus</button>

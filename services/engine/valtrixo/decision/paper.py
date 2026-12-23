@@ -27,6 +27,7 @@ from valtrixo.decision import records as rec
 from valtrixo.decision import rules as dr
 from valtrixo.forecast.features import Funding
 from valtrixo.signals.bars import Bars
+from valtrixo.signals.exits import ExitPlan
 
 State = Literal["waiting", "open", "closed", "missed"]
 GONE_MS = 3 * DAY_MS  # no candles for this long: the coin has stopped trading
@@ -86,18 +87,47 @@ def follow_days(
         if n and int(b.open_time[-1]) + rec.M15 >= until:
             return Trade("missed", reason="zone", stop=out.stop, targets=out.targets)
         return out
-    entry = entry_price(o, costs, side)
+    held = _hold(
+        b, j, plan, signal_ms, int(b.open_time[j]), o, entry_price(o, costs, side), atr, costs, side, funding
+    )
+    return held or Trade("missed", reason="invalid", stop=out.stop, targets=out.targets)
+
+
+def follow_own(
+    b: Bars, key: str, entry_ms: int, entry: float, atr: float, costs: ExecutionRules, side: int = 1
+) -> Trade | None:
+    """The owner's own position with the exits of a short-term trade, from the time and price they entered at.
+    The candle in which they bought is left out: its low may be from before. None when no stop fits."""
+    first = int(np.searchsorted(b.open_time, entry_ms))
+    return _hold(b, first, dr.plan_for(key), entry_ms, entry_ms, entry, entry, atr, costs, side, None)
+
+
+def _hold(
+    b: Bars,
+    j: int,
+    plan: ExitPlan,
+    signal_ms: int,
+    t0: int,
+    ref: float,
+    entry: float,
+    atr: float,
+    costs: ExecutionRules,
+    side: int,
+    funding: Funding | None,
+) -> Trade | None:
+    """From the entry at ``t0`` over the candles from ``j`` on to the exit, or as far as they go."""
+    n = len(b)
     filled = plan.levels(entry, atr=atr, structure_stop=None, side=side)
     if filled is None:
-        return Trade("missed", reason="invalid", stop=out.stop, targets=out.targets)
+        return None
     stop, targets = filled
-    t0 = int(b.open_time[j])
+    out = Trade("open", t0, entry, stop, abs(entry - stop) / entry, list(targets))
     loss = abs(entry - stop) + (costs.fee + costs.market_cost) * (entry + stop)
     p = open_position(
         symbol="",
         signal_time=signal_ms - rec.M15,
         time=t0,
-        ref_open=o,
+        ref_open=ref,
         entry=entry,
         stop=stop,
         targets=targets,
@@ -109,8 +139,6 @@ def follow_days(
         atr=atr,
     )
     value = entry / loss
-    out.state, out.entry_ms, out.entry = "open", t0, entry
-    out.stop_distance, out.targets = abs(entry - stop) / entry, list(targets)
     f = int(np.searchsorted(funding.time, t0, side="right")) if funding is not None else 0
     for k in range(j, n):
         t = int(b.open_time[k])
@@ -201,6 +229,32 @@ def follow_weeks(
             return close(min(stop, float(today.open[i])), int(today.open_time[i]) + rec.M15, "stop")
         out.result = value(float(today.close[i]))
     return out
+
+
+def follow_own_weeks(
+    d1: Bars, m15: Bars, entry_ms: int, entry: float, atr: float, market: mo.Market, costs: ExecutionRules
+) -> Trade:
+    """The owner's own position with the exits of a long-term trade. Of the day they bought only what came
+    after the purchase counts: from the 15m candles, or nothing when those are gone already."""
+    day = entry_ms // DAY_MS * DAY_MS
+    after = (m15.open_time >= entry_ms) & (m15.open_time < day + DAY_MS)
+    j = int(np.searchsorted(d1.open_time, day))
+    if j < len(d1) and int(d1.open_time[j]) == day:
+        o, low = d1.open.copy(), d1.low.copy()
+        o[j], low[j] = entry, min(entry, float(m15.low[after].min()) if after.any() else entry)
+        d1 = Bars(d1.timeframe, d1.open_time, o, d1.high, low, d1.close, d1.volume)
+    newest = int(d1.open_time[-1]) + DAY_MS if len(d1) else 0
+    keep = m15.open_time >= max(entry_ms, newest)
+    today = Bars(
+        m15.timeframe,
+        m15.open_time[keep],
+        m15.open[keep],
+        m15.high[keep],
+        m15.low[keep],
+        m15.close[keep],
+        m15.volume[keep],
+    )
+    return follow_weeks(d1, today, day, entry_ms, atr, market, costs, (entry_ms, entry))
 
 
 def stopped_trading(t: Trade, last_price: float, last_ms: int, now_ms: int) -> Trade:

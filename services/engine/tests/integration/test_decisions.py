@@ -35,6 +35,7 @@ from valtrixo.db.models import (
     AssetDecision,
     DecisionEvent,
     FuturesSymbol,
+    ModeTrade,
     NotificationLog,
     PortfolioTransaction,
     SetupRecord,
@@ -519,6 +520,43 @@ def buy(world: World, quantity: str, price: float, days_ago: float, **kw: Any) -
         "executed_at": ms_to_datetime(world.now) - timedelta(days=days_ago),
     }
     return PortfolioTransaction(**(values | kw))
+
+
+async def test_the_general_advice_is_only_for_what_follows_no_signal(world: World) -> None:
+    at = ms_to_datetime(world.now) - timedelta(hours=6)
+    signal = ModeTrade(
+        mode="spot_hours",
+        version=mo.MODES_VERSION,
+        market="spot",
+        symbol="ETHUSDT",
+        side="long",
+        state="open",
+        taken=True,
+        signal_at=at,
+        first_at=at,
+        price=world.price(),
+        atr=world.price() * 0.05,
+        value=0.1,
+        share=0.1,
+        stop_distance=0.1,
+    )
+    async with world.sessions() as s, s.begin():
+        s.add(signal)
+        await s.flush()
+        s.add(buy(world, "2", world.price() * 0.9, 20))
+        s.add(buy(world, "1", world.price(), 0.1, mode_trade_id=signal.id))
+        link = signal.id
+    await world.engine.process(world.last)
+    held = {d.ref_id: d for d in await world.rows(AssetDecision) if d.kind == "holding"}
+    assert set(held) == {0, link}
+    assert held[0].details["quantity"] == "2" and "stage" not in held[0].details
+    assert held[link].details["quantity"] == "1" and held[link].details["stage"] == "open"
+    # all that is left belongs to the signal: the general advice stops, that of the signal goes on
+    async with world.sessions() as s, s.begin():
+        s.add(buy(world, "2", world.price(), 0.01, kind="SELL"))
+    await world.step()
+    held = {d.ref_id: d for d in await world.rows(AssetDecision) if d.kind == "holding"}
+    assert set(held) == {link}
 
 
 async def test_held_coins_get_hold_then_sell_and_the_portfolio_is_never_touched(world: World) -> None:

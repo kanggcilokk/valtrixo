@@ -293,6 +293,8 @@ class JournalEntryIn(BaseModel):
     setup: Annotated[str | None, Field(max_length=80)] = None
     notes: Annotated[str | None, Field(max_length=4000)] = None
     tags: Annotated[list[Annotated[str, Field(min_length=1, max_length=30)]], Field(max_length=10)] = []
+    # the PAPER trade of a trading mode that this real trade follows, if any
+    mode_trade_id: Annotated[int | None, Field(ge=1)] = None
 
 
 class JournalEntryPatch(BaseModel):
@@ -327,6 +329,8 @@ class JournalEntryOut(BaseModel):
     status: Literal["open", "closed"]
     is_paper: bool
     signal_id: int | None = None
+    mode_trade_id: int | None = None
+    follows: str | None = None  # the mode of that signal, e.g. "futures_hours_long"
     market: Literal["spot", "futures"] = "spot"
     side: Literal["long", "short"] = "long"
     leverage: int | None = None

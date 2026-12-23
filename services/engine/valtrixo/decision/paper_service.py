@@ -115,11 +115,13 @@ class ModesPaper:
         self.settings = settings
         self.engine = engine
         self._days_of: dict[tuple[str, str], Bars] = {}  # daily candles read in this step
+        self._followed: Container[int] = ()  # trades the owner holds themselves
 
     async def run(self, session: AsyncSession, run: _Run) -> None:
         summary: dict[str, Any] = {}
         run.summary["modes"] = summary
         self._days_of.clear()
+        self._followed = await mrepo.followed(session)
         reports = await mrepo.passed_reports(session, mo.MODES_VERSION)
         states = await mrepo.states(session)
         for m in selected():
@@ -308,8 +310,8 @@ class ModesPaper:
         await session.flush()
         if t.state in ("closed", "missed"):
             run.summary["closed"] += 1
-        if not t.taken:
-            return
+        if not t.taken or t.id in self._followed:
+            return  # the owner's own position gets its own messages, from their entry (decision/linked.py)
 
         async def tell(step: str, body: str) -> None:
             await drepo.queue_message(

@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
+from datetime import datetime
 
 from sqlalchemy import desc, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from valtrixo.db.models import Asset, ModeState, ModeTrade, SetupRecord
+from valtrixo.db import portfolio_repo as prepo
+from valtrixo.db.models import Asset, ModeState, ModeTrade, SetupRecord, TradingJournal
 
 RUNNING = ("waiting", "open")
 
@@ -62,6 +64,42 @@ async def trades(session: AsyncSession, version: str, modes: Sequence[str]) -> l
         .order_by(ModeTrade.signal_at, ModeTrade.id)
     )
     return list((await session.execute(q)).scalars())
+
+
+async def by_id(session: AsyncSession, ids: Collection[int]) -> dict[int, ModeTrade]:
+    if not ids:
+        return {}
+    q = select(ModeTrade).where(ModeTrade.id.in_(ids))
+    return {t.id: t for t in (await session.execute(q)).scalars()}
+
+
+async def recent(session: AsyncSession, version: str, market: str, since: datetime) -> list[ModeTrade]:
+    """Signals that were sent, newest first."""
+    q = (
+        select(ModeTrade)
+        .where(ModeTrade.version == version, ModeTrade.market == market, ModeTrade.taken)
+        .where(ModeTrade.signal_at >= since)
+        .order_by(desc(ModeTrade.signal_at), ModeTrade.symbol)
+    )
+    return list((await session.execute(q)).scalars())
+
+
+async def followed(session: AsyncSession) -> dict[int, float]:
+    """PAPER trades the owner holds something of right now, with the quantity: Spot from the portfolio,
+    futures from the journal. A coin the owner no longer tracks is left out, because it gets no advice."""
+    out: dict[int, float] = {}
+    tracked = await prepo.assets(session)
+    for asset, coin in (await prepo.coins(session)).items():
+        if asset in tracked and not tracked[asset].tracked:
+            continue
+        out |= {lot.trade_id: float(lot.left) for lot in coin.open_lots}
+    q = select(TradingJournal.mode_trade_id, TradingJournal.quantity).where(
+        TradingJournal.mode_trade_id.is_not(None), TradingJournal.exit_time.is_(None)
+    )
+    for trade_id, quantity in (await session.execute(q)).all():
+        assert trade_id is not None
+        out[trade_id] = out.get(trade_id, 0.0) + float(quantity)
+    return out
 
 
 async def running_symbols(session: AsyncSession, market: str) -> list[str]:

@@ -69,6 +69,20 @@ a warning. No exchange key is used.
 A coin can be switched to *not tracked*. Its holding and history stay, but it gets no personal HOLD or SELL
 advice. The owner can keep a reason for holding it and an optional invalidation price.
 
+## Bought because of a signal
+
+A BUY can name the signal it follows ("Beli karena sinyal?", or the link on the signal's card). That part of the coin
+then gets its own advice, by the signal's own exits worked out from the price and time that were recorded
+(DECISION_ENGINE.md, "Positions that follow a signal"). The rest of the coin keeps the general advice, and a coin can
+have both at the same time.
+
+A SELL can name the signal too, and never more than is left of it. A SELL that names nothing takes the part that
+follows no signal first, then the oldest signals. The weighted average cost, the fees and the profit do not change:
+the link only decides which advice a part gets (`portfolio/lots.py`). It can be added, changed or removed later by
+editing the transaction, and the audit history shows it.
+
+The list offers the signals of the last 14 days, and older ones of which something is left.
+
 ## Limits
 
 - DEPOSIT and WITHDRAW are for USDT only. A coin moved in from another wallet is recorded as a BUY at its cost.
@@ -81,3 +95,6 @@ advice. The owner can keep a reason for holding it and an optional invalidation 
 The step added migration `0007` (three tables, nothing else changed). `migrate.sh --rollback <commit before this
 step>` backs up the database, drops the three tables with their data and installs the earlier release; the
 backup keeps the transactions.
+
+The link to a signal came later, with migration `0012` (one empty column on `portfolio_transactions` and one on
+`trading_journal`). Undoing only that one keeps every transaction and loses the links.

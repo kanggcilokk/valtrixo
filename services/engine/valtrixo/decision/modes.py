@@ -796,6 +796,16 @@ def with_older(r: dict[str, Any], older: dict[str, Any] | None) -> dict[str, Any
     return out | {"checks": checks, "verdict": verdict}
 
 
+def term_of(key: str) -> str:
+    """ "days" or "weeks", also for a mode that no longer exists."""
+    return next((m.term for m in MODES if m.key == key), "weeks" if "weeks" in key else "days")
+
+
+def strategy_of(key: str) -> str:
+    """The strategy whose exits a days mode uses."""
+    return next((m.strategies[0] for m in MODES if m.key == key and m.strategies), DAILY_TREND[0])
+
+
 def row_key(mode: Mode) -> str:
     return f"mode:{mode.key}"
 

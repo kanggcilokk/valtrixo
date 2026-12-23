@@ -138,6 +138,29 @@ filled; closing the trade in the journal, or entering another stop, ends the adv
 judged with 2.5 × the 4H ATR at its entry, and says so. Contracts with an open position keep their candles
 even outside the universe.
 
+## Positions that follow a signal
+
+The two sections above know nothing of signals: their line is wider and never ends, so a trade of one week would be
+HOLD long after the signal's own rules had sold it. Since step 4j a purchase in the portfolio and a futures trade in
+the journal can name the PAPER signal they follow, and are then judged with the exits of the history test
+(TRADING_MODES.md), starting from the owner's own entry (`decision/linked.py`, `paper.follow_own`):
+
+- Stop, targets and the time limit come from the recorded price and time and the signal's ATR. The candle in which the
+  purchase was made is left out, because its low may be from before it.
+- Short term: PARTIAL_SELL for each target reached, until a SELL of that part is recorded; FULL_SELL (futures: CLOSE) at
+  the stop, the trailing stop or after seven days. Long term: FULL_SELL at the stop, when the trend breaks at a daily
+  close, or when BTC falls below its 200-day average.
+- An invalidation price, and the stop, target and liquidation of a journal trade, count as well.
+- Futures positions are closed in one go in the journal, so a target is told but the advice stays HOLD.
+- If no stop fits the entry (it is too far from the signal), only the owner's own limits and the time limit are left.
+
+One message when the position is first seen, with the orders to place, one per target and one at the end. The PAPER
+follow-up messages of that signal are not sent as long as something of it is held, so an event is told once, about the
+owner's own position. `asset_decisions.ref_id` is the signal's id for a part of a coin and 0 for the rest.
+
+Nothing is bought, sold or recorded by this. Results of real trades stay in the portfolio and the journal and never
+count for the PAPER results.
+
 ## Messages
 
 Written to `notification_log` in the same transaction as the change, then sent. Each has a unique fingerprint, so a
@@ -149,6 +172,7 @@ can). A failed send is retried up to six times over half an hour; a new signal o
 | New signal, labelled PAPER, with zone, validity, stop, targets, size, score, record and risks | Sinyal baru |
 | Entry, targets, exit, signal cancelled or expired | Entry, target tercapai, exit dan sinyal batal |
 | SELL or CLOSE advice, at most once a day per decision (HOLD is sent only when it replaces such advice); a proven forecast turning on an open signal, at most every four hours; one health warning per six hours when most pairs had no new data for two hours | Aset dan posisimu |
+| A position that follows a signal: recorded, target reached, sell or close | Aset dan posisimu |
 
 Since step 4h the first two rows, and the forecast that turns on an open signal, are written to the log but not sent:
 the history test of engine v1.0 lost money, and next to the signals of the trading modes
@@ -181,4 +205,5 @@ the machine works as designed, not that it makes money.
 2. **Previous release:** `migrate.sh --rollback <commit>` undoes migration `0010`: the tables `setup_records`,
    `asset_decisions`, `decision_events` and `notification_log` are dropped with their data, engine signals become
    ordinary signals, and those waiting or cancelled before an entry become EXPIRED. Nothing from earlier steps is
-   touched. A backup is taken first.
+   touched. A backup is taken first. Undoing only `0012` removes the links to signals; those positions get the general
+   advice again.

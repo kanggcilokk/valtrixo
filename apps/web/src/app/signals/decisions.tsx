@@ -6,6 +6,7 @@ import { useState } from "react";
 import { MarketSwitch, type Market } from "@/components/MarketSwitch";
 import { Empty } from "@/components/States";
 import { DECISION_LABEL, decisionTone, needsAction, sellQuantity } from "@/lib/decisions";
+import { followed } from "@/lib/follow";
 import { when } from "@/lib/format";
 import type { Decision, DecisionList, RecordsResponse, ScoreCard } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
@@ -47,9 +48,10 @@ export function EngineNote({ d }: { d: DecisionList }) {
 
 function subject(d: Decision): { coin: string; href: string; where: string } {
   const coin = d.symbol.replace(/USDT$/, "");
-  if (d.kind === "holding") return { coin, href: `/portfolio?asset=${coin}`, where: "Portfolio Spot" };
+  const signal = followed(d);
+  if (d.kind === "holding") return { coin, href: `/portfolio?asset=${coin}`, where: signal ? `Spot, ${signal}` : "Portfolio Spot" };
   const side = d.details.side === "short" ? "short" : "long";
-  return { coin, href: "/journal", where: `Posisi ${side}${d.details.leverage ? ` ${d.details.leverage}x` : ""}` };
+  return { coin, href: "/journal", where: `Posisi ${side}${d.details.leverage ? ` ${d.details.leverage}x` : ""}${signal ? `, ${signal}` : ""}` };
 }
 
 /** SELL or CLOSE: everything at once, because there is something to do. */
@@ -87,7 +89,7 @@ function ActRow({ d }: { d: Decision }) {
 /** HOLD: one line, with the price at which that changes. */
 function HoldRow({ d }: { d: Decision }) {
   const { coin, href, where } = subject(d);
-  const line = d.details.line;
+  const line = d.details.line ?? d.details.stop;
   const away = line != null && d.price ? (line / Number(d.price) - 1) * 100 : null;
   return (
     <tr>
@@ -104,6 +106,7 @@ function HoldRow({ d }: { d: Decision }) {
         {away != null ? <span className="block text-xs text-muted">{`${away > 0 ? "+" : ""}${away.toFixed(1)}%`}</span> : null}
       </td>
       <td className="min-w-64 !whitespace-normal text-xs text-brass">
+        {d.details.mode ? <span className="text-muted">{d.reasons.slice(1).join(" ")} </span> : null}
         {d.risks.join(" ")}
         {d.late ? ` Datanya telat, dari ${when(d.data_as_of)}.` : ""}
       </td>

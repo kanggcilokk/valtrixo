@@ -7,12 +7,14 @@ import { Button, Field, Message } from "@/components/Form";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorNote, Loading } from "@/components/States";
 import { DECISION_LABEL, decisionTone, needsAction, sellQuantity } from "@/lib/decisions";
+import { byCoin, followed, signalName } from "@/lib/follow";
 import { avgPrice, day, price, usdt, when } from "@/lib/format";
 import { apiSend } from "@/lib/send";
 import type {
   Decision,
   DecisionEvent,
   DecisionList,
+  Linkable,
   PortfolioAssetDetail,
   PortfolioAudit,
   PortfolioHolding,
@@ -67,25 +69,34 @@ function Summary({ o }: { o: PortfolioOverview }) {
   );
 }
 
-type Advice = Record<string, Decision>;
+type Advice = Record<string, Decision[]>;
 
 /** The advice for one coin with its reasons, the quantity it is about, and how it changed. */
-function CoinDecision({ d }: { d: Decision }) {
+function CoinDecision({ d, alone }: { d: Decision; alone: boolean }) {
   const past = useApi<DecisionEvent[]>(`decisions/${d.symbol}/history?market=spot&limit=50`, 120_000);
-  const events = (past.data ?? []).filter((e) => e.kind === "holding").slice(0, 8);
+  const events = (past.data ?? []).filter((e) => e.kind === "holding" && e.ref_id === d.ref_id).slice(0, 8);
   const sell = sellQuantity(d);
   const coin = d.symbol.replace(/USDT$/, "");
   return (
     <div className={`mt-4 border-l-2 pl-4 ${needsAction(d) ? "border-brass" : "border-rule-strong"}`}>
       <p>
         <span className={`font-medium ${decisionTone(d.decision)}`}>{DECISION_LABEL[d.decision]}</span>{" "}
+        {followed(d) ? (
+          <span className="text-muted">
+            {price(d.details.quantity)} {coin} yang {followed(d)},{" "}
+          </span>
+        ) : !alone && d.details.quantity ? (
+          <span className="text-muted">
+            {price(d.details.quantity)} {coin} sisanya,{" "}
+          </span>
+        ) : null}
         <span className="num text-muted">sejak {when(d.since)}</span>
       </p>
       <p className="mt-1 max-w-prose">{d.reasons.join(" ")}</p>
       {sell ? (
         <p className="mt-1">
           Saran jual {Math.round((d.details.sell_pct ?? 0) * 100)}% dari {price(d.details.quantity)} {coin} = <span className="num">{sell}</span> {coin}. Setelah
-          kamu jual di Binance, catat SELL-nya di sini.
+          kamu jual di Binance, catat SELL-nya di sini{followed(d) ? " dan pilih sinyalnya" : ""}.
         </p>
       ) : null}
       {d.risks.length ? <p className="mt-1 max-w-prose text-brass">{d.risks.join(" ")}</p> : null}
@@ -137,9 +148,14 @@ function Holdings({ rows, advice, onOpen }: { rows: PortfolioHolding[]; advice: 
                   {!h.tracked ? <span className="block text-xs text-faint">tidak dipantau</span> : null}
                 </td>
                 {advice ? (
-                  <td title={advice[h.asset]?.reasons.join(" ")}>
+                  <td>
                     {advice[h.asset] ? (
-                      <span className={decisionTone(advice[h.asset].decision)}>{DECISION_LABEL[advice[h.asset].decision]}</span>
+                      advice[h.asset].map((d) => (
+                        <span key={d.ref_id} className="block" title={d.reasons.join(" ")}>
+                          <span className={decisionTone(d.decision)}>{DECISION_LABEL[d.decision]}</span>
+                          {d.details.mode ? <span className="text-xs text-muted"> {signalName(d.details.mode)}</span> : null}
+                        </span>
+                      ))
                     ) : (
                       <span className="text-faint">{h.tracked ? "belum ada" : "—"}</span>
                     )}
@@ -187,11 +203,13 @@ const FIELD_LABEL: Record<string, string> = {
   fee_usdt_source: "sumber nilai fee",
   executed_at: "waktu",
   note: "catatan",
+  mode_trade_id: "sinyal yang diikuti",
 };
 
 function shown(field: string, v: string | null | undefined): string {
   if (v == null || v === "") return "kosong";
   if (field === "executed_at") return when(v);
+  if (field === "mode_trade_id") return `#${v}`;
   if (/^-?\d+(\.\d+)?$/.test(v)) return price(v);
   return v;
 }
@@ -263,6 +281,7 @@ function Transactions({
                   <td className="whitespace-nowrap">
                     <span className={KIND_TONE[t.kind]}>{KIND_LABEL[t.kind]}</span> {t.kind === "BUY" || t.kind === "SELL" ? t.asset : ""}
                     {reversed ? <span className="block text-xs text-faint">dibatalkan</span> : null}
+                    {t.follows ? <span className="block text-xs text-muted">ikut sinyal {signalName(t.follows)}</span> : null}
                   </td>
                   <td className="r num">{price(t.quantity)}</td>
                   <td className="r num">{t.price ? price(t.price) : "—"}</td>
@@ -305,7 +324,7 @@ function Transactions({
 
 function AssetPanel({
   asset,
-  decision,
+  decisions,
   onClose,
   onChanged,
   onEdit,
@@ -313,7 +332,7 @@ function AssetPanel({
   onAdd,
 }: {
   asset: string;
-  decision: Decision | null;
+  decisions: Decision[];
   onClose: () => void;
   onChanged: () => void;
   onEdit: (t: PortfolioTransaction) => void;
@@ -399,7 +418,9 @@ function AssetPanel({
               </div>
             ))}
           </dl>
-          {decision ? <CoinDecision d={decision} /> : null}
+          {decisions.map((d) => (
+            <CoinDecision key={d.ref_id} d={d} alone={decisions.length === 1} />
+          ))}
           <div className="mt-5 grid gap-4 sm:grid-cols-[2fr_1fr_auto] sm:items-start">
             <label className="block">
               <span className="block text-muted">Alasan memegang (opsional)</span>
@@ -446,9 +467,14 @@ export function PortfolioView() {
   const txs = useApi<PortfolioTransactionList>("portfolio/transactions?limit=300");
   const decisions = useApi<DecisionList>("decisions?market=spot", 60_000);
   const advice: Advice | null = decisions.data?.enabled
-    ? Object.fromEntries(decisions.data.decisions.filter((d) => d.kind === "holding").map((d) => [d.symbol.replace(/USDT$/, ""), d]))
+    ? byCoin(decisions.data.decisions)
     : null;
-  const [form, setForm] = useState<{ editing: PortfolioTransaction | null; asset?: string } | null>(null);
+  const [opened, setForm] = useState<{ editing: PortfolioTransaction | null; asset?: string; signal?: number } | null>(null);
+  // "?catat=12" comes from a signal's card: a purchase that follows that signal
+  const wanted = /^\d+$/.test(params.get("catat") ?? "") ? Number(params.get("catat")) : null;
+  const linkable = useApi<Linkable[]>(wanted !== null ? "decisions/linkable?market=spot" : null);
+  const signal = linkable.data?.find((s) => s.id === wanted);
+  const form = opened ?? (signal ? { editing: null, asset: signal.symbol.replace(/USDT$/, ""), signal: signal.id } : null);
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [panelKey, setPanelKey] = useState(0);
 
@@ -490,9 +516,10 @@ export function PortfolioView() {
 
       {form ? (
         <TransactionForm
-          key={form.editing?.id ?? `new-${form.asset ?? ""}`}
+          key={form.editing?.id ?? `new-${form.asset ?? ""}-${form.signal ?? ""}`}
           editing={form.editing}
           presetAsset={form.asset}
+          presetSignal={form.signal}
           knownAssets={known}
           onDone={(saved) => {
             if (saved) {
@@ -500,6 +527,7 @@ export function PortfolioView() {
               reload();
             }
             setForm(null);
+            if (wanted !== null) router.replace(pathname, { scroll: false });
           }}
         />
       ) : null}
@@ -517,7 +545,7 @@ export function PortfolioView() {
         <AssetPanel
           key={`${selected}-${panelKey}`}
           asset={selected}
-          decision={advice?.[selected] ?? null}
+          decisions={advice?.[selected] ?? []}
           onClose={() => openAsset(null)}
           onChanged={() => overview.reload()}
           onEdit={edit}
@@ -542,7 +570,7 @@ export function PortfolioView() {
         ) : null}
         {o?.holdings.length && advice ? (
           <p className="mt-2 text-xs text-faint">
-            Keputusan dicek tiap 15 menit dari harga, trend dan garis stop. Itu saran, bukan perintah jual otomatis.
+            Keputusan dicek tiap 15 menit. Yang ikut sinyal memakai aturan jual sinyal itu, sisanya garis stop umum. Itu saran, bukan perintah jual otomatis.
           </p>
         ) : null}
         {o && o.usdt_allocation_pct ? (

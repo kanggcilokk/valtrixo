@@ -461,6 +461,19 @@ Database: no change. Rollback: set `OLD_ENGINE_MESSAGES_ENABLED=true` and restar
 Database: no migration; rows `mode:…@2020` in `setup_records`. Rollback: the previous release ignores them, and
 `DELETE FROM setup_records WHERE strategy_key LIKE '%@2020'` removes them.
 
+## Step 4j: signals tied to the portfolio and the journal — complete
+
+| Work | Where |
+| --- | --- |
+| A transaction and a journal trade can name the signal they follow | migration `0012`, `valtrixo/api/links.py` |
+| Which part of a coin follows which signal | `valtrixo/portfolio/lots.py` |
+| Advice and messages by the signal's own exits, from the owner's entry | `valtrixo/decision/linked.py`, `valtrixo/decision/paper.py` (`follow_own`), `valtrixo/decision/service.py` |
+| Forms, a link on each signal's card, advice per part | `apps/web/src/app/portfolio`, `apps/web/src/app/journal`, `apps/web/src/app/signals`, `apps/web/src/lib/follow.ts` |
+
+Database: migration `0012` adds one empty column to `portfolio_transactions` and one to `trading_journal`, each with a
+foreign key and an index. Existing rows are not changed. Rollback: `migrate.sh --rollback <commit>` drops both columns;
+the transactions stay, only the links are lost.
+
 ## Step 6a: the guard and backup copies — complete
 
 Taken before step 5, because two to three months of PAPER results must not have holes that nobody noticed.
