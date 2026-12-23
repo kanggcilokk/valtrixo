@@ -1,0 +1,331 @@
+"""The test of the two trading modes: no look-ahead, honest accounting, and noise that must not pass."""
+
+from __future__ import annotations
+
+import dataclasses
+from typing import Any
+
+import numpy as np
+import pytest
+
+from tests.synthetic import T0, trending_15m
+from valtrixo.backtest.positions import ExecutionRules
+from valtrixo.core.timeframes import DAY_MS, HOUR_MS, Timeframe
+from valtrixo.decision import modes as mo
+from valtrixo.decision import records as rec
+from valtrixo.signals.bars import Bars, aggregate
+
+COSTS = rec.costs_for("spot", 0.1, None, 5)
+FREE = ExecutionRules(fee=0.0, market_cost=0.0)
+ALWAYS = mo.Market(np.array([0, 10**15]), np.array([True, True]))
+
+
+def daily(closes: np.ndarray, start: int = T0, width: float = 0.01) -> Bars:
+    n = len(closes)
+    o = np.concatenate([[closes[0]], closes[:-1]])
+    high, low = np.maximum(o, closes) * (1 + width), np.minimum(o, closes) * (1 - width)
+    return Bars(
+        Timeframe.D1,
+        start + np.arange(n, dtype=np.int64) * DAY_MS,
+        o,
+        high,
+        low,
+        closes,
+        np.full(n, 1e6),
+    )
+
+
+def cut(b: Bars, n: int) -> Bars:
+    return Bars(b.timeframe, *(x[:n] for x in (b.open_time, b.open, b.high, b.low, b.close, b.volume)))
+
+
+def healthy(b: Bars) -> mo.Market:
+    return mo.Market(b.open_time + DAY_MS, np.ones(len(b), dtype=bool))
+
+
+def everywhere(b: Bars) -> list[tuple[int, int]]:
+    return [(int(b.open_time[0]), int(b.open_time[-1]) + 2 * DAY_MS)]
+
+
+def weeks(b: Bars, market: mo.Market | None = None, costs: Any = FREE, **kw: Any) -> list[mo.ModeTrade]:
+    # the test bars are too short for a real 200-day average, so the market is given
+    m = market or healthy(b)
+    old, mo.MARKET_DAYS = mo.MARKET_DAYS, 1
+    try:
+        return mo.weeks_trades("AUSDT", b, m, everywhere(b), costs, **kw)
+    finally:
+        mo.MARKET_DAYS = old
+
+
+def trade(day: float, result: float, days: float = 5, symbol: str = "AUSDT", **kw: Any) -> mo.ModeTrade:
+    at = T0 + int(day * DAY_MS)
+    values = {
+        "symbol": symbol,
+        "side": 1,
+        "signal_ms": at,
+        "entry_ms": at,
+        "exit_ms": at + int(days * DAY_MS),
+        "result": result,
+        "stop_distance": 0.10,
+        "volume": 1e8,
+        "marks": (),
+    }
+    return mo.ModeTrade(**(values | kw))
+
+
+# --------------------------------------------------------------------------------------------- the rules
+def test_the_market_is_judged_by_finished_days_only() -> None:
+    up = daily(np.linspace(100, 200, 260))
+    m = mo.Market.of(up)
+    end = int(up.open_time[230]) + DAY_MS
+    assert m.at(np.array([end]), 1)[0] and not m.at(np.array([end]), -1)[0]
+    early = int(up.open_time[150]) + DAY_MS  # the average does not exist yet: neither side is supported
+    assert not m.at(np.array([early]), 1)[0] and not m.at(np.array([early]), -1)[0]
+    stale = int(up.open_time[-1]) + 5 * DAY_MS
+    assert not m.at(np.array([stale]), 1)[0]
+    # a crash today is not known during the day
+    closes = np.append(np.linspace(100, 200, 260), 50.0)
+    crash = mo.Market.of(daily(closes))
+    last = int(up.open_time[0]) + 260 * DAY_MS
+    assert crash.at(np.array([last + HOUR_MS]), 1)[0] and not crash.at(np.array([last + DAY_MS]), 1)[0]
+
+
+def test_the_weeks_mode_buys_the_day_after_and_sells_when_the_trend_is_over() -> None:
+    closes = np.concatenate([np.full(90, 100.0), np.linspace(101, 200, 60), np.linspace(198, 150, 40)])
+    b = daily(closes)
+    (t, *rest) = weeks(b)
+    up = mo.horizons_up(b.close)
+    bought = int(np.flatnonzero(up == 1.0)[0])
+    assert t.signal_ms == b.open_time[bought] + DAY_MS == t.entry_ms  # next day's open
+    sold = int(np.flatnonzero((up <= mo.LEAVE_AT) & (np.arange(len(up)) > bought))[0])
+    assert t.exit_ms == b.open_time[sold] + DAY_MS and t.closed
+    assert t.result == pytest.approx(b.open[sold + 1] / b.open[bought + 1] - 1)
+    assert t.marks[0][0] == t.entry_ms + DAY_MS and len(t.marks) == sold - bought - 1
+    assert not rest
+    dear = weeks(b, costs=COSTS)[0]
+    assert t.result - dear.result == pytest.approx(2 * 0.0016 * 1.3, rel=0.4)
+
+
+def test_a_crash_is_stopped_at_the_open_when_it_gaps() -> None:
+    closes = np.concatenate([np.full(90, 100.0), np.linspace(101, 130, 30), [60.0], np.full(20, 60.0)])
+    b = daily(closes)
+    b.open[120] = 70.0  # opens far below the stop
+    b.high[120], b.low[120] = 71.0, 59.0
+    t = weeks(b)[0]
+    assert t.exit_ms == b.open_time[120] and t.closed
+    assert t.result == pytest.approx(70.0 / b.open[int((t.entry_ms - T0) // DAY_MS)] - 1)
+    assert t.result < -t.stop_distance  # a gap costs more than the stop
+
+
+def test_weeks_trades_do_not_change_when_later_days_are_added() -> None:
+    rng = np.random.default_rng(4)
+    b = daily(100 * np.exp(np.cumsum(rng.normal(0.001, 0.03, 700))))
+    whole = weeks(b)
+    for n in (300, 450, 600):
+        early = [t for t in weeks(cut(b, n)) if t.closed]
+        # the open of the day after the cut is not known there
+        assert early == [t for t in whole if t.exit_ms <= T0 + n * DAY_MS][: len(early)]
+    assert len(whole) > 5
+
+
+def test_only_months_in_the_universe_and_a_healthy_market_are_bought() -> None:
+    b = daily(np.linspace(100, 300, 200))
+    ends = b.open_time + DAY_MS
+    assert weeks(b, mo.Market(ends, np.zeros(len(b), dtype=bool))) == []
+    old, mo.MARKET_DAYS = mo.MARKET_DAYS, 1
+    try:
+        span = [(T0 + 150 * DAY_MS, T0 + 160 * DAY_MS)]
+        (t,) = mo.weeks_trades("AUSDT", b, healthy(b), span, FREE)
+    finally:
+        mo.MARKET_DAYS = old
+    assert t.signal_ms == span[0][0] and not t.closed  # held on after the coin left the universe
+
+
+def test_a_coin_that_is_delisted_is_valued_at_its_last_price() -> None:
+    b = daily(np.concatenate([np.full(90, 100.0), np.linspace(101, 150, 30)]))
+    (t,) = weeks(b)
+    assert not t.closed and t.exit_ms == b.open_time[-1] + DAY_MS
+    assert t.result == pytest.approx(b.close[-1] / b.open[int((t.entry_ms - T0) // DAY_MS)] - 1)
+
+
+def test_being_a_day_late_enters_a_day_later() -> None:
+    b = daily(np.concatenate([np.full(90, 100.0), np.linspace(101, 200, 60), np.linspace(198, 150, 40)]))
+    now, late = weeks(b)[0], weeks(b, late_days=1)[0]
+    assert late.signal_ms == now.signal_ms and late.entry_ms == now.entry_ms + DAY_MS
+
+
+def test_days_trades_know_the_market_and_do_not_look_ahead() -> None:
+    m15 = trending_15m(260 * 96, seed=5, drift=0.0002, wave=0.05, period=900)
+    h1, d1 = aggregate(m15, Timeframe.H1), aggregate(m15, Timeframe.D1)
+    btc = rec.frames_from(h1, d1)
+    end = int(h1.open_time[-1]) + HOUR_MS
+    keys = ("trend_4h", "trend_1d")
+    spans = [(T0 + 60 * DAY_MS, end)]
+    market = mo.Market.of(d1)
+
+    def run(a: Bars, b: Bars) -> list[tuple[mo.ModeTrade, bool]]:
+        return mo.days_trades("AUSDT", 1, keys, a, b, btc, market, spans, COSTS)
+
+    whole = run(h1, d1)
+    assert whole and not any(ok for t, ok in whole if t.signal_ms < T0 + 199 * DAY_MS)
+    assert any(ok for _t, ok in whole)
+    n = 230
+    early = run(cut(h1, n * 24), cut(d1, n))
+    known = [x for x in whole if x[0].exit_ms <= T0 + n * DAY_MS]
+    assert known and known == [x for x in early if x[0].closed]
+    # the same trades as the engine's own record, for those that ended
+    plain = {(t.key, t.entry_ms): t for t in rec.setup_trades("AUSDT", "spot", h1, d1, btc, spans, COSTS)}
+    for t, _ok in whole:
+        if t.closed:
+            same = [
+                p for (k, at), p in plain.items() if k in keys and at == t.entry_ms and p.exit_ms == t.exit_ms
+            ]
+            assert same and any(np.sign(p.r) == np.sign(t.result) for p in same)
+
+
+# ------------------------------------------------------------------------------------------- the account
+def run(rows: list[mo.ModeTrade], days: int = 60, **kw: Any) -> mo.Run:
+    return mo.run_account(rows, T0, T0 + days * DAY_MS, **kw)
+
+
+def test_one_percent_is_risked_and_no_borrowed_money_is_used() -> None:
+    assert run([trade(0, 0.10)]).total == pytest.approx(
+        0.01
+    )  # 1% risk over a 10% stop = a tenth of the money
+    tight = run([trade(0, 0.10, stop_distance=0.01)])
+    assert tight.total == pytest.approx(0.02)  # 1% over a 1% stop would be everything: held to 20% per coin
+    many = [trade(0, 0.10, symbol=f"C{i:02d}USDT", stop_distance=0.02) for i in range(12)]
+    all_in = run(many)
+    assert all_in.taken == 5 and all_in.total == pytest.approx(0.10)  # five times 20%, never more than all
+    small = [trade(0, 0.10, symbol=f"C{i:02d}USDT") for i in range(12)]
+    assert run(small).taken == mo.MAX_POSITIONS
+
+
+def test_a_loss_on_paper_counts_before_it_is_taken() -> None:
+    marks = tuple((T0 + d * DAY_MS, x) for d, x in ((1, -0.5), (2, -0.5), (3, 0.0)))
+    r = run([trade(0, 0.10, days=5, marks=marks)])
+    assert r.fall == pytest.approx(0.05) and r.total == pytest.approx(0.01)
+
+
+def test_costs_order_and_one_trade_per_coin() -> None:
+    assert run([trade(0, 0.10)], extra_cost=0.02).total == pytest.approx(0.008)
+    rows = [trade(0, 0.1), trade(1, 5.0), trade(5, 0.1), trade(2, 0.1, symbol="BUSDT")]
+    assert [t.signal_ms for t in mo.one_per_coin(rows) if t.symbol == "AUSDT"] == [T0, T0 + 5 * DAY_MS]
+    # when there is room for one, the coin that trades most goes first
+    full = [trade(0, 0.0, symbol=f"F{i}USDT", stop_distance=0.02, days=30) for i in range(4)]
+    a, b = (
+        trade(1, 0.5, symbol="THIN", volume=1e6, stop_distance=0.02),
+        trade(1, 0.1, symbol="BIG", stop_distance=0.02),
+    )
+    assert run([*full, a, b]).total == pytest.approx(0.02)
+
+
+def test_trades_outside_the_period_are_left_out_and_open_ones_are_valued() -> None:
+    marks = ((T0 + 59 * DAY_MS, 0.2), (T0 + 60 * DAY_MS, 0.3), (T0 + 61 * DAY_MS, 0.9))
+    r = run([trade(70, 1.0), trade(58, 1.0, days=30, marks=marks)])
+    assert r.taken == 1 and r.total == pytest.approx(0.03)
+
+
+# ------------------------------------------------------------------------------------------- potential
+def test_potential_describes_winners_and_losers_apart() -> None:
+    rows = [trade(i, 0.2 + 0.01 * (i % 5), days=20) for i in range(20)] + [
+        trade(i, -0.1, days=4) for i in range(30)
+    ]
+    p = mo.potential(rows)
+    assert p is not None and p.win == 0.4 and p.trades == 50
+    shown = p.to_dict(0.05)  # for a coin with half the usual stop the moves are half as large
+    assert shown["up_pct"] == pytest.approx([10.5, 11.5]) and shown["down_pct"] == pytest.approx([-5, -5])
+    assert shown["up_days"] == [20, 20] and shown["down_days"] == [4, 4] and shown["stop_pct"] == -5
+    assert mo.potential(rows[:20]) is None  # only winners: nothing to say about losing
+    assert mo.potential(rows[15:40]) is None  # too few
+
+
+def test_what_is_said_comes_only_from_trades_that_had_ended() -> None:
+    rng = np.random.default_rng(2)
+    rows = [trade(d, float(rng.choice([0.2, -0.1])), days=3) for d in range(0, 400, 2)]
+    fair = mo.check_potential(rows)
+    assert fair is not None and abs(fair["win_said"] - fair["win_real"]) < 0.1
+    # after day 200 everything loses: what was said before must turn out wrong
+    turned = [t if t.signal_ms < T0 + 200 * DAY_MS else dataclasses.replace(t, result=-0.1) for t in rows]
+    wrong = mo.check_potential(turned)
+    assert wrong is not None and wrong["win_said"] - wrong["win_real"] > 0.1
+    assert mo.check_potential(rows[:20]) is None
+
+
+# --------------------------------------------------------------------------------------------- verdict
+BTC = {"return_pct": 50.0, "max_drawdown_pct": 60.0}
+TOLD = {"win_said": 0.4, "win_real": 0.42, "up_inside": 0.5}
+
+
+def judged(**kw: Any) -> set[str]:
+    rows = [trade(d, 0.02) for d in range(0, 600, 6)]
+    r = mo.run_account(rows, T0, T0 + 600 * DAY_MS)
+    options = {"trades": rows, "run": r, "dear": r, "halves": [r, r], "btc": BTC, "told": TOLD} | kw
+    return {c.code for c in mo.judge(**options) if not c.passed}
+
+
+def test_every_condition_can_fail_alone() -> None:
+    lost = mo.run_account([trade(0, -0.5)], T0, T0 + 600 * DAY_MS)
+    assert judged() == set()
+    assert judged(trades=[trade(0, 0.1)] * 59) == {"enough"}
+    assert judged(dear=lost) == {"double_cost"}
+    assert judged(run=lost) == {"better_than_btc"}
+    r = mo.run_account([trade(0, 0.5)], T0, T0 + 600 * DAY_MS)
+    assert judged(halves=[r, lost]) == {"both_halves"}
+    assert judged(told=TOLD | {"win_real": 0.25}) == {"potential_right"}
+    assert judged(told=TOLD | {"up_inside": 0.2}) == {"potential_right"}
+    assert judged(told=None) == {"potential_right"}
+
+
+def coins(drift: float, n: int, seed: int) -> dict[str, Bars]:
+    """Daily candles. With ``drift`` a coin keeps going the same way for months; without it nothing can be
+    earned: the expected price tomorrow is today's."""
+    out = {}
+    for i in range(n):
+        rng = np.random.default_rng(seed + i)
+        way = np.sign(rng.normal(size=2000 // 120 + 1)).repeat(120)[:2000]
+        moves = rng.normal(0, 0.03, 2000) + drift * way - 0.03**2 / 2
+        out[f"C{i:02d}USDT"] = daily(50 * np.exp(np.cumsum(moves)), width=0.015)
+    return out
+
+
+def weeks_report(world: dict[str, Bars]) -> dict[str, Any]:
+    btc = daily(np.linspace(100, 101, 2000))  # goes nowhere, always just above its average
+    mode = next(m for m in mo.MODES if m.key == "spot_weeks")
+    rows = []
+    for s, b in world.items():
+        rows += mo.weeks_trades(s, b, mo.Market.of(btc), everywhere(b), COSTS)
+    start = T0 + 300 * DAY_MS
+    return mo.report(mode, rows, start, T0 + 2000 * DAY_MS, btc, COSTS)
+
+
+def test_a_real_trend_passes_and_noise_rarely_does() -> None:
+    trend = weeks_report(coins(0.006, 12, 10))
+    assert trend["verdict"] == "proven" and trend["account"]["return_pct"] > 50
+    assert all(c["passed"] for c in trend["checks"])
+    noise = [weeks_report(coins(0.0, 12, 100 * k)) for k in range(1, 13)]
+    assert not any(r["verdict"] == "proven" for r in noise)
+    assert sum(r["verdict"] == "paper" for r in noise) <= 2
+
+
+def test_the_report_shows_years_the_best_trades_and_the_message_figures() -> None:
+    r = weeks_report(coins(0.006, 12, 10))
+    assert r["without_best"]["return_pct"] < r["account"]["return_pct"] and r["without_best"]["left_out"] == 5
+    assert [y["year"] for y in r["years"]] == list(range(2024, 2030))
+    worth = np.prod([1 + y["return_pct"] / 100 for y in r["years"]])
+    assert worth == pytest.approx(1 + r["account"]["return_pct"] / 100)
+    p = r["potential"]
+    assert p["up_pct"][0] > 0 > p["down_pct"][1] and 0 < p["win"] < 1
+    assert len(r["curve"]) <= 240 and r["curve"][-1][1] == pytest.approx(r["account"]["return_pct"], abs=0.01)
+
+
+def test_modes_have_unique_keys_and_every_comparison_belongs_to_a_mode() -> None:
+    keys = [m.key for m in mo.MODES]
+    assert len(set(keys)) == len(keys) and all(len(mo.row_key(m)) <= 40 for m in mo.MODES)
+    assert all(m.of is None or m.of in keys for m in mo.MODES)
+    assert [m.key for m in mo.MODES if m.of is None] == [
+        "spot_days",
+        "spot_weeks",
+        "futures_days_long",
+        "futures_days_short",
+    ]

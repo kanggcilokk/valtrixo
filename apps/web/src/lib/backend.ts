@@ -16,7 +16,7 @@ const READ_GET = [
   /^futures\/(universe|candles|metrics)$/,
   /^forecasts(\/[A-Za-z0-9]{1,30})?$/, // the list, the model registry (forecasts/models) and one symbol
   /^performance\/(forecasts|signals)$/,
-  /^decisions(\/records)?$/,
+  /^decisions(\/(records|modes))?$/,
   /^decisions\/[A-Za-z0-9]{1,30}\/history$/,
   /^notifications$/,
   /^strategies$/,

@@ -11,6 +11,7 @@ import { when } from "@/lib/format";
 import type { ForecastModelRow, ForecastPerformance, ForecastPerformanceRow, ModelsStatus } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 
+import { ModesView } from "./modes";
 import { SignalPerformanceView } from "./signal-performance";
 
 const PERIODS = [
@@ -192,6 +193,7 @@ function ModelCheck({ market }: { market: Market }) {
 const VIEWS = [
   { key: "prediksi", label: "Prediksi harga" },
   { key: "sinyal", label: "Sinyal" },
+  { key: "mode", label: "Uji dua mode" },
 ] as const;
 
 /** Forecasts and trading signals are judged apart: a good forecast is not a good trade, and the reverse. */
@@ -200,7 +202,7 @@ export function PerformanceView() {
   const router = useRouter();
   const pathname = usePathname();
   const [market, setMarket] = useState<Market>("spot");
-  const view = params.get("view") === "sinyal" ? "sinyal" : "prediksi";
+  const view = VIEWS.find((v) => v.key === params.get("view"))?.key ?? "prediksi";
   return (
     <div>
       <PageHeader title="Performa">
@@ -213,14 +215,16 @@ export function PerformanceView() {
             type="button"
             role="tab"
             aria-selected={view === v.key}
-            onClick={() => router.replace(v.key === "sinyal" ? `${pathname}?view=sinyal` : pathname, { scroll: false })}
+            onClick={() => router.replace(v.key === "prediksi" ? pathname : `${pathname}?view=${v.key}`, { scroll: false })}
             className={`-mb-px border-b-2 pb-2 ${view === v.key ? "border-paper" : "border-transparent text-muted hover:text-paper"}`}
           >
             {v.label}
           </button>
         ))}
       </div>
-      {view === "sinyal" ? <SignalPerformanceView market={market} /> : <ForecastPerformanceView market={market} />}
+      {view === "sinyal" ? <SignalPerformanceView market={market} /> : null}
+      {view === "mode" ? <ModesView market={market} /> : null}
+      {view === "prediksi" ? <ForecastPerformanceView market={market} /> : null}
     </div>
   );
 }

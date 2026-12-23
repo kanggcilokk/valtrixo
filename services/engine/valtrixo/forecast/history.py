@@ -364,28 +364,30 @@ class History:
             raise RestrictedError(str(exc)) from exc
 
     async def _live_bars(self, market: str, symbol: str, tf: Timeframe, start: int, end: int) -> Bars:
-        """Candles of a trading pair with open time in [start, end), from the cache and the API."""
+        """Candles of a trading pair with open time in [start, end), from the cache and the API. Daily candles
+        from before ``start`` stay in the cache: the test of the long-term mode goes back further."""
         have = self.cache.bars(market, symbol, tf)
         old, asked_from, asked_to = have if have is not None else (empty_bars(tf), end, end)
         if have is None or asked_from > start:
             old, asked_from, cursor = empty_bars(tf), start, start
         elif asked_to >= end:
-            return old.until(end - 1)
+            return join(old.until(end - 1), empty_bars(tf), start)
         else:
             cursor = int(old.open_time[-1]) + tf.milliseconds if len(old) else asked_to
         page = FUTURES_PAGE if market == "futures" else SPOT_PAGE
-        bars = join(old, empty_bars(tf), start)
+        first = min(asked_from, start) if tf is Timeframe.D1 else start
+        bars = join(old, empty_bars(tf), first)
         while cursor < end:
             batch = await self._page(market, symbol, tf, cursor, end - 1)
-            bars = join(bars, parse_rows(tf, batch, end), start)  # page by page: text rows take much memory
+            bars = join(bars, parse_rows(tf, batch, end), first)  # page by page: text rows take much memory
             if len(batch) < page:
                 break
             following = int(batch[-1][0]) + tf.milliseconds
             if following <= cursor:
                 break
             cursor = following
-        self.cache.put_bars(market, symbol, bars, start, end)
-        return bars
+        self.cache.put_bars(market, symbol, bars, first, end)
+        return join(bars, empty_bars(tf), start)
 
     def _archived(self, market: str, symbol: str, interval: str, start: int, end: int) -> list[ArchiveFile]:
         first, last = ms_to_datetime(start).strftime("%Y-%m"), ms_to_datetime(end - 1).strftime("%Y-%m")
@@ -398,14 +400,15 @@ class History:
             old, _from, asked_to = have
             last = int(old.open_time[-1]) if len(old) else 0
             if asked_to >= end or asked_to - last > FINAL_AFTER_MS:
-                return old.until(end - 1)
-        files = self._archived(market, symbol, tf.value, start, end)
-        days = ms_to_datetime(start).date(), ms_to_datetime(end - 1).date()
+                return join(old.until(end - 1), empty_bars(tf), start)
+        first = min(have[1], start) if have is not None and tf is Timeframe.D1 else start
+        files = self._archived(market, symbol, tf.value, first, end)
+        days = ms_to_datetime(first).date(), ms_to_datetime(end - 1).date()
         bars = empty_bars(tf)
         if files:
             bars, _report = self.archive.load(symbol, tf, *days, market=market, files=files)
-        self.cache.put_bars(market, symbol, bars, start, end)
-        return bars.until(end - 1)
+        self.cache.put_bars(market, symbol, bars, first, end)
+        return join(bars.until(end - 1), empty_bars(tf), start)
 
     async def bars(self, market: str, symbol: str, tf: Timeframe, start: int, end: int, dead: bool) -> Bars:
         if dead:

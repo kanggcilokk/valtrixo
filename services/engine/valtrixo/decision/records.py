@@ -29,6 +29,7 @@ from valtrixo.backtest.positions import (
     step,
     to_trade,
 )
+from valtrixo.backtest.positions import close as close_position
 from valtrixo.core.timeframes import DAY_MS, Timeframe
 from valtrixo.decision import rules as dr
 from valtrixo.forecast.features import Funding
@@ -106,7 +107,21 @@ NEEDED = (
 )
 
 
-def _simulate(
+@dataclass(frozen=True, slots=True)
+class Outcome:
+    """How one simulated trade went. ``result`` is a share of the position's value, after every cost."""
+
+    entry_ms: int
+    exit_ms: int
+    r: float
+    result: float
+    stop_distance: float
+    reward_risk: float | None
+    closed: bool = True  # False: the history ended first
+    marks: tuple[tuple[int, float], ...] = ()  # (end of a UTC day, result so far)
+
+
+def simulate(
     b: Bars,
     i: int,
     key: str,
@@ -115,9 +130,12 @@ def _simulate(
     structure: float,
     costs: ExecutionRules,
     funding: Funding | None,
-) -> tuple[int, int, float, float, float | None] | None:
-    """(entry, exit, R, stop distance, reward/risk) of the setup decided on candle ``i``; None without an
-    entry or when history ends first."""
+    *,
+    daily_marks: bool = False,
+) -> Outcome | None:
+    """The setup decided on candle ``i`` as a trade; None without an entry. With ``daily_marks`` the result at
+    the end of every day is kept, and a trade still open when the history ends is valued at its last price
+    instead of left out."""
     plan = dr.plan_for(key)
     signal_price = float(b.close[i])
     levels = plan.levels(entry_price(signal_price, costs, side), atr=atr, structure_stop=structure, side=side)
@@ -160,6 +178,14 @@ def _simulate(
         side=side,
         atr=atr,
     )
+    value = entry / loss
+    marks: list[tuple[int, float]] = []
+
+    def outcome(end: int, reason: str, closed: bool) -> Outcome:
+        r = to_trade(p, reason).r_multiple
+        rr = dr.reward_risk(plan, entry, stop, costs.fee + costs.market_cost)
+        return Outcome(t0, end, r, r / value, risk / entry, rr, closed, tuple(marks))
+
     f = int(np.searchsorted(funding.time, t0, side="right")) if funding is not None else 0
     for k in range(j, len(b)):
         t = int(b.open_time[k])
@@ -167,18 +193,21 @@ def _simulate(
             while f < len(funding.time) and int(funding.time[f]) <= t:
                 apply_funding(p, float(funding.rate[f]), float(b.open[k]))
                 f += 1
-        _fills, reason = step(
-            p, t, float(b.open[k]), float(b.high[k]), float(b.low[k]), float(b.close[k]), plan, costs
-        )
+        c = float(b.close[k])
+        _fills, reason = step(p, t, float(b.open[k]), float(b.high[k]), float(b.low[k]), c, plan, costs)
         if reason is not None:
-            return (
-                t0,
-                t + M15,
-                to_trade(p, reason).r_multiple,
-                risk / entry,
-                dr.reward_risk(plan, entry, stop, costs.fee + costs.market_cost),
-            )
-    return None
+            return outcome(t + M15, reason, True)
+        if daily_marks and (t + M15) % DAY_MS == 0:
+            done = sum(side * (x.price - entry) * x.quantity - x.fee for x in p.fills)
+            running = side * (c - entry) * p.quantity
+            marks.append((t + M15, (done + running - p.entry_fee - p.funding) / value))
+    if not daily_marks:
+        return None
+    last = len(b) - 1
+    close_position(
+        p, int(b.open_time[last]), float(b.close[last]), p.quantity, "end", market=True, rules=costs
+    )
+    return outcome(int(b.open_time[last]) + M15, "end", False)
 
 
 def setup_trades(
@@ -213,27 +242,26 @@ def setup_trades(
         same = entries[side]
         for k, i, feats in ((k, i, f) for k, s_, i, f in found if s_ == side):
             atr, structure = feats.get("atr", math.nan), feats.get("structure_stop", math.nan)
-            got = _simulate(b, i, k, side, atr, structure, costs, funding)
+            got = simulate(b, i, k, side, atr, structure, costs, funding)
             if got is None:
                 continue
-            entry_ms, exit_ms, r, distance, rr = got
             out.append(
                 SetupTrade(
                     k,
                     side,
                     symbol,
                     int(closes[i]),
-                    entry_ms,
-                    exit_ms,
-                    r,
-                    distance,
+                    got.entry_ms,
+                    got.exit_ms,
+                    got.r,
+                    got.stop_distance,
                     dr.facts_from(
                         feats,
                         side=side,
                         tier="unmeasured",
                         mean_r=None,
                         confluence=dr.recent_count(same, k, i),
-                        reward_risk=rr,
+                        reward_risk=got.reward_risk,
                         quote_volume_24h=float(traded[i + 1] - traded[max(0, i - 95)]),
                     ),
                 )
@@ -318,17 +346,20 @@ def records_at(trades: Sequence[SetupTrade], now_ms: int, keys: Iterable[str]) -
 # ---------------------------------------------------------------------------------------- walk-forward
 @dataclass(slots=True)
 class Account:
-    """One account that risks a fixed share per trade; results count when a trade closes."""
+    """One account that risks a fixed share per trade; results count when a trade closes. The value of all
+    open positions together stays within ``max_value`` times the account, so a large risk setting with a tight
+    stop does not trade money the account does not have."""
 
     risk_pct: float
     max_open: int
+    max_value: float = math.inf
     equity: float = 1.0
-    open: dict[str, tuple[int, float, float]] = field(default_factory=dict)  # symbol: exit, R, stake
+    open: dict[str, tuple[int, float, float, float]] = field(default_factory=dict)  # exit, R, stake, value
     curve: list[tuple[int, float]] = field(default_factory=list)
     taken: list[SetupTrade] = field(default_factory=list)
 
     def settle(self, now_ms: int) -> None:
-        for symbol, (end, r, stake) in sorted(self.open.items(), key=lambda kv: kv[1][0]):
+        for symbol, (end, r, stake, _value) in sorted(self.open.items(), key=lambda kv: kv[1][0]):
             if end <= now_ms:
                 self.equity += stake * r
                 self.curve.append((end, self.equity))
@@ -342,7 +373,11 @@ class Account:
     def take(self, t: SetupTrade) -> bool:
         if t.symbol in self.open or len(self.open) >= self.max_open or self.lost_today(t.signal_ms):
             return False
-        self.open[t.symbol] = (t.exit_ms, t.r, self.equity * self.risk_pct / 100)
+        room = self.max_value * self.equity - sum(value for _e, _r, _s, value in self.open.values())
+        stake = min(self.equity * self.risk_pct / 100, room * t.stop_distance)
+        if stake <= 0:
+            return False
+        self.open[t.symbol] = (t.exit_ms, t.r, stake, stake / t.stop_distance)
         self.taken.append(t)
         return True
 
@@ -371,11 +406,12 @@ def walk_forward(
     min_reward_risk: float,
     risk_pct: float,
     max_open: int,
+    max_value: float = math.inf,
 ) -> dict[str, Any]:
     """Run the engine and, next to it, an account that takes every setup, from ``start`` to ``end``."""
     ordered = sorted(trades, key=lambda t: (t.signal_ms, t.symbol, t.key))
     alone = one_at_a_time(ordered)
-    engine, everything = Account(risk_pct, max_open), Account(risk_pct, max_open)
+    engine, everything = Account(risk_pct, max_open, max_value), Account(risk_pct, max_open, max_value)
     tiers: Tiers = {}
     months = [m for m in month_starts(start, end)]
     current = -1
@@ -487,5 +523,6 @@ __all__ = [
     "one_at_a_time",
     "records_at",
     "setup_trades",
+    "simulate",
     "walk_forward",
 ]

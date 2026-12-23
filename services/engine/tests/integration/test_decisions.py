@@ -43,6 +43,7 @@ from valtrixo.db.models import (
     SignalEvent,
     TradingJournal,
 )
+from valtrixo.decision import modes as mo
 from valtrixo.decision import records as rec
 from valtrixo.decision import rules as dr
 from valtrixo.paper.live import CANDLES, SignalEngine
@@ -352,9 +353,10 @@ async def test_a_signal_waits_for_its_zone_fills_and_completes_like_the_record_s
     # the record's simulation of the same candles gives the same trade
     b = world.bars["ETHUSDT"]
     i = int(np.searchsorted(b.open_time, bar))
-    got = rec._simulate(b, i, "test_up", 1, atr, math.nan, rec.costs_for("spot", 0.1, None, 5), None)
-    assert got is not None and got[0] == int(trade.entry_time.timestamp() * 1000)
-    assert got[2] == pytest.approx(float(sig.result_r), rel=0.01)
+    got = rec.simulate(b, i, "test_up", 1, atr, math.nan, rec.costs_for("spot", 0.1, None, 5), None)
+    assert got is not None and got.entry_ms == int(trade.entry_time.timestamp() * 1000)
+    assert got.r == pytest.approx(float(sig.result_r), rel=0.01)
+    assert got.result * 100 == pytest.approx(float(sig.result_pct), rel=0.01)
 
 
 async def test_no_entry_when_the_stop_is_touched_first_or_time_runs_out(world: World) -> None:
@@ -732,6 +734,32 @@ async def test_the_api_shows_decisions_with_reasons_and_paper_results_apart(
 
     log = (await api.get("/api/notifications", headers=R)).json()
     assert len(log) == 2 and log[0]["status"] == "sent" and log[0]["kind"] == "signal"
+
+
+async def test_the_modes_test_is_served_in_a_fixed_order(world: World, api: httpx.AsyncClient) -> None:
+    empty = (await api.get("/api/decisions/modes", headers=R)).json()
+    assert empty["modes"] == [] and empty["measured_at"] is None
+    async with world.sessions() as s, s.begin():
+        for m in reversed(mo.MODES):
+            s.add(
+                SetupRecord(
+                    strategy_key=mo.row_key(m),
+                    market=m.market,
+                    side="long" if m.side > 0 else "short",
+                    engine_version=mo.MODES_VERSION,
+                    tier="report",
+                    trades=1,
+                    weeks=1,
+                    data_from=ms_to_datetime(world.now - DAY_MS),
+                    data_to=ms_to_datetime(world.now),
+                    details={"mode": m.key},
+                )
+            )
+    got = (await api.get("/api/decisions/modes", headers=R)).json()
+    assert [r["mode"] for r in got["modes"]] == [m.key for m in mo.MODES] and got["measured_at"]
+    # the test gives no permission to anything: the engine still has no records
+    ready = (await api.get("/api/decisions", headers=R)).json()["records_ready"]
+    assert ready == {"spot": False, "futures": False}
 
 
 async def test_paper_results_need_enough_trades(world: World, api: httpx.AsyncClient) -> None:

@@ -17,6 +17,7 @@ from valtrixo.api.schemas import DecimalStr
 from valtrixo.db import decision_repo as drepo
 from valtrixo.db import repositories as repo
 from valtrixo.db.models import AssetDecision, SetupRecord, SignalEngineState
+from valtrixo.decision import modes as mo
 from valtrixo.decision import records as rec
 from valtrixo.decision import rules as dr
 from valtrixo.paper.live import OPEN_STATES
@@ -98,6 +99,15 @@ class RecordsOut(BaseModel):
     engine_version: str
     evaluation: TrainingOut | None
     markets: list[MarketRecords]
+
+
+class ModesOut(BaseModel):
+    """The test of the two trading modes on history. No mode gives signals yet."""
+
+    version: str
+    evaluation: TrainingOut | None
+    measured_at: datetime | None
+    modes: list[dict[str, Any]]  # reports in a fixed order, each comparison after its mode
 
 
 class ResultsOut(BaseModel):
@@ -217,6 +227,22 @@ async def records(session: SessionDep, _: ReadRole) -> RecordsOut:
         engine_version=dr.ENGINE_VERSION,
         evaluation=reported(worker.get("evaluation"), datetime.now(UTC)),
         markets=markets,
+    )
+
+
+@router.get("/api/decisions/modes", response_model=ModesOut)
+async def modes(session: SessionDep, _: ReadRole) -> ModesOut:
+    """Both modes with their comparisons: results, conditions passed or not, and what trades usually did."""
+    worker: dict[str, Any] = (await repo.get_scanner_state(session)).details.get("decisions") or {}
+    found: dict[str, SetupRecord] = {}
+    for m in ("spot", "futures"):
+        found |= await drepo.newest_records(session, m, mo.MODES_VERSION)
+    rows = [found[k] for k in map(mo.row_key, mo.MODES) if k in found]
+    return ModesOut(
+        version=mo.MODES_VERSION,
+        evaluation=reported(worker.get("evaluation"), datetime.now(UTC)),
+        measured_at=max((r.created_at for r in rows), default=None),
+        modes=[r.details for r in rows],
     )
 
 

@@ -1,12 +1,15 @@
-"""Weekly: measure every strategy's record and test the decision engine on history, for both markets.
+"""Weekly: measure every strategy's record, test the decision engine on history, and test the two trading
+modes (``modes.py``), for both markets.
 
-    python -m valtrixo.decision.evaluate                 # both markets
+    python -m valtrixo.decision.evaluate                 # everything
     python -m valtrixo.decision.evaluate --market spot
+    python -m valtrixo.decision.evaluate --only modes    # or: engine
     python -m valtrixo.decision.evaluate --dry-run       # print the results, store nothing
 
 Runs after the forecast training in the same low-priority service and reads the same cached history: three
-years of the most liquid pairs of every month, delisted ones included. Does nothing unless
-DECISION_ENGINE_ENABLED is on; ``--dry-run`` works without it.
+years of the most liquid pairs of every month, delisted ones included. The weeks mode needs only daily candles
+and goes back to 2019; the first run downloads them. Does nothing unless DECISION_ENGINE_ENABLED is on;
+``--dry-run`` works without it.
 """
 
 from __future__ import annotations
@@ -22,12 +25,14 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from valtrixo.backtest.positions import ExecutionRules
 from valtrixo.core.config import Settings, get_settings
 from valtrixo.core.logging import configure_logging, ctx
 from valtrixo.core.timeframes import DAY_MS, Timeframe, ms_to_datetime, now_ms
 from valtrixo.db import decision_repo as drepo
 from valtrixo.db import trading_repo as trepo
 from valtrixo.db.session import create_engine, session_factory
+from valtrixo.decision import modes as mo
 from valtrixo.decision import records as rec
 from valtrixo.decision import rules as dr
 from valtrixo.forecast.history import BTC, Collected, History, HistoryError
@@ -60,6 +65,8 @@ class Assumptions:
     max_open: int
     min_reward_risk: float
     min_score: float
+    spot_value: float  # all open positions together, as a multiple of the capital
+    futures_value: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,11 +93,7 @@ async def evaluate_market(history: History, market: str, end: int, days: int, a:
     found: Collected = await history.collect(market, start, end, daily_from)
     if len(found.spans) < MIN_COINS:
         raise HistoryError(f"hanya {len(found.spans)} koin {market} yang punya histori cukup")
-    costs = (
-        rec.costs_for(market, a.futures_fee_pct, a.futures_maker_fee_pct, a.slippage_bps)
-        if market == "futures"
-        else rec.costs_for(market, a.spot_fee_pct, None, a.slippage_bps)
-    )
+    costs = _costs(market, a)
     btc_h1 = await history.bars(market, BTC, Timeframe.H1, hourly_from, end, False)
     btc_d1 = await history.bars(market, BTC, Timeframe.D1, daily_from, end, False)
     btc = await asyncio.to_thread(rec.frames_from, btc_h1, btc_d1)
@@ -129,6 +132,7 @@ async def evaluate_market(history: History, market: str, end: int, days: int, a:
             min_reward_risk=a.min_reward_risk,
             risk_pct=a.risk_pct,
             max_open=a.max_open,
+            max_value=a.futures_value if market == "futures" else a.spot_value,
         )
         inside = btc_d1.close[(btc_d1.open_time >= test_from) & (btc_d1.close_time < end)]
         report["hold_btc"] = rec.hold(inside)
@@ -142,6 +146,7 @@ async def evaluate_market(history: History, market: str, end: int, days: int, a:
         "delisted_known": found.delisted_known,
         "setups": len(everything),
         "max_open": a.max_open,
+        "max_value": a.futures_value if market == "futures" else a.spot_value,
         "risk_pct": a.risk_pct,
         "min_score": a.min_score,
         "min_reward_risk": a.min_reward_risk,
@@ -191,6 +196,113 @@ def describe(e: Evaluation) -> str:
     return "\n".join(lines)
 
 
+# ----------------------------------------------------------------------------------------- the two modes
+def _costs(market: str, a: Assumptions) -> ExecutionRules:
+    if market == "futures":
+        return rec.costs_for(market, a.futures_fee_pct, a.futures_maker_fee_pct, a.slippage_bps)
+    return rec.costs_for(market, a.spot_fee_pct, None, a.slippage_bps)
+
+
+async def evaluate_modes(
+    history: History, market: str, term: str, end: int, days: int, a: Assumptions
+) -> list[dict[str, Any]]:
+    """Test the modes of one market and term, with their comparisons, on the same coins."""
+    modes = [m for m in mo.MODES if (m.market, m.term) == (market, term)]
+    if not modes:
+        return []
+    weeks = term == "weeks"
+    start = mo.WEEKS_START if weeks else end - days * DAY_MS
+    daily_from, hourly_from = start - DAILY_WARMUP_DAYS * DAY_MS, start - HOURLY_WARMUP_DAYS * DAY_MS
+    found: Collected = await history.collect(market, start, end, daily_from)
+    if len(found.spans) < MIN_COINS:
+        raise HistoryError(f"hanya {len(found.spans)} koin {market} yang punya histori cukup")
+    costs = _costs(market, a)
+    btc_d1 = await history.bars(market, BTC, Timeframe.D1, daily_from, end, False)
+    healthy = mo.Market.of(btc_d1)
+    btc: dict[Timeframe, Bars] = {}
+    if not weeks:
+        btc_h1 = await history.bars(market, BTC, Timeframe.H1, hourly_from, end, False)
+        btc = await asyncio.to_thread(rec.frames_from, btc_h1, btc_d1)
+    dead = set(found.delisted)
+    daily: dict[str, Bars] = {}
+    trades: dict[str, dict[str, list[mo.ModeTrade]]] = {m.key: {} for m in modes}
+
+    async def load(symbol: str) -> None:
+        gone, spans = symbol in dead, found.spans[symbol]
+        d1 = daily[symbol] = await history.bars(market, symbol, Timeframe.D1, daily_from, end, gone)
+        if weeks:
+            for m in modes:
+                trades[m.key][symbol] = mo.weeks_trades(
+                    symbol, d1, healthy, spans, costs, market_filter=m.market_filter, late_days=m.late_days
+                )
+            return
+        h1 = await history.bars(market, symbol, Timeframe.H1, hourly_from, end, gone)
+        funding = None
+        if market == "futures":
+            funding = await history.funding(symbol, start - FUNDING_WARMUP_DAYS * DAY_MS, end, gone)
+        for side, keys in {(m.side, m.strategies) for m in modes}:
+            got = await asyncio.to_thread(
+                mo.days_trades, symbol, side, keys, h1, d1, btc, healthy, spans, costs, funding
+            )
+            for m in modes:
+                if (m.side, m.strategies) == (side, keys):
+                    trades[m.key][symbol] = [t for t, allowed in got if allowed or not m.market_filter]
+
+    symbols = sorted(found.spans)
+    failed = await history.each("uji mode", symbols, load, 2)
+    if len(failed) > 0.1 * len(symbols):
+        raise HistoryError(f"{len(failed)} dari {len(symbols)} koin gagal diunduh")
+    history.progress("menilai hasil")
+
+    def work() -> list[dict[str, Any]]:
+        basket = rec.basket(daily, found.spans, start, end)
+        coins = {
+            "coins": len(found.spans),
+            "delisted_coins": len(found.delisted),
+            "delisted_known": found.delisted_known,
+        }
+        out = []
+        for m in modes:
+            rows = [t for s in sorted(trades[m.key]) for t in trades[m.key].pop(s)]
+            out.append(_clean(mo.report(m, rows, start, end, btc_d1, costs, basket) | coins))
+        return out
+
+    return await asyncio.to_thread(work)
+
+
+def mode_rows(reports: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    by_key = {m.key: m for m in mo.MODES}
+    return [
+        {
+            "strategy_key": mo.row_key(by_key[r["mode"]]),
+            "market": by_key[r["mode"]].market,
+            "side": r["side"],
+            "engine_version": mo.MODES_VERSION,
+            "tier": "report",
+            "trades": r["trades"],
+            "weeks": (r["to"] - r["from"]) // (7 * DAY_MS),
+            "win_rate": r["win_rate"],
+            "profit_factor": r["profit_factor"],
+            "data_from": ms_to_datetime(int(r["from"])),
+            "data_to": ms_to_datetime(int(r["to"])),
+            "details": r,
+        }
+        for r in reports
+    ]
+
+
+def describe_mode(r: dict[str, Any]) -> str:
+    a, btc = r["account"], r["hold_btc"]
+    failed = [c["code"] for c in r["checks"] if not c["passed"]]
+    return (
+        f"{r['mode']:<26} {r['verdict']:<7} {a['return_pct']:+.1f}% ({a['yearly_pct']:+.1f}% per tahun), "
+        f"penurunan terdalam {a['max_drawdown_pct']:.1f}%, "
+        f"biaya dobel {r['double_cost']['return_pct']:+.1f}%, "
+        f"BTC {btc.get('return_pct', 0):+.1f}%, {r['trades']} trade"
+        + (f", tidak lolos: {', '.join(failed)}" if failed else "")
+    )
+
+
 async def evaluate(
     settings: Settings,
     sessions: async_sessionmaker[AsyncSession] | None,
@@ -200,16 +312,17 @@ async def evaluate(
     end: int | None = None,
     history: History | None = None,
     status: Status | None = None,
-) -> list[Evaluation]:
+    only: str = "all",
+) -> tuple[list[Evaluation], list[dict[str, Any]]]:
     end = end if end is not None else now_ms() // DAY_MS * DAY_MS
     status = status or Status(settings.data_dir, write=False)
     own = history is None
     history = history or History(settings)
     out: list[Evaluation] = []
+    reports: list[dict[str, Any]] = []
+    markets = [m for m in markets if m != "futures" or settings.futures_enabled]
     try:
-        for market in markets:
-            if market == "futures" and not settings.futures_enabled:
-                continue
+        for market in markets if only != "modes" else ():
             history.progress = lambda text, m=market: status.stage(f"{m}: {text}")  # type: ignore[misc]
             e = await evaluate_market(history, market, end, settings.forecast_train_days, assumptions)
             if sessions is not None:
@@ -218,10 +331,23 @@ async def evaluate(
             out.append(e)
             print(describe(e), flush=True)
             release_memory()
+        for market, term in ((m, t) for t in ("days", "weeks") for m in markets if only != "engine"):
+            label = "jangka panjang" if term == "weeks" else "jangka pendek"
+            history.progress = lambda text, m=market, w=label: status.stage(f"uji {w} {m}: {text}")  # type: ignore[misc]
+            found = await evaluate_modes(
+                history, market, term, end, settings.forecast_train_days, assumptions
+            )
+            if sessions is not None and found:
+                async with sessions() as session, session.begin():
+                    await drepo.add_records(session, mode_rows(found))
+            reports += found
+            for r in found:
+                print(describe_mode(r), flush=True)
+            release_memory()
     finally:
         if own:
             await history.aclose()
-    return out
+    return out, reports
 
 
 async def assumptions_from(session: AsyncSession, settings: Settings) -> Assumptions:
@@ -235,6 +361,8 @@ async def assumptions_from(session: AsyncSession, settings: Settings) -> Assumpt
         max_open=risk.max_open_positions,
         min_reward_risk=float(risk.min_risk_reward),
         min_score=settings.decision_min_score,
+        spot_value=float(risk.max_portfolio_exposure_pct) / 100,
+        futures_value=float(risk.max_portfolio_exposure_pct) / 100 * risk.max_leverage,
     )
 
 
@@ -251,6 +379,7 @@ async def _run(settings: Settings, args: argparse.Namespace) -> int:
             assumptions=assumptions,
             markets=MARKETS if args.market == "all" else (args.market,),
             status=status,
+            only=args.only,
         )
         status.finish(None)
         return 0
@@ -267,6 +396,7 @@ def main(argv: list[str] | None = None) -> int:
     configure_logging(settings.log_level, settings.log_format)
     p = argparse.ArgumentParser(prog="python -m valtrixo.decision.evaluate")
     p.add_argument("--market", choices=("all", *MARKETS), default="all")
+    p.add_argument("--only", choices=("all", "engine", "modes"), default="all")
     p.add_argument("--dry-run", action="store_true", help="print the results and store nothing")
     args = p.parse_args(argv)
     if not settings.decision_engine_enabled and not args.dry_run:

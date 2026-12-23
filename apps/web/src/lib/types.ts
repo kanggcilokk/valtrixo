@@ -865,6 +865,7 @@ export interface EngineReport {
   delisted_known: boolean;
   setups: number;
   max_open: number;
+  max_value?: number; // of all positions together, as a multiple of the capital; absent in older tests
   risk_pct: number;
   min_score: number;
   min_reward_risk: number;
@@ -881,6 +882,72 @@ export interface RecordsResponse {
     records: StrategyRecord[];
     report: EngineReport | null;
   }[];
+}
+
+/** One account's result over a period. */
+export interface AccountFigures {
+  return_pct: number;
+  yearly_pct: number;
+  max_drawdown_pct: number;
+}
+
+export type ModeCheck = "enough" | "double_cost" | "better_than_btc" | "both_halves" | "potential_right";
+
+/** The test of one trading mode on history. */
+export interface ModeReport {
+  mode: string;
+  term: "days" | "weeks";
+  side: "long" | "short";
+  compare_with: string | null;
+  from: number;
+  to: number;
+  verdict: "proven" | "paper" | "failed";
+  checks: { code: ModeCheck; passed: boolean }[];
+  account: AccountFigures & { taken: number; used_pct: number };
+  double_cost: AccountFigures;
+  halves: AccountFigures[];
+  without_best: AccountFigures & { left_out: number };
+  monthly_low_pct: number | null;
+  monthly_low_strict_pct: number | null;
+  hold_btc: HoldResult & { yearly_pct: number };
+  hold_basket: HoldResult;
+  years: { year: number; return_pct: number; btc_pct: number | null }[];
+  trades: number;
+  still_open: number;
+  win_rate: number | null;
+  average_pct: number | null;
+  profit_factor: number | null;
+  potential: {
+    trades: number;
+    stop_pct: number;
+    win: number;
+    up_pct: [number, number];
+    down_pct: [number, number];
+    up_days: [number, number];
+    down_days: [number, number];
+    average_pct: number;
+  } | null;
+  potential_check: {
+    trades: number;
+    win_said: number;
+    win_real: number;
+    average_said_pct: number;
+    average_real_pct: number;
+    up_inside: number | null;
+    up_days_inside: number | null;
+    down_inside: number | null;
+  } | null;
+  curve: [number, number][];
+  coins: number;
+  delisted_coins: number;
+  delisted_known: boolean;
+}
+
+export interface ModesResponse {
+  version: string;
+  evaluation: ModelsStatus["training"];
+  measured_at: string | null;
+  modes: ModeReport[];
 }
 
 export interface PaperResults {

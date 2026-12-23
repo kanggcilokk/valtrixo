@@ -15,13 +15,14 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.integration.conftest import ENGINE_ROOT, TEST_DATABASE_URL
-from tests.integration.test_forecast_models import StubHistory, settings
+from tests.integration.test_forecast_models import DAYS, StubHistory, settings
 from tests.integration.test_forecasts import MIDNIGHT
 from valtrixo.core.config import Settings
 from valtrixo.db import decision_repo as drepo
 from valtrixo.db.models import RiskSettings, SetupRecord
 from valtrixo.db.session import create_engine
 from valtrixo.decision import evaluate as ev
+from valtrixo.decision import modes as mo
 from valtrixo.decision import rules as dr
 from valtrixo.forecast.features import Funding
 from valtrixo.forecast.history import HistoryError
@@ -52,7 +53,7 @@ async def test_records_and_the_engine_test_are_stored_per_market(
 
     status = Status(tmp_path, name="evaluation")
     history: Any = History(0.5, MIDNIGHT)
-    spot, futures = await ev.evaluate(
+    (spot, futures), modes = await ev.evaluate(
         s, sessions, assumptions=a, end=MIDNIGHT, history=history, status=status
     )
     assert set(spot.records) == set(dr.sources("spot")) and set(futures.records) == set(dr.sources("futures"))
@@ -68,9 +69,17 @@ async def test_records_and_the_engine_test_are_stored_per_market(
         engine = stored["engine"]
         assert engine.tier == "report" and engine.details["engine"]["trades"] == engine.trades
         assert await drepo.newest_records(session, "futures", "another") == {}
+        # the modes' test is stored apart, under its own version
+        assert len(modes) == len(mo.MODES)
+        kept = await drepo.newest_records(session, "spot", mo.MODES_VERSION)
+        assert set(kept) == {mo.row_key(m) for m in mo.MODES if m.market == "spot"}
+        weeks = kept["mode:spot_weeks"].details
+        json.dumps(weeks, allow_nan=False)
+        assert weeks["from"] == mo.WEEKS_START and weeks["coins"] == 12 and len(weeks["checks"]) == 5
+        assert kept["mode:spot_days"].details["from"] == MIDNIGHT - DAYS * 86_400_000
         count = len(list((await session.execute(select(SetupRecord))).scalars()))
     reported = read_status(tmp_path, "evaluation")
-    assert reported is not None and reported["state"] == "running" and "futures" in reported["stage"]
+    assert reported is not None and reported["state"] == "running" and "jangka panjang" in reported["stage"]
     assert read_status(tmp_path) is None  # the training's own status is another file
 
     await ev.evaluate(s, None, assumptions=a, end=MIDNIGHT, markets=("spot",), history=history)  # a dry run

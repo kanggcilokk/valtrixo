@@ -87,10 +87,12 @@ function Report({ r }: { r: EngineReport }) {
   return (
     <>
       <p className="mt-3 max-w-4xl">
-        {day(r.from)} sampai {day(r.to)}, {r.coins} koin ({r.delisted_coins} sudah delisting), risiko {r.risk_pct}% per trade, maksimal {r.max_open} posisi. Tiap
-        bulan mesin hanya boleh tahu hasil sebelum bulan itu.{" "}
+        {day(r.from)} sampai {day(r.to)}, {r.coins} koin ({r.delisted_coins} sudah delisting), risiko {r.risk_pct}% per trade, maksimal {r.max_open} posisi
+        {r.max_value != null ? ` yang nilainya paling banyak ${+r.max_value.toFixed(2)}x modal` : ""}. Tiap bulan mesin hanya boleh tahu hasil sebelum bulan itu.{" "}
         {low == null ? null : low > 0 ? (
           <span className="text-up">Untung rata-rata di atas 0 bahkan di batas bawah 95%.</span>
+        ) : (r.engine.mean_r ?? 0) <= 0 ? (
+          <span className="text-down">Tidak ada keunggulan: rata-rata per trade {rText(r.engine.mean_r)}.</span>
         ) : (
           <span className="text-brass">Belum terbukti: di batas bawah 95% rata-ratanya {rText(low)}, jadi hasilnya bisa saja kebetulan.</span>
         )}
