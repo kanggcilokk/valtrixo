@@ -793,6 +793,43 @@ class LongDipV1(_LongTerm):
     )
 
 
+class FadeBounce1D(Strategy):
+    """Short a weak coin while it bounces: it lost a lot in a month and won some of it back in a week. The
+    opposite of shorting a breakdown, which is when such coins tend to rebound."""
+
+    def __init__(self, key: str, fell: float, bounce: float = 0.05) -> None:
+        self.spec = StrategySpec(
+            key=key,
+            name="Short pantulan (1D)",
+            version="1.0.0",
+            description=(
+                f"Khusus futures. Short koin yang turun lebih dari {fell:.0%} dalam 30 hari dan sedang "
+                f"mantul lebih dari {bounce:.0%} dalam 7 hari."
+            ),
+            rules=(
+                f"Turun lebih dari {fell:.0%} dalam 30 hari",
+                f"Naik lebih dari {bounce:.0%} dalam 7 hari",
+            ),
+            params={"fell": fell, "bounce": bounce},
+            entry_timeframe=Timeframe.D1,
+            default_preset="trend",
+            side="short",
+        )
+
+    def extra_features(self, bars: Bars, f: dict[str, F64]) -> None:
+        for days in (7, 30):
+            change = np.full(len(bars), NAN)
+            change[days:] = bars.close[days:] / bars.close[:-days] - 1
+            f[f"change_{days}d"] = change
+
+    def rules(self, f: dict[str, F64]) -> dict[str, np.ndarray]:
+        with np.errstate(invalid="ignore"):
+            return {
+                "fell": f["change_30d"] < -self.spec.params["fell"],
+                "bounces": f["change_7d"] > self.spec.params["bounce"],
+            }
+
+
 STRATEGIES: dict[str, Strategy] = {
     s.spec.key: s
     for s in (
@@ -813,6 +850,22 @@ STRATEGIES: dict[str, Strategy] = {
         LongDipV1(),
     )
 }
+
+
+# For the trading modes only (decision.modes); the decision engine 1.0 and the strategy lab keep their set.
+MODE_STRATEGIES: dict[str, Strategy] = {
+    s.spec.key: s
+    for s in (
+        FadeBounce1D("fade_1d_short", 0.25),
+        FadeBounce1D("fade20_1d_short", 0.20),
+        FadeBounce1D("fade30_1d_short", 0.30),
+    )
+}
+
+
+def any_strategy(key: str) -> Strategy:
+    """A strategy of the engine or of the modes."""
+    return STRATEGIES[key] if key in STRATEGIES else MODE_STRATEGIES[key]
 
 
 def get_strategy(key: str) -> Strategy:

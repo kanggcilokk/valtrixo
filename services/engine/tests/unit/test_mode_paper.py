@@ -105,6 +105,26 @@ def weeks_world(seed: int) -> tuple[Bars, Bars, mo.Market]:
     return m15, d1, mo.Market(d1.open_time + DAY_MS, strong)
 
 
+def test_shorts_are_those_of_the_history_test_too() -> None:
+    b = trending_15m(60 * 96, seed=6, drift=0.0, wave=0.06, period=700)
+    atr = float(np.mean(b.high - b.low)) * 3
+    same, won = 0, 0
+    for i in range(500, 60 * 96 - 1000, 137):
+        old = rec.simulate(b, i, "fade_1d_short", -1, atr, math.nan, COSTS, None, daily_marks=True)
+        signal = int(b.open_time[i]) + M15
+        new = pp.follow_days(
+            cut(b, i + 1, len(b)), "fade_1d_short", signal, signal, float(b.close[i]), atr, COSTS, -1
+        )
+        if old is None:
+            assert new.state == "missed"
+            continue
+        assert (new.entry_ms, new.exit_ms) == (old.entry_ms, old.exit_ms)
+        assert new.result == pytest.approx(old.result, abs=1e-9)
+        assert new.entry is not None and new.targets[0] < new.entry
+        same, won = same + 1, won + (old.result > 0)
+    assert same > 20 and 0 < won < same
+
+
 @pytest.mark.parametrize("seed", [1, 2, 3, 4])
 def test_long_term_trades_are_those_of_the_history_test(seed: int, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(mo, "MARKET_DAYS", 1)
@@ -259,6 +279,23 @@ def test_a_signal_says_what_how_much_and_until_when() -> None:
     assert "LONG SOL/USDT</b> (Futures 1x)" in futures and "Pilih salah satu" in futures
 
 
+def test_a_short_reads_as_a_short() -> None:
+    t = row(market="futures", side="short", stop=110.0, targets=[80.0, 60.0])
+    until = datetime(2026, 12, 24, 4, tzinfo=UTC)
+    said = text.signal_text(t, "days", until=until, close_by=until)
+    zone = dr.entry_zone(100, 5, -1)
+    for words in (
+        "SHORT SOL/USDT</b> (Futures 1x)",
+        f"Entry: {zone.low:g} - {zone.high:g}",
+        "Stop loss: 110 (+10.0%)",
+        "TP1: 80 (-20.0%, tutup 30%)",
+        "berhasil: +5% sampai +17%",
+    ):
+        assert words in said, words
+    assert "Tutup 30%" in text.target_text(t, "days", "tp1")
+    assert "Futures SHORT" in text.joined_text("Futures SHORT jangka pendek")
+
+
 def test_later_messages_say_what_happened() -> None:
     t = row(entry_price=101.0)
     assert "TP1 tercapai di 120. Jual 30%. Stop dipindah" in text.target_text(t, "days", "tp1")
@@ -270,5 +307,5 @@ def test_later_messages_say_what_happened() -> None:
     assert "TUTUP" in text.closed_text(row(market="futures", exit_reason="stop", result=0.0), "days")
     assert "zona entry" in text.missed_text(t, "days", "zone")
     down = text.start_text(["Spot jangka pendek"], False, -30.2)
-    assert "BTC 30% di bawah rata-rata 200 harinya" in down and "tidak ada sinyal beli" in down
+    assert "BTC 30% di bawah rata-rata 200 harinya" in down and "tidak ada sinyal baru" in down
     assert "sehat lagi" in text.market_text(True, 1.4) and "melemah" in text.market_text(False, -0.5)

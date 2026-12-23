@@ -1,6 +1,7 @@
 # Two trading modes: the test
 
-**Status:** three modes passed their test on history and give PAPER signals (see "PAPER trades" below). The engine of
+**Status:** three modes passed their test on history and give PAPER signals (see "PAPER trades" below). A fourth, a new
+way of shorting, is tested by the server's weekly run and joins by itself if it passes. The engine of
 DECISION_ENGINE.md, version 1.0, runs next to them unchanged. The test's results are under Riset › Performa › Uji dua
 mode, the PAPER trades on the Sinyal page.
 
@@ -19,8 +20,8 @@ and the short mode keep their rules.
 | --- | --- | --- |
 | Market | Spot long; futures long and short | Spot long |
 | Coins | longs: the 15 most traded of the month; shorts: the 50 most traded | the 50 most traded of the month |
-| Buy | longs: the existing trend breakout on 1D; shorts: those on 4H and 1D | the daily close is above the closes of 10, 20, 40 and 80 days ago |
-| Only when | BTC's daily close is above its 200-day average (longs) | the same |
+| Enter | longs: the existing trend breakout on 1D; shorts: a coin that fell more than 25% in 30 days and rose more than 5% in the last 7 | the daily close is above the closes of 10, 20, 40 and 80 days ago |
+| Only when | BTC's daily close is above its 200-day average, for longs and shorts | the same |
 | Sell | stop 2 ATR, targets at 2R and 4R, trailing stop, a week at most | at most two of the four horizons are still up, BTC falls below its average, or a stop 3 daily ATR below the entry |
 | Tested on | three years, hourly candles | from January 2019, daily candles |
 
@@ -49,7 +50,7 @@ Written down on 23 December 2026, before the test ran on the server.
 - **failed** (tidak lolos): one or more conditions missed. No signals.
 - **paper** (lolos, belum terbukti): all met. It may go on to PAPER signals in a next step.
 - **proven** (lolos, buktinya kuat): all met, and the lower bound of the average monthly result is above zero at a
-  level that allows for the eight candidates tested so far: four modes, two of them in three versions.
+  level that allows for the nine candidates tested so far: four modes, two of them in three versions and one in two.
 
 Neither is permission to use real money; that comes after paper trading that resembles the test.
 
@@ -142,14 +143,49 @@ expected. Only days from 24 December 2026 are new to the rule. The page shows th
 With 10, 15 and 20 coins the Spot buys made +56, +48 and +66%, the futures buys +36, +55 and +49%; with all 50 coins +5
 and +8%. Both follow the same daily breakout, so they are one piece of evidence, not two.
 
-### Shorts: no edge found
+### Shorts: breakdowns have no edge
 
-Short versions were tested on the wide daily data from 2019 to May 2026: the breakdown rule on 50 coins, only older or
+Short versions of the breakdown and of trend following were tested on the wide daily data from 2019 to May 2026: the breakdown rule on 50 coins, only older or
 only young coins, only in a weak BTC or altcoin market, only coins weaker than BTC, and nine trend lengths at once. All
 lost over the whole period (−2% to −58%); 2022 was the only year in which every one made money. The server's three years
 were good because the average coin lost 90%. That data has few of the coins that were listed in 2024 to 2026, so the
-server's result for those years is not contradicted, but it depends on such a market. The mode stays on the page and gives no
-signals.
+server's result for those years is not contradicted, but it depends on such a market.
+
+### Shorts: selling the bounce
+
+The question was then turned around. Coins that have fallen a lot often rebound (found in "Time Series and Cross Sectional
+Momentum in the Cryptocurrency Market", acfr.aut.ac.nz), so the breakdown is the moment to be careful, and the rebound the
+moment to sell. Seven kinds of short signals were
+compared by coin size and by the state of BTC, 63 combinations, on the same wide daily data. One stood out: **a coin that
+fell more than 25% in 30 days and is up more than 5% in 7 days, while BTC is above its 200-day average**, on the 50 most
+traded coins. With the exits of the other short-term modes (stop 2 ATR, seven days at most):
+
+| | 2019–21 | 2022–23 | 2024–May 2026 |
+| --- | --- | --- | --- |
+| Selling the bounce | +55% (deepest fall 17%) | +3% (5%) | +68% (8%) |
+| Shorting breakdowns, same coins | −19% (50%) | +17% (37%) | −17% (32%) |
+| Shorting the same coins at random moments, middle result | −37% | −5% | +10% |
+
+The last two rows, and the checks below, used a 3 ATR trailing stop; with that, selling the bounce made +35 / +2 / +50%.
+What was done to break it:
+
+- 20 combinations of the two thresholds (15 to 35% down, 3 to 12% up): 16 made money in all three periods; the other four,
+  all with 20% down, lost 2 to 7% in 2022–23.
+- 20 combinations of stop (2 to 4 ATR, fixed or trailing) and time (3 to 14 days): all 20 made money in all three.
+- 10 to 50 coins: all made money in all three, but 20 coins only just (0%) in 2022–23. With 80 coins 2022–23 was −2%.
+- Entering a day later: +41 / +3 / +34%. Only coins with a real price series: +33 / +3 / +12%.
+- Against random shorts in coins that had fallen just as much: better than 100 / 97 / 100% of them.
+- Ten large coins with Binance's own candles, all survivors, which works against a short: +1.2, −2.2 (one trade) and +5.0%
+  per trade.
+
+It does **not** work while BTC is weak (−6 / −25 / −15%). Everything falls together then and bounces are violent. So this is
+not a way to earn from a falling market: like the buying modes it waits for a healthy one, and sells the coins that are left
+behind.
+
+What this does not prove: one of 63 combinations was picked, trades come in clusters (in 47
+different months since 2019, whose averages are +4.4% with t = 2.6), and 2022–23 had only 30 trades. On the ten coins the server's rules made
++4.5% with 16 trades, too few to judge. The server's test, with every futures coin and real funding, decides; the days since
+24 December 2026 are shown apart.
 
 ### A published model as a check
 
@@ -178,7 +214,7 @@ counts.
 ## PAPER trades
 
 Since step 4e the modes that passed (`PAPER_MODES` in `decision/paper_service.py`: Spot days, futures days long, Spot
-weeks) are followed on live prices. Nothing is bought or sold and no order is sent.
+weeks, and the new short mode as soon as it passes) are followed on live prices. Nothing is bought or sold and no order is sent.
 
 - **When.** Once a day, when the daily candles close at 00:00 UTC (07:00 WIB). A worker that starts later still decides
   within three hours (days) or one hour (weeks); after that the next day decides.

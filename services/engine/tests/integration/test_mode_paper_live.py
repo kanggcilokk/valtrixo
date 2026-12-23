@@ -277,7 +277,7 @@ async def test_a_weak_market_waits_and_says_when_it_turns(world: World) -> None:
     states = {s.mode: s for s in await world.rows(ModeState)}
     assert set(states) == {"spot_days", "spot_weeks"} and states["spot_weeks"].strong is False
     (start,) = world.telegram.texts()
-    assert "di bawah rata-rata" in start and "tidak ada sinyal beli" in start
+    assert "di bawah rata-rata" in start and "tidak ada sinyal baru" in start
     await world.next_midnight({"BTCUSDT": 1.4})  # above its average now
     texts = world.telegram.texts()
     assert "Pasar sehat lagi" in texts[1] and {t.mode for t in await world.rows(ModeTrade)} >= {"spot_weeks"}
@@ -364,6 +364,36 @@ async def test_a_short_term_signal_in_both_markets_warns_against_doubling(
     t = (await world.trades("futures_days_long"))["SOLUSDT"]
     assert t.state == "closed" and t.exit_reason == "stop" and t.result == pytest.approx(-0.096, abs=5e-3)
     assert {m.kind for m in await world.rows(NotificationLog)} == {"decision", "signal", "exit"}
+
+
+async def test_a_mode_that_passes_later_joins_and_shorts_only_a_healthy_market(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await healthy(world)
+    await world.report()
+
+    async def found(_self: Any, _s: Any, m: mo.Mode, _coins: dict[str, Bars], _day: int) -> list[Any]:
+        return [ps._Candidate("SOLUSDT", 170.0, 8.0, 1e8)] if m.side < 0 else []
+
+    monkeypatch.setattr(ps.ModesPaper, "_days", found)
+    await world.close()
+    await world.report("futures_days_fade")  # its history test passes a little later the same night
+    await world.step()
+    t = (await world.trades("futures_days_fade"))["SOLUSDT"]
+    assert t.side == "short" and t.stop > t.price > t.targets[0]
+    texts = world.telegram.texts()
+    assert sum("ikut uji coba" in x for x in texts) == 1 and "SHORT SOL/USDT" in texts[-1]
+    await world.step({"SOLUSDT": 1.15})
+    await world.step()
+    t = (await world.trades("futures_days_fade"))["SOLUSDT"]
+    assert t.state in ("missed", "closed") and (t.result or 0) <= 0
+
+    # BTC falls below its average: no more shorts, although shorting a weak market sounds right
+    before = [x.id for x in await world.rows(ModeTrade) if x.mode == "futures_days_fade"]
+    await world.next_midnight({"BTCUSDT": 0.5})
+    states = {s.mode: s.strong for s in await world.rows(ModeState)}
+    assert states["futures_days_fade"] is False
+    assert before == [x.id for x in await world.rows(ModeTrade) if x.mode == "futures_days_fade"]
 
 
 async def test_the_strategy_itself_decides_on_the_daily_close(world: World) -> None:

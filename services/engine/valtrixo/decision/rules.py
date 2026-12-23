@@ -23,7 +23,7 @@ import numpy as np
 from valtrixo.core.timeframes import Timeframe
 from valtrixo.signals.bars import Bars
 from valtrixo.signals.exits import PRESETS, ExitPlan, TakeProfit
-from valtrixo.signals.strategies import ENTRY_TF, STRATEGIES, SignalSet
+from valtrixo.signals.strategies import ENTRY_TF, STRATEGIES, SignalSet, any_strategy
 
 ENGINE_VERSION = "1.0"
 MIN_SCORE = 65.0
@@ -64,7 +64,7 @@ Agreement = Literal["with", "against", "none"]
 
 def plan_for(key: str) -> ExitPlan:
     """The exit plan the engine uses for a strategy, live and in the record."""
-    preset = STRATEGIES[key].spec.default_preset
+    preset = any_strategy(key).spec.default_preset
     return TREND_PLAN if preset == "trend" else PRESETS[preset]
 
 

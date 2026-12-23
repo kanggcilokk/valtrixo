@@ -19,6 +19,10 @@ coins and lost. Breakouts carry on in the largest coins and tend to be given bac
 Version 4 leaves the 4H breakout out of those buys. Its stops are so close that costs and noise ate most of
 its result; the daily breakout alone trades half as often and earns about three times as much per trade.
 docs/TRADING_MODES.md has how both were found and everything that was tried.
+
+Shorting breakdowns earned no more than shorting at random. The short mode now does the opposite: it shorts
+weak coins while they bounce, in a market that is healthy as a whole. It has a new key, so the other modes and
+their PAPER trades go on as they were.
 """
 
 from __future__ import annotations
@@ -38,7 +42,7 @@ from valtrixo.forecast.features import Funding
 from valtrixo.forecast.history import Span, in_spans, month_starts
 from valtrixo.signals import indicators as ind
 from valtrixo.signals.bars import Bars
-from valtrixo.signals.strategies import STRATEGIES
+from valtrixo.signals.strategies import any_strategy
 
 MODES_VERSION = "4.0-uji"
 WEEKS_START = 1_546_300_800_000  # 2019-01-01, the first year with enough liquid coins on Binance
@@ -66,8 +70,9 @@ MIN_PAST = 30  # finished trades before their results may be used to say what is
 WIN_TOLERANCE = 0.10
 RANGE_SHARE = (0.35, 0.65)  # of winners inside a range that should hold half of them
 BEST = 5
-# one-sided 95% when eight candidates have been tested (Bonferroni): four modes, two of them in three versions
-Z_STRICT = 2.50
+# one-sided 95% when nine candidates have been tested (Bonferroni): four modes, two of them in three versions,
+# one in two
+Z_STRICT = 2.54
 
 # --- the same coins and exits, bought at random moments: what the signal itself adds
 RANDOM_DRAWS = 6  # random moments per real trade
@@ -85,11 +90,17 @@ class Mode:
     market_filter: bool = True
     late_days: int = 0  # enter this many days after the signal, to see what being late costs
     coins: int | None = None  # only the most traded so many of the month; None: every coin that counts
+    needs: int = 0  # the market the filter wants: +1 healthy, -1 weak, 0 the one that suits the side
     of: str | None = None  # a comparison for this mode, not a candidate
+
+    @property
+    def regime(self) -> int:
+        return self.needs or self.side
 
 
 DAILY_TREND, LONG_TREND = ("trend_1d",), ("trend_4h", "trend_1d")
 SHORT_TREND = ("trend_4h_short", "trend_1d_short")
+FADE = ("fade_1d_short",)
 MODES: tuple[Mode, ...] = (
     Mode("spot_days", "spot", 1, "days", DAILY_TREND, coins=LARGEST),
     Mode("spot_days_any", "spot", 1, "days", DAILY_TREND, market_filter=False, coins=LARGEST, of="spot_days"),
@@ -115,9 +126,27 @@ MODES: tuple[Mode, ...] = (
     Mode("futures_days_long_20", "futures", 1, "days", DAILY_TREND, coins=20, of="futures_days_long"),
     Mode("futures_days_long_all", "futures", 1, "days", DAILY_TREND, of="futures_days_long"),
     Mode("futures_days_long_4h", "futures", 1, "days", LONG_TREND, coins=LARGEST, of="futures_days_long"),
-    # on the ten coins, shorting only in a weak market did worse than shorting always
-    Mode("futures_days_short", "futures", -1, "days", SHORT_TREND, market_filter=False),
-    Mode("futures_days_short_weak", "futures", -1, "days", SHORT_TREND, of="futures_days_short"),
+    Mode("futures_days_fade", "futures", -1, "days", FADE, needs=1),
+    Mode(
+        "futures_days_fade_any",
+        "futures",
+        -1,
+        "days",
+        FADE,
+        market_filter=False,
+        needs=1,
+        of="futures_days_fade",
+    ),
+    Mode("futures_days_fade_15", "futures", -1, "days", FADE, coins=LARGEST, needs=1, of="futures_days_fade"),
+    Mode(
+        "futures_days_fade_20", "futures", -1, "days", ("fade20_1d_short",), needs=1, of="futures_days_fade"
+    ),
+    Mode(
+        "futures_days_fade_30", "futures", -1, "days", ("fade30_1d_short",), needs=1, of="futures_days_fade"
+    ),
+    Mode(
+        "futures_days_short", "futures", -1, "days", SHORT_TREND, market_filter=False, of="futures_days_fade"
+    ),
 )
 
 
@@ -260,19 +289,20 @@ class DaysCoin:
         market: Market,
         costs: ExecutionRules,
         funding: Funding | None = None,
+        regime: int = 0,
     ) -> None:
         frames = rec.frames_from(h1, d1)
         self.symbol, self.side, self.costs, self.funding = symbol, side, costs, funding
         self.bars = b = frames[Timeframe.M15]
         self.closes = b.open_time + rec.M15
-        self.allowed = market.at(self.closes, side)
+        self.allowed = market.at(self.closes, regime or side)
         self.traded = np.concatenate([[0.0], np.cumsum(b.volume * b.close)])
         self.entries: dict[str, np.ndarray] = {}
         self.atr: dict[str, np.ndarray] = {}
         if len(b) < 200 or len(d1) < 60:
             return
         for key in strategies:
-            s = STRATEGIES[key].evaluate(frames, btc)
+            s = any_strategy(key).evaluate(frames, btc)
             self.entries[key], self.atr[key] = s.entry, s.features["atr"]
 
     def trade(self, key: str, i: int) -> ModeTrade | None:
@@ -654,7 +684,7 @@ def report(
     random = random_totals(pool, start, end) if pool is not None else None
     checks = judge(chosen, run, dear, halves, btc, told, random)
     unseen = None
-    if mode.coins is not None and start < UNSEEN_FROM < end:
+    if mode.of is None and start < UNSEEN_FROM < end:
         later = run_account(chosen, UNSEEN_FROM, end)
         unseen = _figures(later) | {"from": UNSEEN_FROM, "taken": later.taken}
     passed = all(c.passed for c in checks)

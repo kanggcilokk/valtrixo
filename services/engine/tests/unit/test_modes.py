@@ -13,7 +13,9 @@ from valtrixo.backtest.positions import ExecutionRules
 from valtrixo.core.timeframes import DAY_MS, HOUR_MS, Timeframe
 from valtrixo.decision import modes as mo
 from valtrixo.decision import records as rec
+from valtrixo.decision import rules as dr
 from valtrixo.signals.bars import Bars, aggregate
+from valtrixo.signals.strategies import STRATEGIES, any_strategy
 
 COSTS = rec.costs_for("spot", 0.1, None, 5)
 FREE = ExecutionRules(fee=0.0, market_cost=0.0)
@@ -360,8 +362,8 @@ def test_days_the_choice_of_coins_never_saw_are_shown_apart() -> None:
     assert r["unseen"]["return_pct"] < 0 < r["account"]["return_pct"] and r["largest"] == mo.LARGEST
     assert r["random"]["beaten"] == 0.0  # the random trades are the same ones here, so nothing is beaten
     assert next(c["passed"] for c in r["checks"] if c["code"] == "better_than_random") is False
-    everything = next(m for m in mo.MODES if m.key == "spot_days_all")
-    plain = mo.report(everything, rows, start, start + 520 * DAY_MS, btc, COSTS)
+    comparison = next(m for m in mo.MODES if m.key == "spot_days_all")
+    plain = mo.report(comparison, rows, start, start + 520 * DAY_MS, btc, COSTS)
     assert plain["unseen"] is None and plain["random"] is None
 
 
@@ -392,5 +394,37 @@ def test_modes_have_unique_keys_and_every_comparison_belongs_to_a_mode() -> None
         "spot_days",
         "spot_weeks",
         "futures_days_long",
-        "futures_days_short",
+        "futures_days_fade",
     ]
+
+
+def test_the_short_mode_sells_the_bounce_of_a_weak_coin_in_a_healthy_market() -> None:
+    fade = any_strategy("fade_1d_short")
+    m15 = trending_15m(120 * 96, seed=9, drift=0.0, wave=0.0, period=900)
+    n = 120
+    closes = np.full(n, 100.0)
+    closes[80:95] = np.linspace(99, 62, 15)  # -38% in two weeks
+    closes[95:] = 60.0
+    closes[100:103] = (62, 65, 66)  # +10% from 60 within a week
+    closes[103:] = 60.0
+    d1 = daily(closes)
+    frames = rec.frames_from(aggregate(m15, Timeframe.H1), d1)
+    s = fade.evaluate(frames, frames)
+    days = np.unique((s.open_time[s.entry] - T0) // DAY_MS)
+    assert days.tolist() == [102] and s.side == -1  # +4.8% in a week on day 101 is not enough yet
+    assert "fade_1d_short" not in STRATEGIES and "fade_1d_short" not in dr.SOURCES  # not the engine's
+    assert dr.plan_for("fade_1d_short") is dr.TREND_PLAN
+
+    ends = d1.open_time + DAY_MS
+    old, mo.MARKET_DAYS = mo.MARKET_DAYS, 1
+    try:
+        h1 = aggregate(m15, Timeframe.H1)
+        for healthy_now in (True, False):
+            market = mo.Market(ends, np.full(n, healthy_now))
+            coin = mo.DaysCoin("AUSDT", -1, mo.FADE, h1, d1, frames, market, COSTS, regime=1)
+            assert set(coin.allowed[5000:].tolist()) == {healthy_now}
+    finally:
+        mo.MARKET_DAYS = old
+    by_key = {m.key: m for m in mo.MODES}
+    assert by_key["futures_days_fade"].regime == 1 and by_key["futures_days_short"].regime == -1
+    assert by_key["futures_days_long"].regime == by_key["spot_weeks"].regime == 1

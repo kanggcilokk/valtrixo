@@ -81,7 +81,7 @@ async def test_records_and_the_engine_test_are_stored_per_market(
             compared = r["term"] == "days" and r["compare_with"] is None
             assert (r["random"] is not None) == compared
             assert ("better_than_random" in {c["code"] for c in r["checks"]}) == compared
-            assert (r["unseen"] is not None) == (r["largest"] is not None)
+            assert (r["unseen"] is not None) == (r["compare_with"] is None)
         kept = await drepo.newest_records(session, "spot", mo.MODES_VERSION)
         assert set(kept) == {mo.row_key(m) for m in mo.MODES if m.market == "spot"}
         weeks = kept["mode:spot_weeks"].details

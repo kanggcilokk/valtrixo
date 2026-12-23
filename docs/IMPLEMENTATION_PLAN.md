@@ -413,6 +413,17 @@ Database: no change. No signals, no change to the engine that is paper trading. 
 Database: two new tables, nothing existing changed. The decision engine 1.0 is unchanged; an error in the modes cannot
 undo its step. Rollback: docs/TRADING_MODES.md.
 
+## Step 4f: the short mode turned around — complete
+
+| Work | Where |
+| --- | --- |
+| Shorting the bounce of a weak coin, for the modes only (`MODE_STRATEGIES`) | `valtrixo/signals/strategies.py` |
+| The mode `futures_days_fade` with four variants and the old breakdown next to it | `valtrixo/decision/modes.py` |
+| PAPER signals for shorts; a mode that passes later joins by itself | `paper_service.py`, `paper_messages.py` |
+| How it was found, and everything that was tried | docs/TRADING_MODES.md |
+
+Database: no change. The other modes keep their version and their PAPER trades. Rollback: docs/TRADING_MODES.md.
+
 Checked with unit tests (no look-ahead, gaps, delisting, accounting, every condition, noise against planted trends),
 integration tests (storage, API, dry run), simulated markets without any edge (nothing earned before costs), ten real
 coins, and a full-size rehearsal against a stand-in for Binance. Not yet run on the real delisted coins: that is what
