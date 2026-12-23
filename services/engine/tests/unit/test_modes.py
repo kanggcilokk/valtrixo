@@ -365,6 +365,25 @@ def test_days_the_choice_of_coins_never_saw_are_shown_apart() -> None:
     assert plain["unseen"] is None and plain["random"] is None
 
 
+def test_the_page_can_say_whether_the_market_is_healthy_now() -> None:
+    up, down = np.linspace(100, 200, 300), np.linspace(150, 90, 40)
+    now = mo.market_now(daily(np.concatenate([up, down])))
+    assert now is not None and not now["strong"] and now["distance_pct"] < -20
+    assert now["since"] == T0 + 301 * DAY_MS  # the end of the first day below the average
+    rising = mo.market_now(daily(up))
+    assert rising is not None and rising["strong"] and rising["distance_pct"] > 0
+    assert rising["since"] == T0 + mo.MARKET_DAYS * DAY_MS  # as far back as the average exists
+    assert mo.market_now(daily(up[:150])) is None
+
+
+def test_short_term_buys_follow_daily_candles_only() -> None:
+    by_key = {m.key: m for m in mo.MODES}
+    for key in ("spot_days", "futures_days_long"):
+        assert by_key[key].strategies == ("trend_1d",) and by_key[key].coins == mo.LARGEST
+        old = by_key[f"{key}_4h"]  # version 3 stays next to it
+        assert old.strategies == ("trend_4h", "trend_1d") and old.coins == mo.LARGEST and old.of == key
+
+
 def test_modes_have_unique_keys_and_every_comparison_belongs_to_a_mode() -> None:
     keys = [m.key for m in mo.MODES]
     assert len(set(keys)) == len(keys) and all(len(mo.row_key(m)) <= 40 for m in mo.MODES)

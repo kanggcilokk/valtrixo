@@ -8,8 +8,9 @@ no edge: −0.08R per trade on Spot and 0.00R on futures. The owner wants two ki
 saying how much it usually makes and until when. Before such signals exist, both ways of trading have to show that they
 work.
 
-**Version 3 (this one)** corrects the short-term buys, which failed in version 2, and adds a comparison with random
-entries for every short-term mode. The long-term mode and the short mode keep their rules.
+**Version 4 (this one)** takes the 4H breakout out of the short-term buys; they follow daily candles only. Version 3 had
+limited them to the largest coins and added a comparison with random entries for every short-term mode. The long-term mode
+and the short mode keep their rules.
 
 ## The rules
 
@@ -17,7 +18,7 @@ entries for every short-term mode. The long-term mode and the short mode keep th
 | --- | --- | --- |
 | Market | Spot long; futures long and short | Spot long |
 | Coins | longs: the 15 most traded of the month; shorts: the 50 most traded | the 50 most traded of the month |
-| Buy | the existing trend breakouts on 4H and 1D | the daily close is above the closes of 10, 20, 40 and 80 days ago |
+| Buy | longs: the existing trend breakout on 1D; shorts: those on 4H and 1D | the daily close is above the closes of 10, 20, 40 and 80 days ago |
 | Only when | BTC's daily close is above its 200-day average (longs) | the same |
 | Sell | stop 2 ATR, targets at 2R and 4R, trailing stop, a week at most | at most two of the four horizons are still up, BTC falls below its average, or a stop 3 daily ATR below the entry |
 | Tested on | three years, hourly candles | from January 2019, daily candles |
@@ -27,7 +28,8 @@ more than the account's own money, valued every day. The owner's risk settings a
 over time. Which coins are the most traded is decided at the start of each month from the 30 days before; a coin that was
 delisted while held is valued at its last price.
 
-Next to each mode: the same without the BTC filter, with 10, 20 or all coins (short-term longs), entering a day late
+Next to each mode: the same without the BTC filter, with 10, 20 or all coins and with the 4H breakout added (short-term
+longs), entering a day late
 (weeks), doubled costs, without its five best trades, holding BTC, and holding the same coins.
 
 ## What a mode has to show
@@ -46,7 +48,7 @@ Written down on 23 December 2026, before the test ran on the server.
 - **failed** (tidak lolos): one or more conditions missed. No signals.
 - **paper** (lolos, belum terbukti): all met. It may go on to PAPER signals in a next step.
 - **proven** (lolos, buktinya kuat): all met, and the lower bound of the average monthly result is above zero at a
-  level that allows for the six candidates tested so far: four modes, two of them in two versions.
+  level that allows for the eight candidates tested so far: four modes, two of them in three versions.
 
 Neither is permission to use real money; that comes after paper trading that resembles the test.
 
@@ -99,14 +101,54 @@ Up to 20 coins every variant tried (three filters, three holding times, four siz
 15 coins the signal beat 85% of random entries in 2022–23 and 99% in 2024–26. This agrees with published work: weekly
 momentum exists in large, liquid coins, and small, illiquid ones reverse (Fičura 2023, FFA Working Papers 5:003).
 
-15 was taken because it lies in the middle of the sizes that worked, not because it was the best. It is the only change:
-the breakout, the BTC filter, the stop, the targets and the seven days are those of version 2.
+15 was taken because it lies in the middle of the sizes that worked, not because it was the best.
 
-What this does not prove: the size was chosen after seeing 2020 to May 2026, so good results there are expected. Only
-the days since 24 May 2026 are new to it. The page shows them on their own line, and paper trading adds to them.
+### Version 3 on the server, and the 4H breakout
 
-With the real rules on Binance's hourly candles, but only ten large coins, version 3 made +50% in three years (deepest
-fall 24%, better than 99% of random entries) and missed one condition: the first half was −3%. The server's test decides.
+| Mode, 23 December 2026 | Result | Deepest fall | Verdict |
+| --- | --- | --- | --- |
+| Spot days | +5% | 37% | failed: double cost, BTC, first half −17% |
+| Futures days, long | +41% | 30% | passed, not proven; with 20 coins −5% |
+| Futures days, short | +221% | 27% | failed: better than 84% of random shorts, which made +133% themselves |
+| Spot weeks | +517% since 2019 | 38% | passed, not proven |
+
+The research above had used daily candles only, but the mode also traded the 4H breakout. Apart, on ten large coins with
+real hourly candles (September 2022 to December 2026, only while among the 15 most traded, Spot costs):
+
+| Signal | Trades | Average | Median stop | Result | Deepest fall | Halves |
+| --- | --- | --- | --- | --- | --- | --- |
+| 4H and 1D (version 3) | 491 | +1.1% | 4.2% | +75% | 24% | 0 / +78% |
+| 4H only | 480 | +0.9% | 3.9% | +57% | 25% | −3 / +64% |
+| **1D only** | 238 | +2.6% | 9.4% | +95% | 20% | +29 / +54% |
+
+The 4H stop is so close that ordinary noise hits it, and with 1% risk a close stop means a large position, so every trade
+pays more in costs. On the wide daily data 24 settings of the daily breakout (10, 20 or 40-day high; 7 or 14 days; 10, 15,
+20 or 30 coins) were compared from 2019: on 10 to 20 coins 17 of 18 made money in all three periods, and the 20-day high
+held for 7 days did on every size. The rule keeps those existing values.
+
+What this does not prove: everything up to 23 December 2026 was looked at while choosing, so good results there are
+expected. Only days from 24 December 2026 are new to the rule. The page shows them on their own line as they come.
+
+### Shorts: no edge found
+
+Short versions were tested on the wide daily data from 2019 to May 2026: the breakdown rule on 50 coins, only older or
+only young coins, only in a weak BTC or altcoin market, only coins weaker than BTC, and nine trend lengths at once. All
+lost over the whole period (−2% to −58%); 2022 was the only year in which every one made money. The server's three years
+were good because the average coin lost 90%. That data has few of the coins that were listed in 2024 to 2026, so the
+server's result for those years is not contradicted, but it depends on such a market. The mode stays on the page and gives no
+signals.
+
+### A published model as a check
+
+Zarattini, Pagani and Barbon (2025, Swiss Finance Institute 25-80) combine breakouts of 5 to 360 days on the 20 most
+traded coins, sized by volatility. Rebuilt on the wide data it made about 0.9 in return per unit of volatility (Sharpe) from
+2019, on 5 as well as 50 coins, and nothing in the 14 months after its data ends (0% on 20 coins, against −13% for BTC). At equal sizing
+the weeks mode comes close to it (0.76 against 0.90 on 50 coins), so it was not replaced.
+
+### Expect long silences
+
+Buys wait while BTC is below its 200-day average. That kept both buying modes out of the market in 2022, and it is so again since the close of 12 November 2026: on 21
+December BTC was 34% below it. The page says so above the results.
 
 ## Why these rules
 
@@ -131,11 +173,11 @@ cd /opt/valtrixo/services/engine && .venv/bin/python -m valtrixo.decision.evalua
 
 The first run downloads daily candles back to April 2018, for coins that were delisted since then too, so it takes longer.
 They stay in the cache. In a rehearsal with the history in place the whole evaluation took about three minutes and
-0.57 GB. Results are rows in `setup_records` with `strategy_key` `mode:…` and `engine_version` `3.0-uji`; there is no
-migration. Version 2's rows stay and are no longer shown.
+0.57 GB. Results are rows in `setup_records` with `strategy_key` `mode:…` and `engine_version` `4.0-uji`; there is no
+migration. Rows of earlier versions stay and are no longer shown.
 
 ## Rollback
 
 `migrate.sh --rollback <commit>` returns to the previous release; no database change has to be undone. The rows of the
-test may stay: nothing else reads them. `DELETE FROM setup_records WHERE engine_version = '3.0-uji'` removes them; the previous release then shows its
+test may stay: nothing else reads them. `DELETE FROM setup_records WHERE engine_version = '4.0-uji'` removes them; the previous release then shows its
 own results again.

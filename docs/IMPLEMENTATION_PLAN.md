@@ -390,6 +390,16 @@ Database: no change. No signals, no change to the engine that is paper trading. 
 
 Database: no change. No signals, no change to the engine that is paper trading. Rollback: docs/TRADING_MODES.md.
 
+## Step 4d: short-term buys on daily candles — complete
+
+| Work | Where |
+| --- | --- |
+| Short-term buys follow the daily breakout only; the version with 4H stays as a comparison | `valtrixo/decision/modes.py` |
+| BTC against its 200-day average now, and since when | `modes.py` (`market_now`), `apps/web/src/app/performance/modes.tsx` |
+| Shorts and a published trend model checked on wide data from 2019 | docs/TRADING_MODES.md |
+
+Database: no change. No signals, no change to the engine that is paper trading. Rollback: docs/TRADING_MODES.md.
+
 Checked with unit tests (no look-ahead, gaps, delisting, accounting, every condition, noise against planted trends),
 integration tests (storage, API, dry run), simulated markets without any edge (nothing earned before costs), ten real
 coins, and a full-size rehearsal against a stand-in for Binance. Not yet run on the real delisted coins: that is what
