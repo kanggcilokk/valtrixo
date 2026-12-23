@@ -379,6 +379,17 @@ the engine ends at −2%: it does not find profit where there is none. Not yet r
 
 Database: no change. No signals, no change to the engine that is paper trading. Rollback: docs/TRADING_MODES.md.
 
+## Step 4c: the short-term buys corrected — complete
+
+| Work | Where |
+| --- | --- |
+| Each coin's place by volume, month by month | `valtrixo/forecast/history.py` (`places`, `largest`) |
+| Short-term buys on the 15 most traded coins; comparisons with 10, 20 and all coins | `valtrixo/decision/modes.py` |
+| Random entries in the same coins with the same exits, as a sixth condition for short-term modes | `modes.py` (`DaysCoin.random`), `evaluate.py` |
+| Days after the research data on their own line; no "never calculated" line while a calculation runs | `apps/web/src/app/performance/modes.tsx` |
+
+Database: no change. No signals, no change to the engine that is paper trading. Rollback: docs/TRADING_MODES.md.
+
 Checked with unit tests (no look-ahead, gaps, delisting, accounting, every condition, noise against planted trends),
 integration tests (storage, API, dry run), simulated markets without any edge (nothing earned before costs), ten real
 coins, and a full-size rehearsal against a stand-in for Binance. Not yet run on the real delisted coins: that is what

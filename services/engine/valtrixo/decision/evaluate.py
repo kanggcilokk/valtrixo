@@ -23,6 +23,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from valtrixo.backtest.positions import ExecutionRules
@@ -35,7 +36,7 @@ from valtrixo.db.session import create_engine, session_factory
 from valtrixo.decision import modes as mo
 from valtrixo.decision import records as rec
 from valtrixo.decision import rules as dr
-from valtrixo.forecast.history import BTC, Collected, History, HistoryError
+from valtrixo.forecast.history import BTC, Collected, History, HistoryError, in_spans, largest
 from valtrixo.forecast.train import (
     DAILY_WARMUP_DAYS,
     FUNDING_WARMUP_DAYS,
@@ -226,6 +227,10 @@ async def evaluate_modes(
     dead = set(found.delisted)
     daily: dict[str, Bars] = {}
     trades: dict[str, dict[str, list[mo.ModeTrade]]] = {m.key: {} for m in modes}
+    pools: dict[str, dict[str, list[list[mo.ModeTrade]]]] = {
+        m.key: {} for m in modes if m.of is None and not weeks
+    }
+    spans_of = {n: found.spans if n is None else largest(found.places, n) for n in {m.coins for m in modes}}
 
     async def load(symbol: str) -> None:
         gone, spans = symbol in dead, found.spans[symbol]
@@ -240,13 +245,27 @@ async def evaluate_modes(
         funding = None
         if market == "futures":
             funding = await history.funding(symbol, start - FUNDING_WARMUP_DAYS * DAY_MS, end, gone)
-        for side, keys in {(m.side, m.strategies) for m in modes}:
-            got = await asyncio.to_thread(
-                mo.days_trades, symbol, side, keys, h1, d1, btc, healthy, spans, costs, funding
-            )
+
+        def work(side: int, keys: tuple[str, ...]) -> None:
+            coin = mo.DaysCoin(symbol, side, keys, h1, d1, btc, healthy, costs, funding)
+            got = coin.setups(spans)
             for m in modes:
-                if (m.side, m.strategies) == (side, keys):
-                    trades[m.key][symbol] = [t for t, allowed in got if allowed or not m.market_filter]
+                own = spans_of[m.coins].get(symbol, [])
+                if (m.side, m.strategies) != (side, keys) or not own:
+                    continue
+                at = in_spans(np.array([t.signal_ms for t, _ok in got], dtype=np.int64), own)
+                kept = [
+                    t
+                    for (t, ok), inside in zip(got, at, strict=True)
+                    if inside and (ok or not m.market_filter)
+                ]
+                trades[m.key][symbol] = kept
+                if m.key in pools:
+                    taken = [t for t in mo.one_per_coin(kept) if start <= t.signal_ms < end]
+                    pools[m.key][symbol] = coin.random(taken, own, m.market_filter)
+
+        for side, keys in sorted({(m.side, m.strategies) for m in modes}):
+            await asyncio.to_thread(work, side, keys)
 
     symbols = sorted(found.spans)
     failed = await history.each("uji mode", symbols, load, 2)
@@ -254,20 +273,22 @@ async def evaluate_modes(
         raise HistoryError(f"{len(failed)} dari {len(symbols)} koin gagal diunduh")
     history.progress("menilai hasil")
 
-    def work() -> list[dict[str, Any]]:
-        basket = rec.basket(daily, found.spans, start, end)
-        coins = {
-            "coins": len(found.spans),
-            "delisted_coins": len(found.delisted),
-            "delisted_known": found.delisted_known,
-        }
+    def judge_all() -> list[dict[str, Any]]:
+        baskets = {n: rec.basket(daily, spans, start, end) for n, spans in spans_of.items()}
         out = []
         for m in modes:
             rows = [t for s in sorted(trades[m.key]) for t in trades[m.key].pop(s)]
-            out.append(_clean(mo.report(m, rows, start, end, btc_d1, costs, basket) | coins))
+            pool = [d for s in sorted(pools[m.key]) for d in pools[m.key].pop(s)] if m.key in pools else None
+            coins = {
+                "coins": len(spans_of[m.coins]),
+                "delisted_coins": len(dead & set(spans_of[m.coins])),
+                "delisted_known": found.delisted_known,
+            }
+            told = mo.report(m, rows, start, end, btc_d1, costs, baskets[m.coins], pool)
+            out.append(_clean(told | coins))
         return out
 
-    return await asyncio.to_thread(work)
+    return await asyncio.to_thread(judge_all)
 
 
 def mode_rows(reports: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -299,6 +320,7 @@ def describe_mode(r: dict[str, Any]) -> str:
         f"penurunan terdalam {a['max_drawdown_pct']:.1f}%, "
         f"biaya dobel {r['double_cost']['return_pct']:+.1f}%, "
         f"BTC {btc.get('return_pct', 0):+.1f}%, {r['trades']} trade"
+        + (f", mengalahkan {r['random']['beaten']:.0%} masuk acak" if r["random"] else "")
         + (f", tidak lolos: {', '.join(failed)}" if failed else "")
     )
 

@@ -194,12 +194,15 @@ def month_starts(start: int, end: int) -> list[int]:
 Span = tuple[int, int]
 
 
-def memberships(
+Place = tuple[int, int, int]  # from, until, and the coin's place by volume in that month (1 = most traded)
+
+
+def places(
     daily: dict[str, Bars], start: int, end: int, *, size: int, min_volume: float, min_days: int
-) -> dict[str, list[Span]]:
-    """The periods in which each coin belonged to the most liquid ``size``, judged at the start of every month
-    from the days before it. A coin that is delisted later stays in for the months it was popular."""
-    out: dict[str, list[Span]] = {}
+) -> dict[str, list[Place]]:
+    """Every month's most liquid ``size`` coins with their place, judged at the start of the month from the
+    days before it. A coin that is delisted later stays in for the months it was popular."""
+    out: dict[str, list[Place]] = {}
     months = month_starts(start, end)
     for i, month in enumerate(months):
         until = months[i + 1] if i + 1 < len(months) else end
@@ -213,14 +216,34 @@ def memberships(
             if traded < min_volume or float(np.std(np.diff(np.log(close)))) < STABLE_MOVE:
                 continue
             ranked.append((traded, symbol))
-        chosen = [s for _v, s in sorted(ranked, reverse=True)[:size]]
-        for symbol in chosen:
-            spans = out.setdefault(symbol, [])
-            if spans and spans[-1][1] == month:
-                spans[-1] = (spans[-1][0], until)
-            else:
-                spans.append((max(month, start), until))
+        for place, (_v, symbol) in enumerate(sorted(ranked, reverse=True)[:size], start=1):
+            out.setdefault(symbol, []).append((max(month, start), until, place))
     return out
+
+
+def largest(found: dict[str, list[Place]], size: int) -> dict[str, list[Span]]:
+    """The periods in which each coin was among the ``size`` most traded."""
+    out: dict[str, list[Span]] = {}
+    for symbol, rows in found.items():
+        spans: list[Span] = []
+        for a, b, place in rows:
+            if place > size:
+                continue
+            if spans and spans[-1][1] == a:
+                spans[-1] = (spans[-1][0], b)
+            else:
+                spans.append((a, b))
+        if spans:
+            out[symbol] = spans
+    return out
+
+
+def memberships(
+    daily: dict[str, Bars], start: int, end: int, *, size: int, min_volume: float, min_days: int
+) -> dict[str, list[Span]]:
+    """The periods in which each coin belonged to the most liquid ``size``."""
+    found = places(daily, start, end, size=size, min_volume=min_volume, min_days=min_days)
+    return largest(found, size)
 
 
 # --------------------------------------------------------------------------------------------- archive
@@ -291,6 +314,7 @@ class Collected:
     delisted: list[str] = field(default_factory=list)  # of the coins that counted
     delisted_known: bool = True  # False: the archive's list was unavailable, results lean to survivors
     skipped: dict[str, str] = field(default_factory=dict)
+    places: dict[str, list[Place]] = field(default_factory=dict)  # of the same coins, month by month
 
 
 Progress = Callable[[str], None]
@@ -537,7 +561,7 @@ class History:
             known = False
         s = self.settings
         spot = market == "spot"
-        spans = memberships(
+        ranked = places(
             daily,
             start,
             end,
@@ -545,7 +569,10 @@ class History:
             min_volume=s.universe_min_quote_volume if spot else s.futures_min_quote_volume,
             min_days=s.universe_min_history_days if spot else s.futures_min_history_days,
         )
-        return Collected(market, start, end, spans, sorted(gone & set(spans)), known, failed | failed_dead)
+        spans = largest(ranked, len(daily))
+        return Collected(
+            market, start, end, spans, sorted(gone & set(spans)), known, failed | failed_dead, ranked
+        )
 
 
 def in_spans(refs: I64, spans: list[Span]) -> np.ndarray[Any, np.dtype[np.bool_]]:
@@ -565,7 +592,9 @@ __all__ = [
     "RestrictedError",
     "in_spans",
     "join",
+    "largest",
     "memberships",
     "parse_rows",
+    "places",
     "tradable",
 ]

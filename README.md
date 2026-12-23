@@ -27,6 +27,7 @@ keys, never places orders and never requests withdrawal permissions. Leverage is
 | Step 3b | LightGBM forecast models, trained weekly on three years including delisted coins, used only where they beat the baselines on unseen data; forecast range on the coin chart | **Complete**, off until `FORECAST_MODEL_ENABLED=true` ([FORECASTS.md](docs/FORECASTS.md)) |
 | Step 4 | Decision engine: scored PAPER signals from strategies whose record in history is not a loss, HOLD/SELL for held coins, HOLD/CLOSE for futures positions in the journal, each message sent once; weekly strategy records and a walk-forward test of the engine | **Complete**, off until `DECISION_ENGINE_ENABLED=true`; not proven profitable ([DECISION_ENGINE.md](docs/DECISION_ENGINE.md)) |
 | Step 4b | Test of two trading modes, days and weeks, on up to eight years including delisted coins, with conditions set in advance and a check of "how much and until when" | **Complete**; a test only, no signals ([TRADING_MODES.md](docs/TRADING_MODES.md)) |
+| Step 4c | Short-term buys corrected: only the 15 most traded coins of the month; every short-term mode compared with random entries | **Complete**; a test only, no signals |
 | Next | 14 days of paper trading, dashboard, hardening | Planned, one pull request per step |
 | Later | One app with the Porto portfolio dashboard | Not scheduled |
 

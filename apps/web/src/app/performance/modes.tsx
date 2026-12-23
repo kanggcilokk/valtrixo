@@ -10,7 +10,7 @@ import { useApi } from "@/lib/useApi";
 const TEXT: Record<string, { title: string; rule: string }> = {
   spot_days: {
     title: "Spot jangka pendek",
-    rule: "Beli saat harga tembus high 5 hari (candle 4H) atau 20 hari (candle 1D), hanya saat BTC di atas rata-rata 200 hari. Ditutup lewat stop, target, atau paling lambat 7 hari.",
+    rule: "Beli saat harga tembus high 5 hari (candle 4H) atau 20 hari (candle 1D), hanya di 15 koin paling ramai bulan itu, dan hanya saat BTC di atas rata-rata 200 hari. Ditutup lewat stop, target, atau paling lambat 7 hari.",
   },
   spot_weeks: {
     title: "Spot jangka panjang",
@@ -27,9 +27,15 @@ const TEXT: Record<string, { title: string; rule: string }> = {
 };
 const COMPARE: Record<string, string> = {
   spot_days_any: "Tanpa filter BTC",
+  spot_days_10: "Hanya 10 koin paling ramai",
+  spot_days_20: "20 koin paling ramai",
+  spot_days_all: "Semua koin (cara lama)",
   spot_weeks_any: "Tanpa filter BTC",
   spot_weeks_late: "Telat masuk 1 hari",
   futures_days_long_any: "Tanpa filter BTC",
+  futures_days_long_10: "Hanya 10 koin paling ramai",
+  futures_days_long_20: "20 koin paling ramai",
+  futures_days_long_all: "Semua koin (cara lama)",
   futures_days_short_weak: "Short hanya saat BTC lemah",
 };
 const VERDICT: Record<ModeReport["verdict"], { label: string; tone: string; text: string }> = {
@@ -47,6 +53,7 @@ const pct = (v: number | null | undefined, digits = 0) =>
 const share = (v: number | null | undefined) => (v == null ? "—" : `${(v * 100).toFixed(0)}%`);
 const tone = (v: number | null | undefined) => (v == null || Math.abs(v) < 0.05 ? "" : v > 0 ? "text-up" : "text-down");
 const day = (v: number) => new Date(v).toLocaleDateString("id-ID", { month: "short", year: "numeric" });
+const fullDay = (v: number) => new Date(v).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" });
 const span = ([a, b]: [number, number]) => {
   const [x, y] = [Math.max(1, Math.round(a)), Math.max(1, Math.round(b))];
   return x === y ? `${x} hari` : `${x} sampai ${y} hari`;
@@ -66,6 +73,10 @@ function checkText(code: ModeCheck, m: ModeReport): string {
       return m.potential_check
         ? `Angka potensinya jujur: bilang ${share(m.potential_check.win_said)} trade untung, kenyataannya ${share(m.potential_check.win_real)}`
         : "Angka potensinya jujur: belum bisa dicek";
+    case "better_than_random":
+      return m.random
+        ? `Lebih baik dari masuk acak di koin yang sama: mengalahkan ${share(m.random.beaten)} dari ${m.random.accounts} percobaan (minimal 95%)`
+        : "Lebih baik dari masuk acak di koin yang sama: belum bisa dicek";
   }
 }
 
@@ -74,9 +85,13 @@ function Compare({ m, others }: { m: ModeReport; others: ModeReport[] }) {
     ["Mode ini", m.account, m.account.taken, true],
     ["Mode ini, biaya dobel", m.double_cost, m.account.taken],
     [`Mode ini, tanpa ${m.without_best.left_out} trade terbaik`, m.without_best, null],
+    ...(m.unseen
+      ? [[`Mode ini, sejak ${day(m.unseen.from)} saja`, { ...m.unseen, yearly_pct: undefined }, m.unseen.taken] as [string, Partial<AccountFigures>, number]]
+      : []),
+    ...(m.random ? [["Masuk acak, hasil tengahnya", { return_pct: m.random.return_pct }, null] as [string, Partial<AccountFigures>, null]] : []),
     ...others.map((o): [string, AccountFigures, number] => [COMPARE[o.mode] ?? o.mode, o.account, o.account.taken]),
     ["Simpan BTC", m.hold_btc, null],
-    ["Beli semua koin rata", m.hold_basket, null],
+    [m.largest ? "Beli koin-koin itu rata" : "Beli semua koin rata", m.hold_basket, null],
   ];
   return (
     <div className="overflow-x-auto">
@@ -209,7 +224,15 @@ function Mode({ m, others }: { m: ModeReport; others: ModeReport[] }) {
           </li>
         ))}
       </ul>
-      <Compare m={m} others={others} />
+      <div className="space-y-3">
+        <Compare m={m} others={others} />
+        {m.unseen ? (
+          <p className="max-w-prose text-xs text-muted">
+            Pilihan 15 koin dibuat dari data sebelum {fullDay(m.unseen.from)}. Baris &quot;sejak {day(m.unseen.from)}&quot; memakai data sesudahnya saja, jadi paling
+            jujur, tapi contohnya masih sedikit.
+          </p>
+        ) : null}
+      </div>
       <Years m={m} />
       {m.curve.length > 1 ? (
         <figure>
@@ -244,7 +267,7 @@ export function ModesView({ market }: { market: Market }) {
             {run.state === "running" ? `Sedang dihitung: ${run.stage}.` : `Perhitungan terakhir gagal: ${run.error ?? run.stage}`}
           </p>
         ) : null}
-        {d && !d.modes.length ? (
+        {d && !d.modes.length && run?.state !== "running" ? (
           <p className="text-muted">
             Belum pernah dihitung. Jalankan <code>systemctl start --no-block valtrixo-evaluate</code> di VPS.
           </p>

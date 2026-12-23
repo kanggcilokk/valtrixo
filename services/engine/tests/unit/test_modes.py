@@ -183,6 +183,33 @@ def test_days_trades_know_the_market_and_do_not_look_ahead() -> None:
             assert same and any(np.sign(p.r) == np.sign(t.result) for p in same)
 
 
+def test_random_entries_share_the_coin_the_exits_and_the_allowed_time() -> None:
+    m15 = trending_15m(260 * 96, seed=5, drift=0.0002, wave=0.05, period=900)
+    h1, d1 = aggregate(m15, Timeframe.H1), aggregate(m15, Timeframe.D1)
+    btc, market = rec.frames_from(h1, d1), mo.Market.of(d1)
+    coin = mo.DaysCoin("AUSDT", 1, ("trend_4h", "trend_1d"), h1, d1, btc, market, COSTS)
+    span = [(T0 + 205 * DAY_MS, T0 + 240 * DAY_MS)]
+    real = [t for t, ok in coin.setups(span) if ok]
+    pool = coin.random(real, span, True)
+    assert real and len(pool) == len(real) and all(0 < len(d) <= mo.RANDOM_DRAWS for d in pool)
+    for t, draws in zip(real, pool, strict=True):
+        assert {d.key for d in draws} == {t.key} and t.key in ("trend_4h", "trend_1d")
+        assert all(span[0][0] <= d.signal_ms < span[0][1] for d in draws)
+        assert all(market.at(np.array([d.signal_ms]), 1)[0] for d in draws)
+    assert pool == coin.random(real, span, True)  # the same every time
+    assert coin.random(real, [(T0 + 60 * DAY_MS, T0 + 100 * DAY_MS)], True) == []  # BTC's average is unknown
+    free = coin.random(real, [(T0 + 60 * DAY_MS, T0 + 100 * DAY_MS)], False)
+    assert free and all(d.signal_ms < T0 + 100 * DAY_MS for draws in free for d in draws)
+
+
+def test_random_accounts_are_ranked_against_the_mode() -> None:
+    pool = [[trade(d, 0.1), trade(d + 1, -0.1)] for d in range(0, 300, 10)]
+    totals = mo.random_totals(pool, T0, T0 + 320 * DAY_MS)
+    assert len(totals) == mo.RANDOM_ACCOUNTS and totals == sorted(totals) and totals[0] < 0 < totals[-1]
+    assert mo.beaten(totals, 9.0) == 1.0 and mo.beaten(totals, -0.9) == 0.0 and mo.beaten([], 1.0) == 0.0
+    assert mo.random_totals([], T0, T0 + 9 * DAY_MS) == []
+
+
 # ------------------------------------------------------------------------------------------- the account
 def run(rows: list[mo.ModeTrade], days: int = 60, **kw: Any) -> mo.Run:
     return mo.run_account(rows, T0, T0 + days * DAY_MS, **kw)
@@ -275,6 +302,9 @@ def test_every_condition_can_fail_alone() -> None:
     assert judged(told=TOLD | {"win_real": 0.25}) == {"potential_right"}
     assert judged(told=TOLD | {"up_inside": 0.2}) == {"potential_right"}
     assert judged(told=None) == {"potential_right"}
+    assert judged(random=[0.0] * 96 + [99.0] * 4) == set()
+    assert judged(random=[0.0] * 90 + [99.0] * 10) == {"better_than_random"}
+    assert judged(random=[]) == {"better_than_random"}  # nothing to compare with is not a pass
 
 
 def coins(drift: float, n: int, seed: int) -> dict[str, Bars]:
@@ -317,6 +347,22 @@ def test_the_report_shows_years_the_best_trades_and_the_message_figures() -> Non
     p = r["potential"]
     assert p["up_pct"][0] > 0 > p["down_pct"][1] and 0 < p["win"] < 1
     assert len(r["curve"]) <= 240 and r["curve"][-1][1] == pytest.approx(r["account"]["return_pct"], abs=0.01)
+
+
+def test_days_the_choice_of_coins_never_saw_are_shown_apart() -> None:
+    start = mo.UNSEEN_FROM - 400 * DAY_MS
+    first = (start - T0) / DAY_MS
+    rows = [trade(first + d, 0.1 if d < 400 else -0.1) for d in range(0, 500, 10)]
+    btc = daily(np.linspace(100, 101, 900), start=start - 300 * DAY_MS)
+    mode = next(m for m in mo.MODES if m.key == "spot_days")
+    r = mo.report(mode, rows, start, start + 520 * DAY_MS, btc, COSTS, pool=[[t] for t in rows])
+    assert r["unseen"]["from"] == mo.UNSEEN_FROM and r["unseen"]["taken"] == 10
+    assert r["unseen"]["return_pct"] < 0 < r["account"]["return_pct"] and r["largest"] == mo.LARGEST
+    assert r["random"]["beaten"] == 0.0  # the random trades are the same ones here, so nothing is beaten
+    assert next(c["passed"] for c in r["checks"] if c["code"] == "better_than_random") is False
+    everything = next(m for m in mo.MODES if m.key == "spot_days_all")
+    plain = mo.report(everything, rows, start, start + 520 * DAY_MS, btc, COSTS)
+    assert plain["unseen"] is None and plain["random"] is None
 
 
 def test_modes_have_unique_keys_and_every_comparison_belongs_to_a_mode() -> None:

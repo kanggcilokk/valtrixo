@@ -61,7 +61,8 @@ class StubHistory:
         if self.fail:
             raise HistoryError(self.fail)
         self.progress("daftar koin")
-        return Collected(market, start, end, {s: [(start, end)] for s in self.h1}, ["C11USDT"])
+        places = {s: [(start, end, i)] for i, s in enumerate(self.h1, start=1)}
+        return Collected(market, start, end, {s: [(start, end)] for s in self.h1}, ["C11USDT"], places=places)
 
     async def bars(self, _m: str, symbol: str, tf: Timeframe, start: int, end: int, _dead: bool) -> Bars:
         b = (self.h1 if tf is Timeframe.H1 else self.d1)[symbol].until(end - 1)
