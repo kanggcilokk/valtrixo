@@ -11,11 +11,17 @@ Buying needs a healthy market in both: BTC's daily close above its 200-day avera
 The rules and the conditions for passing were written down before the test on the server's data. They were
 chosen on ten large coins, where every variation tried gave similar results; the variant with fewer trades was
 taken because a person has to place them. Changing a rule means a new ``MODES_VERSION``.
+
+Version 3 corrects how the short-term buys are read. Version 2 bought a breakout on any of the 50 most traded
+coins and lost. Breakouts carry on in the largest coins and tend to be given back in smaller ones, so only the
+15 most traded coins of the month are bought now; nothing else about the rule changed. See
+docs/TRADING_MODES.md for how that was found and what was tried.
 """
 
 from __future__ import annotations
 
 import math
+import zlib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -31,7 +37,7 @@ from valtrixo.signals import indicators as ind
 from valtrixo.signals.bars import Bars
 from valtrixo.signals.strategies import STRATEGIES
 
-MODES_VERSION = "2.0-uji"
+MODES_VERSION = "3.0-uji"
 WEEKS_START = 1_546_300_800_000  # 2019-01-01, the first year with enough liquid coins on Binance
 
 # --- the weeks mode
@@ -40,6 +46,10 @@ LEAVE_AT = 0.5  # sell when this share of the horizons, or less, is still up
 WEEKS_STOP_ATR = 3.0
 MARKET_DAYS = 200
 MIN_STOP, MAX_STOP = 0.003, 0.5
+
+# --- short-term buys
+LARGEST = 15  # only the coins that traded most in the month before; 5 to 20 all worked in the research
+UNSEEN_FROM = 1_779_580_800_000  # 2026-05-24: the data the number above was chosen on ends here
 
 # --- the account every mode is tested with, the same for everyone and apart from the owner's settings
 RISK = 0.01
@@ -53,7 +63,13 @@ MIN_PAST = 30  # finished trades before their results may be used to say what is
 WIN_TOLERANCE = 0.10
 RANGE_SHARE = (0.35, 0.65)  # of winners inside a range that should hold half of them
 BEST = 5
-Z_STRICT = 2.24  # one-sided 95% for four modes tested at once (Bonferroni)
+# one-sided 95% when six candidates have been tested (Bonferroni): four modes, two of them in two versions
+Z_STRICT = 2.39
+
+# --- the same coins and exits, bought at random moments: what the signal itself adds
+RANDOM_DRAWS = 6  # random moments per real trade
+RANDOM_ACCOUNTS = 200
+RANDOM_BEATEN = 0.95
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,20 +81,34 @@ class Mode:
     strategies: tuple[str, ...] = ()  # of a days mode
     market_filter: bool = True
     late_days: int = 0  # enter this many days after the signal, to see what being late costs
+    coins: int | None = None  # only the most traded so many of the month; None: every coin that counts
     of: str | None = None  # a comparison for this mode, not a candidate
 
 
 LONG_TREND, SHORT_TREND = ("trend_4h", "trend_1d"), ("trend_4h_short", "trend_1d_short")
 MODES: tuple[Mode, ...] = (
-    Mode("spot_days", "spot", 1, "days", LONG_TREND),
-    Mode("spot_days_any", "spot", 1, "days", LONG_TREND, market_filter=False, of="spot_days"),
+    Mode("spot_days", "spot", 1, "days", LONG_TREND, coins=LARGEST),
+    Mode("spot_days_any", "spot", 1, "days", LONG_TREND, market_filter=False, coins=LARGEST, of="spot_days"),
+    Mode("spot_days_10", "spot", 1, "days", LONG_TREND, coins=10, of="spot_days"),
+    Mode("spot_days_20", "spot", 1, "days", LONG_TREND, coins=20, of="spot_days"),
+    Mode("spot_days_all", "spot", 1, "days", LONG_TREND, of="spot_days"),
     Mode("spot_weeks", "spot", 1, "weeks"),
     Mode("spot_weeks_any", "spot", 1, "weeks", market_filter=False, of="spot_weeks"),
     Mode("spot_weeks_late", "spot", 1, "weeks", late_days=1, of="spot_weeks"),
-    Mode("futures_days_long", "futures", 1, "days", LONG_TREND),
+    Mode("futures_days_long", "futures", 1, "days", LONG_TREND, coins=LARGEST),
     Mode(
-        "futures_days_long_any", "futures", 1, "days", LONG_TREND, market_filter=False, of="futures_days_long"
+        "futures_days_long_any",
+        "futures",
+        1,
+        "days",
+        LONG_TREND,
+        market_filter=False,
+        coins=LARGEST,
+        of="futures_days_long",
     ),
+    Mode("futures_days_long_10", "futures", 1, "days", LONG_TREND, coins=10, of="futures_days_long"),
+    Mode("futures_days_long_20", "futures", 1, "days", LONG_TREND, coins=20, of="futures_days_long"),
+    Mode("futures_days_long_all", "futures", 1, "days", LONG_TREND, of="futures_days_long"),
     # on the ten coins, shorting only in a weak market did worse than shorting always
     Mode("futures_days_short", "futures", -1, "days", SHORT_TREND, market_filter=False),
     Mode("futures_days_short_weak", "futures", -1, "days", SHORT_TREND, of="futures_days_short"),
@@ -97,6 +127,7 @@ class ModeTrade:
     volume: float  # USDT traded in the 24 hours before the signal
     marks: tuple[tuple[int, float], ...]
     closed: bool = True
+    key: str = ""  # the strategy, of a days mode
 
     @property
     def days(self) -> float:
@@ -209,6 +240,97 @@ def weeks_trades(
 
 
 # --------------------------------------------------------------------------------------- days: one coin
+class DaysCoin:
+    """One coin's candles with what the strategies saw, so that a trade can start at any moment."""
+
+    def __init__(
+        self,
+        symbol: str,
+        side: int,
+        strategies: Sequence[str],
+        h1: Bars,
+        d1: Bars,
+        btc: Mapping[Timeframe, Bars],
+        market: Market,
+        costs: ExecutionRules,
+        funding: Funding | None = None,
+    ) -> None:
+        frames = rec.frames_from(h1, d1)
+        self.symbol, self.side, self.costs, self.funding = symbol, side, costs, funding
+        self.bars = b = frames[Timeframe.M15]
+        self.closes = b.open_time + rec.M15
+        self.allowed = market.at(self.closes, side)
+        self.traded = np.concatenate([[0.0], np.cumsum(b.volume * b.close)])
+        self.entries: dict[str, np.ndarray] = {}
+        self.atr: dict[str, np.ndarray] = {}
+        if len(b) < 200 or len(d1) < 60:
+            return
+        for key in strategies:
+            s = STRATEGIES[key].evaluate(frames, btc)
+            self.entries[key], self.atr[key] = s.entry, s.features["atr"]
+
+    def trade(self, key: str, i: int) -> ModeTrade | None:
+        """Bought or shorted after candle ``i`` with the strategy's own stop and exits."""
+        got = rec.simulate(
+            self.bars,
+            i,
+            key,
+            self.side,
+            float(self.atr[key][i]),
+            math.nan,
+            self.costs,
+            self.funding,
+            daily_marks=True,
+        )
+        if got is None:
+            return None
+        return ModeTrade(
+            self.symbol,
+            self.side,
+            int(self.closes[i]),
+            got.entry_ms,
+            got.exit_ms,
+            got.result,
+            got.stop_distance,
+            float(self.traded[i + 1] - self.traded[max(0, i - 95)]),
+            got.marks,
+            got.closed,
+            key,
+        )
+
+    def setups(self, spans: list[Span]) -> list[tuple[ModeTrade, bool]]:
+        """Every setup in ``spans`` as a trade, with whether the market filter allowed it."""
+        counted = in_spans(self.closes, spans)
+        out = []
+        for key, entry in self.entries.items():
+            for i in np.flatnonzero(entry & counted).tolist():
+                t = self.trade(key, i)
+                if t is not None:
+                    out.append((t, bool(self.allowed[i])))
+        return out
+
+    def random(
+        self, like: Sequence[ModeTrade], spans: list[Span], market_filter: bool
+    ) -> list[list[ModeTrade]]:
+        """For each real trade, ``RANDOM_DRAWS`` trades of the same strategy at random moments at which the
+        mode could have traded this coin. The same candles always give the same draws."""
+        rng = np.random.default_rng(zlib.crc32(f"{self.symbol}{self.side}".encode()))
+        could = in_spans(self.closes, spans) & (self.allowed | (not market_filter))
+        out = []
+        moments: dict[str, np.ndarray] = {}
+        for t in like:
+            if t.key not in moments:
+                moments[t.key] = np.flatnonzero(could & np.isfinite(self.atr[t.key]))
+            at = moments[t.key]
+            if not len(at):
+                continue
+            drawn = [self.trade(t.key, i) for i in rng.choice(at, RANDOM_DRAWS).tolist()]
+            found = [d for d in drawn if d is not None]
+            if found:
+                out.append(found)
+        return out
+
+
 def days_trades(
     symbol: str,
     side: int,
@@ -222,38 +344,7 @@ def days_trades(
     funding: Funding | None = None,
 ) -> list[tuple[ModeTrade, bool]]:
     """Every setup of the strategies as a trade, with whether the market filter allowed it."""
-    frames = rec.frames_from(h1, d1)
-    b = frames[Timeframe.M15]
-    if len(b) < 200 or len(d1) < 60:
-        return []
-    closes = b.open_time + rec.M15
-    counted = in_spans(closes, spans)
-    allowed = market.at(closes, side)
-    traded = np.concatenate([[0.0], np.cumsum(b.volume * b.close)])
-    out: list[tuple[ModeTrade, bool]] = []
-    for key in strategies:
-        s = STRATEGIES[key].evaluate(frames, btc)
-        for i in np.flatnonzero(s.entry & counted).tolist():
-            got = rec.simulate(
-                b, i, key, side, float(s.features["atr"][i]), math.nan, costs, funding, daily_marks=True
-            )
-            if got is None:
-                continue
-            volume = float(traded[i + 1] - traded[max(0, i - 95)])
-            trade = ModeTrade(
-                symbol,
-                side,
-                int(closes[i]),
-                got.entry_ms,
-                got.exit_ms,
-                got.result,
-                got.stop_distance,
-                volume,
-                got.marks,
-                got.closed,
-            )
-            out.append((trade, bool(allowed[i])))
-    return out
+    return DaysCoin(symbol, side, strategies, h1, d1, btc, market, costs, funding).setups(spans)
 
 
 def one_per_coin(trades: Iterable[ModeTrade]) -> list[ModeTrade]:
@@ -305,6 +396,16 @@ class Run:
             return None
         r = np.diff(np.log(path))
         return float(np.expm1(r.mean() - z * r.std(ddof=1) / math.sqrt(len(r))))
+
+
+def random_totals(pool: Sequence[Sequence[ModeTrade]], start: int, end: int) -> list[float]:
+    """Results of accounts that took the same number of trades in the same coins, but at random moments."""
+    rng = np.random.default_rng(1)
+    out = []
+    for _ in range(RANDOM_ACCOUNTS if pool else 0):
+        picks = [draws[int(rng.integers(len(draws)))] for draws in pool]
+        out.append(run_account(one_per_coin(picks), start, end).total)
+    return sorted(out)
 
 
 def yearly(total: float, days: int) -> float:
@@ -457,6 +558,7 @@ def judge(
     halves: Sequence[Run],
     btc: Mapping[str, float],
     told: Any,
+    random: Sequence[float] | None = None,
 ) -> list[Check]:
     """The conditions, written down before the test. All must hold before a mode may give PAPER signals."""
     months = {int(t.signal_ms // (30 * DAY_MS)) for t in trades}
@@ -469,13 +571,21 @@ def judge(
         and told["up_inside"] is not None
         and RANGE_SHARE[0] <= told["up_inside"] <= RANGE_SHARE[1]
     )
-    return [
+    checks = [
         Check("enough", len(trades) >= MIN_TRADES and len(months) >= MIN_MONTHS),
         Check("double_cost", dear.total > 0),
         Check("better_than_btc", better),
         Check("both_halves", all(h.total > 0 for h in halves)),
         Check("potential_right", honest),
     ]
+    if random is not None:
+        checks.append(Check("better_than_random", beaten(random, run.total) >= RANDOM_BEATEN))
+    return checks
+
+
+def beaten(random: Sequence[float], total: float) -> float:
+    """Share of the random accounts that did worse."""
+    return float(np.mean(np.array(random) < total)) if len(random) else 0.0
 
 
 def _figures(r: Run) -> dict[str, Any]:
@@ -504,8 +614,10 @@ def report(
     btc_d1: Bars,
     costs: ExecutionRules,
     basket: Mapping[str, float] | None = None,
+    pool: Sequence[Sequence[ModeTrade]] | None = None,
 ) -> dict[str, Any]:
-    """Everything there is to say about a mode in [start, end)."""
+    """Everything there is to say about a mode in [start, end). ``pool`` holds the random trades to compare
+    it with; only for days modes that are candidates."""
     chosen = [t for t in one_per_coin(trades) if start <= t.signal_ms < end]
     middle = start + (end - start) // DAY_MS // 2 * DAY_MS
     run = run_account(chosen, start, end)
@@ -517,7 +629,12 @@ def report(
     inside = btc_d1.close[(ends >= start) & (ends <= end)]
     btc = rec.hold(inside)
     told = check_potential(chosen)
-    checks = judge(chosen, run, dear, halves, btc, told)
+    random = random_totals(pool, start, end) if pool is not None else None
+    checks = judge(chosen, run, dear, halves, btc, told, random)
+    unseen = None
+    if mode.coins is not None and start < UNSEEN_FROM < end:
+        later = run_account(chosen, UNSEEN_FROM, end)
+        unseen = _figures(later) | {"from": UNSEEN_FROM, "taken": later.taken}
     passed = all(c.passed for c in checks)
     low = run.monthly_low(Z_STRICT)
     done = [t for t in chosen if t.closed]
@@ -543,6 +660,16 @@ def report(
         "halves": [_figures(h) for h in halves],
         # trend trading lives from a few large winners; this shows how much
         "without_best": _figures(plain) | {"left_out": len(best)},
+        "random": {
+            "accounts": len(random),
+            "beaten": beaten(random, run.total),
+            "return_pct": float(np.median(random)) * 100,
+            "best_return_pct": float(np.quantile(random, RANDOM_BEATEN)) * 100,
+        }
+        if random
+        else None,
+        "unseen": unseen,
+        "largest": mode.coins,
         "monthly_low_pct": ordinary * 100 if ordinary is not None else None,
         "monthly_low_strict_pct": low * 100 if low is not None else None,
         "hold_btc": btc | {"yearly_pct": yearly(btc.get("return_pct", 0.0) / 100, len(run.worth)) * 100},

@@ -891,7 +891,7 @@ export interface AccountFigures {
   max_drawdown_pct: number;
 }
 
-export type ModeCheck = "enough" | "double_cost" | "better_than_btc" | "both_halves" | "potential_right";
+export type ModeCheck = "enough" | "double_cost" | "better_than_btc" | "both_halves" | "potential_right" | "better_than_random";
 
 /** The test of one trading mode on history. */
 export interface ModeReport {
@@ -907,6 +907,12 @@ export interface ModeReport {
   double_cost: AccountFigures;
   halves: AccountFigures[];
   without_best: AccountFigures & { left_out: number };
+  /** Accounts with the same coins and exits that got in at random moments. Only for short-term candidates. */
+  random: { accounts: number; beaten: number; return_pct: number; best_return_pct: number } | null;
+  /** The days after the data that the choice of coins was made on. */
+  unseen: (AccountFigures & { from: number; taken: number }) | null;
+  /** Only the most traded so many coins of the month; null: every coin that counts. */
+  largest: number | null;
   monthly_low_pct: number | null;
   monthly_low_strict_pct: number | null;
   hold_btc: HoldResult & { yearly_pct: number };

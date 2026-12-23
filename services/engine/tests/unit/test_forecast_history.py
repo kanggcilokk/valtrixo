@@ -87,6 +87,24 @@ def test_membership_does_not_look_ahead() -> None:
     )
 
 
+def test_the_largest_coins_are_those_of_each_month() -> None:
+    """A coin counts as large only in the months after it traded most, also when it was large before."""
+    coins = {f"C{i}USDT": daily("2024-01-01", "2025-07-01", 1e7 * (i + 1), seed=i) for i in range(4)}
+    b = coins["C0USDT"]
+    surge = np.where((b.open_time >= at("2025-02-01")) & (b.open_time < at("2025-03-01")), 100, 1)
+    coins["C0USDT"] = Bars(b.timeframe, b.open_time, b.open, b.high, b.low, b.close, b.volume * surge)
+    a, z = at("2025-01-10"), at("2025-06-01")
+    found = hs.places(coins, a, z, size=4, min_volume=1e6, min_days=100)
+    assert [p for _a, _b, p in found["C0USDT"]] == [4, 4, 1, 4, 4]  # January to May
+    assert [p for _a, _b, p in found["C3USDT"]] == [1, 1, 2, 1, 1]
+    assert hs.largest(found, 1) == {
+        "C3USDT": [(a, at("2025-03-01")), (at("2025-04-01"), z)],
+        "C0USDT": [(at("2025-03-01"), at("2025-04-01"))],
+    }
+    assert hs.largest(found, 4) == {s: [(a, z)] for s in coins}
+    assert hs.largest(found, 4) == hs.memberships(coins, a, z, size=4, min_volume=1e6, min_days=100)
+
+
 def test_rows_are_checked() -> None:
     def row(i: int, **bad: Any) -> list[Any]:
         t = i * HOUR_MS
