@@ -38,6 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from valtrixo.ai.context import check_fresh
 from valtrixo.ai.crypto import KeyBox, KeyBoxError
+from valtrixo.alerts import layout
 from valtrixo.alerts.telegram import TelegramClient, TelegramError, esc
 from valtrixo.backtest.positions import (
     ExecutionRules,
@@ -69,9 +70,10 @@ from valtrixo.db.models import (
     SignalEvent,
 )
 from valtrixo.decision import rules as dr
-from valtrixo.decision.messages import LABEL, Messenger, pair
+from valtrixo.decision.messages import LABEL, Messenger, coin, pct, shares
 from valtrixo.decision.paper_service import ModesPaper
 from valtrixo.decision.service import DecisionService, setup_parts
+from valtrixo.decision.weekly import WeeklyRecap
 from valtrixo.market.binance_futures import Funding, FuturesClient, FuturesError, Premium
 from valtrixo.risk.futures import plan_futures_position
 from valtrixo.risk.sizing import CostModel, PortfolioState, RiskLimits, SymbolRules, plan_long_position
@@ -100,12 +102,10 @@ def _f(x: float | Decimal | None, nd: int = 8) -> Decimal | None:
     return Decimal(str(round(v, nd))) if math.isfinite(v) else None
 
 
-def _pct(x: float, base: float) -> str:
-    return f"{(x / base - 1) * 100:+.2f}%"
-
-
-def _missed(symbol: str) -> str:
-    return f"<b>{esc(symbol)}</b> sinyal kedaluwarsa: harga tidak masuk zona entry."
+# how a signal can end before it was a trade: the sign, what happened, and why
+MISSED = (layout.OFF, "sinyal kedaluwarsa", "Harga tidak masuk zona entry.")
+STOPPED = (layout.OFF, "sinyal batal", "Harga menyentuh stop sebelum entry.")
+UNSAFE = (layout.OFF, "sinyal batal", "Tidak bisa entry dengan aman.")
 
 
 def default_live_plan(strategy: Strategy) -> dict[str, Any]:
@@ -177,6 +177,7 @@ class SignalEngine:
         self.decisions = DecisionService(settings, self) if settings.decision_engine_enabled else None
         paper = settings.decision_engine_enabled and settings.modes_paper_enabled
         self.modes = ModesPaper(settings, self) if paper else None
+        self.recap = WeeklyRecap(settings) if settings.decision_engine_enabled else None
         self.messenger = Messenger(settings, sessions, self.telegram, clock)
         self._last_check = 0
         self._contracts_at = -CONTRACTS_REFRESH_MS
@@ -333,6 +334,8 @@ class SignalEngine:
                     await self.decisions.run(session, run)
                 if self.modes is not None:
                     await self.modes.run(session, run)
+                if self.recap is not None:
+                    await self.recap.run(session, bar + BAR_MS)
         except Exception as exc:  # recorded for the dashboard; the next bar is tried again
             error = f"{type(exc).__name__}: {exc}"
             log.exception("signals.process_failed")
@@ -767,7 +770,7 @@ class SignalEngine:
                     )
                     summary["closed"] += 1
                     if by_engine:
-                        await self._tell(session, run, signal, asset.symbol, "ended", _missed(asset.symbol))
+                        await self._tell(session, run, signal, asset.symbol, "ended", *MISSED)
                 continue
             funding: list[Funding] = []
             if signal.market == "futures":
@@ -777,15 +780,14 @@ class SignalEngine:
                     continue
                 funding = got
             summary["updated"] += 1
-            word = ("long " if side > 0 else "short ") if signal.market == "futures" else ""
             for t, o, h, lo, cl in candles:
                 if pos is None and by_engine:
                     waiting = self._await_entry(session, signal, side, t, o, h, lo, signal_bar)
                     if waiting is not None:
-                        if waiting == "wait":
+                        if not waiting:
                             continue
                         summary["closed"] += 1
-                        await self._tell(session, run, signal, asset.symbol, "ended", waiting)
+                        await self._tell(session, run, signal, asset.symbol, "ended", *waiting)
                         break
                 if pos is None:
                     if not by_engine and t != signal_bar + BAR_MS:
@@ -814,8 +816,7 @@ class SignalEngine:
                     if pos is None:
                         summary["closed"] += 1
                         if by_engine:
-                            text = f"<b>{esc(asset.symbol)}</b> sinyal batal: tidak bisa entry dengan aman."
-                            await self._tell(session, run, signal, asset.symbol, "ended", text)
+                            await self._tell(session, run, signal, asset.symbol, "ended", *UNSAFE)
                         break
                     funded_until = max(funded_until, t)
                     if notify:
@@ -825,8 +826,9 @@ class SignalEngine:
                             signal,
                             asset.symbol,
                             "entry",
-                            f"<b>{esc(asset.symbol)}</b> {word}masuk di {price_text(pos.entry_price)} "
-                            f"(stop {price_text(pos.stop)}).",
+                            layout.NOTED,
+                            f"masuk di {price_text(pos.entry_price)}",
+                            f"Stop loss di {price_text(pos.stop)}.",
                         )
                 funded_until = self._settle(pos, funding, funded_until, t, o)
                 fills, reason = step(pos, t, o, h, lo, cl, plan, rules)
@@ -850,10 +852,12 @@ class SignalEngine:
                                 signal,
                                 asset.symbol,
                                 new,
-                                f"<b>{esc(asset.symbol)}</b> {new} tercapai di {price_text(fill.price)} "
-                                f"({side * (fill.price / pos.entry_price - 1) * 100:+.2f}%)."
+                                layout.GOOD,
+                                f"{new} tercapai",
+                                f"Harga {price_text(fill.price)}, "
+                                f"{side * (fill.price / pos.entry_price - 1) * 100:+.1f}% dari entry."
                                 + (
-                                    " Stop dipindah ke entry."
+                                    " Stop dipindah ke harga entry."
                                     if new == "TP1" and plan.breakeven_after_tp1
                                     else ""
                                 ),
@@ -869,8 +873,10 @@ class SignalEngine:
                             signal,
                             asset.symbol,
                             "ended",
-                            f"<b>{esc(asset.symbol)}</b> {word}ditutup ({esc(_reason_words(reason))}) di "
-                            f"{price_text(tr.exit_price)}: {tr.pnl_pct:+.2f}% ({tr.r_multiple:+.2f}R).",
+                            layout.GOOD if tr.pnl_pct > 0 else layout.BAD,
+                            f"ditutup, hasil {tr.pnl_pct:+.1f}%",
+                            f"Harga {price_text(tr.exit_price)}. Alasannya: {esc(_reason_words(reason))}. "
+                            f"Hasil {tr.r_multiple:+.2f}R.",
                         )
                     pos = None
                     break
@@ -891,38 +897,46 @@ class SignalEngine:
         high: float,
         low: float,
         signal_bar: int,
-    ) -> str | None:
-        """One candle of an engine signal that waits for its entry zone: None to enter at this open, "wait",
-        or the message that the signal ended without an entry."""
-        symbol = signal.setup_key.split(":")[2]
+    ) -> tuple[str, str, str] | tuple[()] | None:
+        """One candle of an engine signal that waits for its entry zone: None to enter at this open, nothing
+        to wait on, or what to tell when the signal ended without an entry."""
         zone = dr.Zone(float(signal.entry_low or 0), float(signal.entry_high or 0))
         stop = float(signal.stop_loss or 0)
         if t > signal_bar + BAR_MS * dr.ENTRY_BARS:
             why = "Harga tidak kembali ke zona entry sampai batas waktunya; tidak entry"
             self._expire(session, signal, t, o, why)
-            return _missed(symbol)
+            return MISSED
         what = dr.entry_step(zone, stop, side, o, high, low)
         if what == "invalid":
             why = "Harga menyentuh stop sebelum entry; setup batal"
             self._event(session, signal, signal.state, "INVALIDATED", t, o, why)
             signal.state, signal.closed_at = "INVALIDATED", datetime.now(UTC)
-            return f"<b>{esc(symbol)}</b> sinyal batal: harga menyentuh stop sebelum entry."
-        return None if what == "fill" else "wait"
+            return STOPPED
+        return None if what == "fill" else ()
 
     async def _tell(
-        self, session: AsyncSession, run: _Run, signal: Signal, symbol: str, step_: str, text: str
+        self,
+        session: AsyncSession,
+        run: _Run,
+        signal: Signal,
+        symbol: str,
+        step_: str,
+        sign: str,
+        what: str,
+        body: str,
     ) -> None:
         """An update about an open signal. The decision engine's go through the message log, once each."""
-        if signal.source != "engine":
+        engine = signal.source == "engine"
+        where = "Spot" if signal.market == "spot" else f"Futures {signal.side}"
+        text = layout.message(
+            layout.title(sign, f"{coin(symbol)}: {what}", LABEL if engine else "strategi pantauanmu", where),
+            body,
+        )
+        if not engine:
             run.alerts.append(("exit", text))
             return
         await drepo.queue_message(
-            session,
-            f"signal:{signal.id}:{step_}",
-            "exit",
-            f"{LABEL} · {text.replace(f'<b>{esc(symbol)}</b>', f'<b>{pair(symbol)}</b>')}",
-            market=signal.market,
-            symbol=symbol,
+            session, f"signal:{signal.id}:{step_}", "exit", text, market=signal.market, symbol=symbol
         )
 
     @staticmethod
@@ -1097,48 +1111,52 @@ class SignalEngine:
         futures = signal.market == "futures"
         side = 1 if signal.side == "long" else -1
         price = float(signal.current_price) if signal.current_price else 0.0
-        title = (
-            f"Sinyal {'LONG' if side > 0 else 'SHORT'} (futures): {esc(symbol)}"
-            if futures
-            else f"Sinyal BUY: {esc(symbol)}"
-        )
-        lines = [
-            f"<b>{title}</b>",
-            f"{esc(strategy.spec.name)} v{esc(strategy.spec.version)}",
-            f"Entry: market di open berikutnya (sekitar {price_text(price)}"
-            f"{', mark price' if futures else ''})",
-        ]
+        word = "BUY" if not futures else "LONG" if side > 0 else "SHORT"
+        rows = [("Entry", price_text(price), "")]
         if signal.stop_loss and price:
             stop = float(signal.stop_loss)
-            lines.append(f"Stop: {price_text(stop)} ({_pct(stop, price)})")
+            rows.append(("Stop", price_text(stop), pct(stop, price)))
         for n, tp in enumerate((signal.tp1, signal.tp2, signal.tp3), 1):
             if tp is not None and n <= len(plan.take_profits) and price:
-                frac = plan.take_profits[n - 1].fraction * 100
-                word = "jual" if side > 0 else "tutup"
-                lines.append(f"TP{n}: {price_text(float(tp))} ({_pct(float(tp), price)}, {word} {frac:g}%)")
+                rows.append((f"TP{n}", price_text(float(tp)), pct(float(tp), price)))
         s = signal.sizing or {}
         if futures and s.get("leverage"):
-            lines.append(
-                f"Leverage: {s['leverage']}x isolated · margin {s['margin']} USDT · "
-                f"likuidasi ≈ {price_text(float(s['liquidation_price']))}"
-            )
+            rows.append(("Likuidasi", price_text(float(s["liquidation_price"])), ""))
+        how = [
+            f"Masuk di harga pasar{' (mark price)' if futures else ''}, di open candle berikutnya.",
+            shares(plan, "Jual" if side > 0 else "Tutup"),
+            f"Ditahan maksimal {plan.max_hold_hours:g} jam.",
+        ]
+        amount = []
+        if futures and s.get("leverage"):
+            amount.append(f"Leverage {s['leverage']}x isolated, margin {s['margin']} USDT")
         if s.get("quantity"):
-            note = " (dari modal contoh 1.000 USDT)" if s.get("nominal_capital") else ""
-            lines.append(
-                f"Ukuran posisi: {s['quantity']} (~{s['notional']} USDT, "
-                f"risiko {s['risk_amount']} USDT){note}"
+            note = ", dari modal contoh 1.000 USDT" if s.get("nominal_capital") else ""
+            amount.append(
+                f"{s['quantity']} {coin(symbol)} (sekitar {s['notional']} USDT), "
+                f"risiko {s['risk_amount']} USDT{note}"
             )
             if s.get("status") == "blocked":
-                lines.append("Batas risikomu akan menolak trade ini: " + esc("; ".join(s.get("reasons", []))))
+                amount.append(
+                    "Batas risikomu akan menolak trade ini: " + esc("; ".join(s.get("reasons", [])))
+                )
         if futures and s.get("funding_rate") is not None:
             rate = float(s["funding_rate"])
             who = "long bayar" if rate > 0 else "short bayar" if rate < 0 else "tidak ada yang bayar"
-            lines.append(f"Funding sekarang: {rate * 100:.4f}% per settlement ({who})")
-        lines.append(f"Tahan maksimal {plan.max_hold_hours:g} jam")
-        lines.append("Alasan: " + esc(signal.explanation)[:600])
-        if live.paper_trading:
-            lines.append("Paper trade dibuka di candle berikutnya.")
-        return "\n".join(lines)
+            amount.append(f"Funding {rate * 100:.4f}% per settlement ({who})")
+        name = f"{esc(strategy.spec.name)} v{esc(strategy.spec.version)}"
+        return layout.message(
+            layout.title(
+                layout.BUY if side > 0 else layout.SHORT,
+                f"{word} {coin(symbol)}",
+                "strategi pantauanmu",
+                f"{'Futures' if futures else 'Spot'}, {name}",
+            ),
+            "\n".join(x for x in (layout.levels(rows), *how) if x),
+            layout.section("Ukuran", *amount),
+            layout.fold("Alasan: " + esc(signal.explanation)[:600]),
+            layout.small("Paper trade dibuka di candle berikutnya.") if live.paper_trading else "",
+        )
 
     async def alert(self, text: str, kind: str = "signal") -> bool:
         async with self.sessions() as session:
@@ -1170,14 +1188,19 @@ class SignalEngine:
                 sig = await session.get(Signal, signal_id)
                 if sig is not None:
                     sig.ai_prediction_id = pred.id
-                text = (
-                    f"<b>AI soal {esc(symbol)}</b> ({esc(pred.model)}): {esc(pred.action)} "
-                    f"{pred.confidence}/100. {esc(pred.summary or '')}"[:900]
+                text = layout.message(
+                    layout.title(
+                        layout.NOTED,
+                        f"Pendapat AI soal {coin(symbol)}: {esc(pred.action)}",
+                        under=f"Keyakinan {pred.confidence}/100, {esc(pred.model)}",
+                    ),
+                    esc((pred.summary or "")[:800]),
                 )
             await self.alert(text)
         except Exception as exc:
             log.warning("signals.ai_failed", extra=ctx(symbol=symbol, error=str(exc)))
-            await self.alert(f"Pendapat AI untuk {esc(symbol)} gagal: {esc(str(exc))[:200]}")
+            head = layout.title(layout.WARNING, f"Pendapat AI soal {coin(symbol)} gagal")
+            await self.alert(layout.message(head, esc(str(exc)[:200])))
         finally:
             await client.aclose()
 

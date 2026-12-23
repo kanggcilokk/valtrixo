@@ -174,9 +174,9 @@ async def test_copies_replace_each_other_except_on_sundays(server: Server, tmp_p
     first = await backup.send(s, [one, two], date(2026, 12, 26), tg())
     assert [f[0] for f in server.telegram.files] == [one.name, two.name]
     assert (
-        server.telegram.files[0][1] == one.read_bytes() and "Bagian 1 dari 2" in server.telegram.files[0][2]
+        server.telegram.files[0][1] == one.read_bytes() and "bagian 1 dari 2" in server.telegram.files[0][2]
     )
-    assert "26/12/2026" in server.telegram.files[0][2] and server.telegram.removed == []
+    assert "26 Des 2026" in server.telegram.files[0][2] and server.telegram.removed == []
     assert first["copies"] is False and first["at"]  # what else is known is kept
 
     await backup.send(s, [one], sunday, tg())

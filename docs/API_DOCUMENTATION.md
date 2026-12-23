@@ -91,6 +91,7 @@ Base URL: the `valtrixo-api` service (locally `http://localhost:8000`). Interact
 | DELETE | `/api/alerts/telegram` | write | Remove the token and turn alerts off |
 | POST | `/api/alerts/telegram/detect-chat` | write | Take the chat from the bot's latest message |
 | POST | `/api/alerts/telegram/test` | write | Send a test message |
+| POST | `/api/alerts/telegram/recap` | write | Send the recap of the seven days up to the last daily close now; not logged, and Monday's still comes |
 | WS | `/ws/market` | ticket | Closed and forming candles for one symbol/timeframe |
 | WS | `/ws/scanner-status` | ticket | Scanner status changes |
 
@@ -363,9 +364,9 @@ recommended `leverage`, `max_safe_leverage`, `max_leverage`, `margin`, `margin_b
 ### PUT /api/alerts/telegram
 ```json
 { "token": "123456789:AA…", "chat_id": "518204417", "enabled": true, "notify_signals": true, "notify_exits": true,
-  "notify_decisions": true }
+  "notify_decisions": true, "notify_weekly": true }
 ```
-`token`, `chat_id` and `notify_decisions` are optional; left out, they keep their value. A new token is checked with Telegram's `getMe` before it is stored
+`token`, `chat_id`, `notify_decisions` and `notify_weekly` are optional; left out, they keep their value. A new token is checked with Telegram's `getMe` before it is stored
 (AES-256-GCM with `AI_KEY_ENCRYPTION_SECRET`; 503 when that is not set) and is never returned. 422 when the token
 is malformed or rejected, or when alerts are switched on with no token saved. `detect-chat` returns 404 until
 the bot has received a message.

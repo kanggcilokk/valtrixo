@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from valtrixo.ai.crypto import KeyBox, KeyBoxError
+from valtrixo.alerts.layout import MONTHS
 from valtrixo.alerts.telegram import TelegramClient, TelegramError
 from valtrixo.core.config import Settings, get_settings
 from valtrixo.core.timeframes import now_ms
@@ -59,10 +60,9 @@ async def send(
     ids: list[int] = []
     try:
         for n, path in enumerate(paths, 1):
-            part = f" Bagian {n} dari {len(paths)}." if len(paths) > 1 else ""
-            caption = (
-                f"Backup Valtrixo {day:%d/%m/%Y}, {size(total)}.{part} Terkunci, dibuka pakai kode backup."
-            )
+            part = f", bagian {n} dari {len(paths)}" if len(paths) > 1 else ""
+            when = f"{day.day} {MONTHS[day.month - 1]} {day.year}"
+            caption = f"🔒 Backup Valtrixo, {when}\n{size(total)}{part}. Terkunci, dibuka pakai kode backup."
             ids.append(await client.send_file(token, chat, path, caption))
     except TelegramError:
         for message in ids:  # half a backup is of no use

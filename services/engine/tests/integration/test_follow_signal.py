@@ -102,7 +102,7 @@ async def test_a_followed_buy_is_guided_to_its_sale(
     assert mine.decision == "HOLD" and mine.details["stop"] == pytest.approx(171 - 16)
     assert mine.details["targets"] == pytest.approx([171 + 32, 171 + 64]) and mine.details["term"] == "days"
     told = world.telegram.texts()[sent:]
-    assert len(told) == 1 and "Posisimu tercatat: SOL/USDT" in told[0] and "Stop loss: 155" in told[0]
+    assert len(told) == 1 and "Posisi SOL tercatat" in told[0] and "Stop   155" in told[0]
     await world.step()
     assert len(world.telegram.texts()) == sent + 1  # once
     paper = (await api.get("/api/decisions/paper")).json()["modes"][0]["running"][0]
@@ -113,7 +113,7 @@ async def test_a_followed_buy_is_guided_to_its_sale(
     await world.step({"SOLUSDT": 1.21})
     told = world.telegram.texts()[sent:]
     assert [t for t in told if "SOL" in t] == told and len(told) == 1
-    assert "JUAL SEBAGIAN SOL/USDT" in told[0] and "jual 0.6 SOL" in told[0]
+    assert "JUAL SEBAGIAN SOL" in told[0] and "Jual <b>0.6 SOL</b>" in told[0]
     assert (await world.trades("spot_days"))["SOLUSDT"].hits == ["tp1"]
     mine = next(d for d in await own(world) if d.ref_id == signal.id)
     assert mine.decision == "PARTIAL_SELL" and mine.details["sell_pct"] == pytest.approx(0.3)
@@ -132,8 +132,8 @@ async def test_a_followed_buy_is_guided_to_its_sale(
     # back to the entry: the rest goes
     await world.step({"SOLUSDT": 0.80})
     told = world.telegram.texts()[sent:]
-    assert len(told) >= 1 and any("JUAL SEMUA SOL/USDT" in t and "jual 1.4 SOL" in t for t in told)
-    assert not any(t.startswith("PAPER") and "SOL" in t for t in told)
+    assert len(told) >= 1 and any("JUAL SEMUA SOL" in t and "Jual <b>1.4 SOL</b>" in t for t in told)
+    assert not any("(PAPER)" in t and "SOL" in t for t in told)
 
     refused = await api.post(put, json=trade("SELL", "5", "160", ms_to_datetime(world.now), signal.id))
     assert refused.status_code == 409 and "sisa posisi dari sinyal" in refused.json()["error"]["message"]
@@ -185,13 +185,13 @@ async def test_a_followed_futures_trade_in_the_journal(
     await world.step()
     (d,) = await own(world, "position")
     assert d.decision == "HOLD_LONG" and d.ref_id == made.json()["id"] and d.details["leverage"] == 2
-    assert "Posisimu tercatat" in world.telegram.texts()[-1] and "tutup 30%" in world.telegram.texts()[-1]
+    assert "Posisi SOL tercatat" in world.telegram.texts()[-1] and "Tutup 30%" in world.telegram.texts()[-1]
     sent = len(world.telegram.texts())
     await world.step({"SOLUSDT": 0.85})
     (d,) = await own(world, "position")
     assert d.decision == "CLOSE_LONG"
     (told,) = world.telegram.texts()[sent:]
-    assert "TUTUP LONG SOL/USDT" in told and "Kena stop loss" in told
+    assert "TUTUP LONG SOL" in told and "Kena stop loss" in told
     async with world.sessions() as s:
         (entry,) = (await s.execute(select(TradingJournal))).scalars()
         assert entry.exit_time is None  # only the owner closes it
@@ -219,8 +219,8 @@ async def test_a_long_term_position_is_sold_when_the_market_turns(
     await world.next_midnight({"BTCUSDT": 0.5})  # BTC under its average, ETH unchanged
     (d,) = await own(world)
     assert d.decision == "FULL_SELL" and "BTC turun ke bawah rata-rata" in d.reasons[0]
-    assert "JUAL SEMUA ETH/USDT" in world.telegram.texts()[-1] or any(
-        "JUAL SEMUA ETH/USDT" in t for t in world.telegram.texts()[-3:]
+    assert "JUAL SEMUA ETH" in world.telegram.texts()[-1] or any(
+        "JUAL SEMUA ETH" in t for t in world.telegram.texts()[-3:]
     )
 
 

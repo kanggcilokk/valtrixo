@@ -117,13 +117,15 @@ class World:
             "DECISION_MIN_SCORE": 40,
             "AI_KEY_ENCRYPTION_SECRET": SECRET,
         }
-        return SignalEngine(
+        e = SignalEngine(
             Settings(**(options | settings)),
             self.sessions,
             telegram=self.telegram.client(),
             futures=self.futures.client(),
             clock=lambda: self.now,
         )
+        e.recap = None  # its tests are elsewhere
+        return e
 
     def price(self, symbol: str = "ETHUSDT") -> float:
         return float(self.bars[symbol].close[-1])
@@ -308,9 +310,9 @@ async def test_a_signal_waits_for_its_zone_fills_and_completes_like_the_record_s
     assert d is not None and d.decision == "BUY" and d.signal_id == sig.id
     (message,) = world.telegram.texts()
     for words in (
-        "PAPER · BUY ETH/USDT",
-        "Zona entry",
-        "Stop loss",
+        "🟢 <b>BUY ETH</b> (PAPER)",
+        "Entry  ",
+        "Stop  ",
         "TP1",
         "bukan peluang menang",
         "120 trade",
@@ -353,7 +355,7 @@ async def test_a_signal_waits_for_its_zone_fills_and_completes_like_the_record_s
     assert states == ["PENDING_ENTRY", "TRIGGERED", "TP1", "TP2", "COMPLETED"]
     texts = world.telegram.texts()
     assert [("masuk di" in t, "ditutup" in t) for t in texts[1:]].count((True, False)) == 1
-    assert "ditutup" in texts[-1] and all("PAPER" in t for t in texts)
+    assert "ditutup, hasil" in texts[-1] and all("PAPER" in t for t in texts)
 
     # the record's simulation of the same candles gives the same trade
     b = world.bars["ETHUSDT"]
@@ -419,7 +421,7 @@ async def test_a_pair_with_late_data_keeps_its_decision_and_gets_no_signal(world
     for _ in range(8):
         await world.step(spot=False)
     health = [t for t in world.telegram.texts() if "telat" in t]
-    assert len(health) == 1 and "Data spot" in health[0]
+    assert len(health) == 1 and "Data Spot" in health[0]
 
 
 @pytest.mark.parametrize(
@@ -452,7 +454,7 @@ async def test_futures_signals_use_futures_data_and_know_both_directions(world: 
     d = await world.decision("futures", "ETHUSDT")
     assert d is not None and d.decision == "SHORT"
     message = world.telegram.texts()[-1]
-    assert "PAPER · SHORT ETH/USDT" in message and "Leverage" in message
+    assert "🔴 <b>SHORT ETH</b> (PAPER)" in message and "Leverage" in message
 
 
 async def test_no_futures_decisions_without_futures_prices(world: World) -> None:
@@ -592,7 +594,7 @@ async def test_held_coins_get_hold_then_sell_and_the_portfolio_is_never_touched(
     d = await world.decision("spot", "ETHUSDT", "holding")
     assert d is not None and d.decision == "FULL_SELL"
     (message,) = world.telegram.texts()
-    assert "JUAL SEMUA ETH/USDT" in message and "jual 100% = 2 ETH" in message
+    assert "JUAL SEMUA ETH" in message and "Jual <b>2 ETH (100%)</b>" in message
     await world.step()
     assert len(world.telegram.texts()) == 1
     assert len(await world.rows(PortfolioTransaction)) == 1 and await world.rows(TradingJournal) == []
@@ -642,7 +644,7 @@ async def test_journal_positions_get_hold_or_close_and_spot_holdings_do_not_mix(
     d = await world.decision("futures", "ETHUSDT", "position")
     assert d is not None and d.decision == "CLOSE_LONG" and "stop di Jurnal" in d.reasons[0]
     (message,) = world.telegram.texts()
-    assert "TUTUP LONG ETH/USDT" in message and "PAPER" not in message
+    assert "TUTUP LONG ETH" in message and "PAPER" not in message
     trade = next(t for t in await world.rows(TradingJournal) if t.id == first)
     assert trade.exit_time is None  # the engine never closes the owner's trade
 

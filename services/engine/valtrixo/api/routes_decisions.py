@@ -11,26 +11,20 @@ from typing import Annotated, Any, Literal
 import numpy as np
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from valtrixo.api.deps import ReadRole, SessionDep, SettingsDep
 from valtrixo.api.routes_forecast import TrainingOut, reported
 from valtrixo.api.schemas import DecimalStr
-from valtrixo.core.timeframes import HOUR_MS, Timeframe
+from valtrixo.core.timeframes import HOUR_MS
 from valtrixo.db import decision_repo as drepo
-from valtrixo.db import futures_repo as frepo
 from valtrixo.db import mode_repo as mrepo
 from valtrixo.db import repositories as repo
 from valtrixo.db.models import AssetDecision, ModeTrade, SetupRecord, SignalEngineState
 from valtrixo.decision import modes as mo
-from valtrixo.decision import paper as pp
-from valtrixo.decision import ready as rd
 from valtrixo.decision import records as rec
 from valtrixo.decision import rules as dr
-from valtrixo.decision.paper_service import PAPER_MODES, active, selected, siblings
-from valtrixo.forecast.history import BTC
+from valtrixo.decision.progress import progress
 from valtrixo.paper.live import OPEN_STATES
-from valtrixo.signals.bars import Bars
 from valtrixo.signals.strategies import STRATEGIES
 
 router = APIRouter(tags=["decisions"])
@@ -387,91 +381,14 @@ def _paper_trade(t: ModeTrade, term: str, followed: Container[int] = ()) -> Pape
     )
 
 
-async def _open_days(session: AsyncSession, market: str, start: datetime, now: datetime) -> int:
-    """Daily closes since ``start`` with BTC above its 200-day average: days on which a mode could trade."""
-    load = frepo.closed_candles if market == "futures" else repo.get_closed_candles
-    limit = (now - start).days + mo.MARKET_DAYS + 5
-    m = mo.Market.of(Bars.from_candles(Timeframe.D1, await load(session, BTC, Timeframe.D1, limit=limit)))
-    return int(m.strong[m.ends > _ms(start)].sum())
-
-
-def _paper_results(rows: Sequence[ModeTrade], start: datetime | None, now: datetime) -> PaperResultsOut:
-    done = [t.result for t in rows if t.state == "closed" and t.result is not None]
-    counted = [
-        pp.Counted(
-            t.value,
-            _ms(t.entry_at),
-            _ms(t.exit_at) if t.state == "closed" and t.exit_at is not None else None,
-            t.result or 0.0,
-            [(int(ms), float(x)) for ms, x in t.marks],
-        )
-        for t in rows
-        if t.taken and t.entry_at is not None
-    ]
-    path = np.array([1.0, *pp.account_days(counted, _ms(start), _ms(now))]) if start else np.array([1.0])
-    path = np.append(path, 1 + sum(c.value * c.result for c in counted))
-    return PaperResultsOut(
-        closed=len(done),
-        win_rate=float(np.mean([r > 0 for r in done])) if done else None,
-        average_pct=float(np.mean(done)) * 100 if done else None,
-        return_pct=float(path[-1] - 1) * 100,
-        max_drawdown_pct=float((1 - path / np.maximum.accumulate(path)).max()) * 100,
-    )
-
-
-def _ms(at: datetime) -> int:
-    return int(at.timestamp() * 1000)
-
-
 @router.get("/api/decisions/paper", response_model=PaperOut)
 async def paper(session: SessionDep, settings: SettingsDep, _: ReadRole) -> PaperOut:
     """PAPER trades of the modes that passed their history test, next to what that test promised."""
-    reports = await mrepo.passed_reports(session, mo.MODES_VERSION)
-    states = await mrepo.states(session)
-    rows = await mrepo.trades(session, mo.MODES_VERSION, PAPER_MODES)
     followed = await mrepo.followed(session)
-    now = datetime.now(UTC)
     out = []
-    chosen = active(reports)
-    open_days: dict[tuple[str, datetime], int] = {}
-    for m in selected():
-        if m.market == "futures" and not settings.futures_enabled:
-            continue
-        group = siblings(m.key)
-        idle = m.key not in chosen and (m.key != group[0] or any(k in chosen for k in group))
-        if idle and not any(t.mode == m.key for t in rows):
-            continue  # another version of it runs, and this one never did
-        state = states.get(m.key)
-        if state is not None and state.version != mo.MODES_VERSION:
-            state = None
-        report = reports.get(mo.row_key(m))
-        mine = [t for t in rows if t.mode == m.key]
-        shown = [t for t in mine if t.taken]
-        said = report.details if report is not None else {}
-        expected = {
-            k: float(v)
-            for k, v in (
-                ("win_rate", said.get("win_rate")),
-                ("average_pct", said.get("average_pct")),
-                ("max_drawdown_pct", (said.get("account") or {}).get("max_drawdown_pct")),
-                ("yearly_pct", (said.get("account") or {}).get("yearly_pct")),
-            )
-            if v is not None
-        }
-        start = state.started_at if state else None
-        days = 0
-        if start is not None:
-            if (m.market, start) not in open_days:
-                open_days[m.market, start] = await _open_days(session, m.market, start, now)
-            days = open_days[m.market, start]
-        got = _paper_results(mine, start, now)
-        found = rd.needs(
-            m.key in chosen,
-            days,
-            [t.result * 100 for t in mine if t.state == "closed" and t.result is not None],
-            got.max_drawdown_pct,
-            expected,
-        )
+    for p in await progress(session, settings, datetime.now(UTC)):
+        m, state = p.mode, p.state
+        shown = [t for t in p.trades if t.taken]
         ended = sorted(
             (t for t in shown if t.state in ("closed", "missed")),
             key=lambda t: (t.exit_at or t.signal_at, t.id),
@@ -484,18 +401,18 @@ async def paper(session: SessionDep, settings: SettingsDep, _: ReadRole) -> Pape
                     "market": m.market,
                     "term": m.term,
                     "every_hours": m.every // HOUR_MS,
-                    "active": m.key in chosen,
-                    "passed": report is not None,
-                    "started_at": start,
+                    "active": p.active,
+                    "passed": p.report is not None,
+                    "started_at": state.started_at if state else None,
                     "checked": state.day if state else None,
                     "strong": state.strong if state else None,
                     "distance_pct": state.distance_pct if state else None,
                     "since": state.since if state else None,
                     "note": state.note if state else None,
-                    "results": got,
-                    "expected": expected or None,
-                    "ready": rd.ready(found),
-                    "needs": [asdict(x) for x in found],
+                    "results": asdict(p.results),
+                    "expected": p.expected or None,
+                    "ready": p.ready,
+                    "needs": [asdict(x) for x in p.needs],
                     "running": [_paper_trade(t, m.term, followed) for t in shown if t.state in mrepo.RUNNING],
                     "finished": [_paper_trade(t, m.term) for t in ended[:FINISHED_SHOWN]],
                 }

@@ -173,12 +173,33 @@ can). A failed send is retried up to six times over half an hour; a new signal o
 | Entry, targets, exit, signal cancelled or expired | Entry, target tercapai, exit dan sinyal batal |
 | SELL or CLOSE advice, at most once a day per decision (HOLD is sent only when it replaces such advice); a proven forecast turning on an open signal, at most every four hours; one health warning when most pairs had no new data for two hours, repeated after six hours at the earliest | Aset dan posisimu |
 | A position that follows a signal: recorded, target reached, sell or close | Aset dan posisimu |
+| The weekly recap | Rekap mingguan |
+
+Every message is built from the same parts (`alerts/layout.py`): a first line that says on its own what happened,
+because that is all a phone's notification shows; prices under each other in a box narrow enough for a phone; short
+blocks with an empty line between them. One sign has one meaning everywhere: 🟢 buy or long, 🔴 short, 🔔 something for
+you to do, ✅ and ❌ how it ended, ⚪ nothing came of it, 📈 and 📉 the market, 📌 noted, 🧪 the PAPER test, 📊 the recap,
+⚠️ and 🚨 trouble. A message too long for Telegram is cut between its tags, and one that Telegram cannot read is sent
+again without markup.
 
 Since step 4h the first two rows, and the forecast that turns on an open signal, are written to the log but not sent:
 the history test of engine v1.0 lost money, and next to the signals of the trading modes
 ([TRADING_MODES.md](TRADING_MODES.md)) they only confused. The signals themselves go on, for the paper report.
 `OLD_ENGINE_MESSAGES_ENABLED=true` in the backend `.env` and a restart of the worker sends them again. Advice on held
 coins and futures positions, health warnings and the modes' messages are not affected.
+
+### The weekly recap
+
+`decision/weekly.py`, on Monday at 07:30 WIB, half an hour after the week's last daily close. When the server was off it
+still comes until Tuesday 19:00 WIB. It says what is left to do, what BTC did, the PAPER trades of the week, every mode
+since its start next to what real money asks for (the same figures as on Ringkasan and Sinyal), what the Spot
+portfolio is worth and earned, and the journal's closed trades.
+
+The portfolio is valued twice, at the daily closes of both Mondays, from the ledger as it stood then. Deposits and
+withdrawals are taken out, so what remains is what prices and trades did. Without a stored price for a held coin it says
+so instead of a figure; with a USDT balance below zero (a deposit that was not recorded) it shows the coins only and no
+percentage. An error in the recap is logged, undoes nothing else and is tried again with the next candle.
+Pengaturan › Telegram sends one at any time, for the seven days up to the last daily close.
 
 There are no quiet hours. A worker that stopped cannot report itself; the guard does
 (DEPLOYMENT_GUIDE.md, "The guard").

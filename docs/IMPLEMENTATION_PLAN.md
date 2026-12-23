@@ -540,6 +540,23 @@ No rule, number or API changed. Database: no change. Rollback: install the previ
 Checked by clicking through every page and form in a browser at 1440 and 390 pixels wide, with data, in a silent
 market, and with an empty database.
 
+## Step 5d: readable messages and a weekly recap — complete
+
+| Work | Where |
+| --- | --- |
+| One look for every Telegram message: a first line that says it all, prices in a box, short blocks, one sign per meaning | `valtrixo/alerts/layout.py`, `decision/{messages,paper_messages,linked}.py`, `paper/live.py`, `ops/guard.py` |
+| A long message is cut between its tags; one Telegram cannot read goes out as plain text instead of not at all | `alerts/layout.py` (`clip`), `alerts/telegram.py` |
+| The weekly recap, its switch and "Kirim rekap sekarang" | `decision/weekly.py`, migration `0014`, `POST /api/alerts/telegram/recap` |
+| The figures of the PAPER trades in one place, for the page and the recap | `decision/progress.py` |
+| The message log on the page looks like the message | `apps/web/src/lib/telegram.ts`, `app/settings/telegram` |
+
+No rule, level or moment of sending changed: only the wording, and one message a week more.
+
+Database: a switch with a default and one more allowed kind. Rollback: `migrate.sh --rollback <commit>`; recaps that were
+sent stay in the log as `decision`.
+
+Tested with a stand-in for Telegram, which cannot show how the real app draws the messages.
+
 ## Later: one app with Porto (not scheduled)
 
 Signal history and indicators in Asset analysis, a watchlist, and integration with the Porto portfolio

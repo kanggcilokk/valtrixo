@@ -92,7 +92,7 @@ valtrixo/
 │  ├─ valtrixo/ai/               AI analyst: key encryption, provider clients, context, checks, scoring
 │  ├─ valtrixo/paper/            live signal engine and paper trading
 │  ├─ valtrixo/decision/         decision engine: rules and score, holdings, strategy records, messages
-│  ├─ valtrixo/alerts/           Telegram client
+│  ├─ valtrixo/alerts/           Telegram client and the look of the messages
 │  ├─ valtrixo/worker.py         supervisor process
 │  └─ tests/                     unit/ integration/ live/
 ├─ docs/                         this documentation set

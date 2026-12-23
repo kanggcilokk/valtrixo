@@ -778,6 +778,7 @@ export interface AlertSettings {
   notify_signals: boolean;
   notify_exits: boolean;
   notify_decisions: boolean;
+  notify_weekly: boolean;
   encryption_ready: boolean;
   chat_name?: string;
 }
@@ -1116,7 +1117,7 @@ export interface NotificationRow {
   id: number;
   created_at: string;
   sent_at: string | null;
-  kind: "signal" | "exit" | "decision" | "health";
+  kind: "signal" | "exit" | "decision" | "health" | "weekly";
   market: string | null;
   symbol: string | null;
   text: string;

@@ -8,6 +8,7 @@ import { Chip, More, Panel } from "@/components/ui";
 import { ErrorNote, Loading } from "@/components/States";
 import { apiSend } from "@/lib/send";
 import { when } from "@/lib/format";
+import { headline, pieces } from "@/lib/telegram";
 import type { AlertSettings, NotificationRow } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 
@@ -34,6 +35,7 @@ function Telegram({ a, onSaved }: { a: AlertSettings; onSaved: () => void }) {
       notify_signals: a.notify_signals,
       notify_exits: a.notify_exits,
       notify_decisions: a.notify_decisions,
+      notify_weekly: a.notify_weekly,
       ...body,
     });
 
@@ -123,6 +125,18 @@ function Telegram({ a, onSaved }: { a: AlertSettings; onSaved: () => void }) {
                 Kirim pesan tes
               </Button>
               <Button
+                variant="quiet"
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    await apiSend("POST", "alerts/telegram/recap");
+                    return "Rekap 7 hari terakhir terkirim. Cek Telegram.";
+                  })
+                }
+              >
+                Kirim rekap sekarang
+              </Button>
+              <Button
                 variant="danger"
                 disabled={busy}
                 onClick={() => {
@@ -151,6 +165,7 @@ function Telegram({ a, onSaved }: { a: AlertSettings; onSaved: () => void }) {
               ["notify_signals", "Sinyal baru", "Setiap trade PAPER yang dibuka"],
               ["notify_exits", "Perkembangan sinyal", "Entry, target tercapai, exit dan sinyal batal"],
               ["notify_decisions", "Aset dan posisimu", "Saran JUAL atau TUTUP, dan peringatan kalau data telat"],
+              ["notify_weekly", "Rekap mingguan", "Tiap Senin pagi: pasar, hasil PAPER, dan perubahan portfolio"],
             ] as const
           ).map(([k, label, about]) => (
             <li key={k}>
@@ -188,13 +203,25 @@ const STATUS_TONE: Record<NotificationRow["status"], string> = {
   failed: "text-down",
   muted: "text-faint",
 };
-/** The message without Telegram's markup. */
-function plain(text: string): string {
-  return text
-    .replace(/<\/?b>/g, "")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&amp;", "&");
+/** The message as it looks on Telegram. */
+function Body({ text }: { text: string }) {
+  return (
+    <div className="mt-2 max-w-3xl whitespace-pre-line text-muted">
+      {pieces(text).map((p, i) =>
+        p.kind === "pre" ? (
+          <span key={i} className="my-1 block w-fit max-w-full overflow-x-auto whitespace-pre rounded-sm bg-ground px-3 py-2 font-mono text-xs text-paper">
+            {p.text}
+          </span>
+        ) : p.kind === "code" ? (
+          <code key={i}>{p.text}</code>
+        ) : (
+          <span key={i} className={p.kind === "b" ? "font-semibold text-paper" : p.kind === "i" ? "text-xs text-faint" : ""}>
+            {p.text}
+          </span>
+        ),
+      )}
+    </div>
+  );
 }
 
 /** What the decision engine sent, and what it did not send and why. */
@@ -205,7 +232,7 @@ function MessageLog() {
     <Panel title="Pesan terakhir" flush>
       <ul className="divide-y divide-rule">
         {log.data.map((m) => {
-          const [first, ...rest] = plain(m.text).split("\n");
+          const { first, rest } = headline(m.text);
           return (
             <li key={m.id} className="px-4 py-2.5 md:px-5">
               <details>
@@ -217,7 +244,7 @@ function MessageLog() {
                     {m.error && m.status !== "sent" ? `: ${m.error}` : ""}
                   </span>
                 </summary>
-                {rest.length ? <p className="mt-2 max-w-prose whitespace-pre-line text-muted">{rest.join("\n")}</p> : null}
+                {rest ? <Body text={rest} /> : null}
               </details>
             </li>
           );

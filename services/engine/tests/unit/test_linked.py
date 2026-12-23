@@ -165,7 +165,7 @@ def test_holding_names_the_levels_and_the_end() -> None:
     j = lk.judge(SPOT, OPEN, 105.0)
     assert j.advice.decision == "HOLD" and j.stage == "open" and j.sell == 0
     said = " ".join(j.advice.reasons)
-    for words in ("Stop sekarang 90", "TP1 di 120", "paling lambat 30/12", "+5.0%"):
+    for words in ("Stop sekarang 90", "TP1 di 120", "paling lambat 30 Des", "+5.0%"):
         assert words in said
 
 
@@ -215,21 +215,21 @@ def test_futures_positions_close_as_one() -> None:
 
 
 def test_the_messages_say_what_to_do() -> None:
-    first = lk.message(SPOT, OPEN, lk.judge(SPOT, OPEN, 101.0), "ETH/USDT", 101.0, first=True)
-    for words in ("Posisimu tercatat: ETH/USDT", "Stop loss: 90 (-10.0%)", "TP1: 120 (+20.0%, jual 30%)"):
+    first = lk.message(SPOT, OPEN, lk.judge(SPOT, OPEN, 101.0), "ETH", 101.0, first=True)
+    for words in ("Posisi ETH tercatat", "Stop   90   -10.0%", "TP1    120  +20.0%", "Jual 30% di TP1"):
         assert words in first
     assert "paling lambat" in first and "Pasang stop dan target itu sendiri" in first
     hit = replace(OPEN, hits=["tp1"], stop=100.0)
-    part = lk.message(SPOT, hit, lk.judge(SPOT, hit, 121.0), "ETH/USDT", 121.0, first=False)
-    assert "JUAL SEBAGIAN ETH/USDT" in part and "jual 0.6 ETH (30% dari yang kamu beli)" in part
+    part = lk.message(SPOT, hit, lk.judge(SPOT, hit, 121.0), "ETH", 121.0, first=False)
+    assert "JUAL SEBAGIAN ETH" in part and "Jual <b>0.6 ETH</b> (30% dari yang kamu beli)" in part
     assert "catat SELL-nya dan pilih sinyal ini" in part
     done = replace(OPEN, state="closed", reason="stop", exit=90.0)
-    late = lk.message(SPOT, done, lk.judge(SPOT, done, 89.0), "ETH/USDT", 89.0, first=True)
+    late = lk.message(SPOT, done, lk.judge(SPOT, done, 89.0), "ETH", 89.0, first=True)
     assert "JUAL SEMUA" in late  # recorded after it was already over
     p = lk.Linked("weeks", 1, False, 100.0, SPOT.entry_ms, 1.0, 1.0)
     t = pp.Trade("open", p.entry_ms, 100.0, 70.0, 0.3)
-    long_term = lk.message(p, t, lk.judge(p, t, 100.0), "BTC/USDT", 100.0, first=True)
-    assert "TP1" not in long_term and "trend-nya patah" in long_term and "JANGKA PANJANG" in long_term
+    long_term = lk.message(p, t, lk.judge(p, t, 100.0), "BTC", 100.0, first=True)
+    assert "TP1" not in long_term and "trend-nya patah" in long_term and "jangka panjang" in long_term
 
 
 def test_every_mode_has_a_term_and_a_strategy() -> None:
