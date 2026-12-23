@@ -333,9 +333,14 @@ class History:
         listing: ArchiveListing | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         progress: Progress = lambda _t: None,
+        folder: Path | None = None,
     ) -> None:
+        """``folder`` keeps this history and its archive files apart from the weekly one, whose cache holds a
+        single stretch of hours per coin. What that one happens to have is read, never written."""
         self.settings = settings
-        self.cache = HistoryCache(Path(settings.data_dir) / "forecast" / "history")
+        weekly = Path(settings.data_dir) / "forecast"
+        self.cache = HistoryCache((folder or weekly) / "history")
+        self.weekly = HistoryCache(weekly / "history") if folder is not None else None
         self.spot = spot or BinanceRestClient(
             settings.binance_rest_base_url,
             WeightLimiter(SPOT_WEIGHT_PER_MINUTE),
@@ -347,7 +352,9 @@ class History:
             client=httpx.AsyncClient(timeout=20.0),
             limiter=WeightLimiter(FUTURES_WEIGHT_PER_MINUTE),
         )
-        self.archive = archive or BinanceArchive(settings.binance_archive_base_url, settings.data_dir)
+        self.archive = archive or BinanceArchive(
+            settings.binance_archive_base_url, folder or settings.data_dir
+        )
         self.listing = listing or ArchiveListing(settings.binance_archive_listing_url)
         self._funding_calls = WeightLimiter(FUNDING_CALLS_PER_MINUTE)
         self._sleep = sleep
@@ -435,6 +442,10 @@ class History:
         return join(bars.until(end - 1), empty_bars(tf), start)
 
     async def bars(self, market: str, symbol: str, tf: Timeframe, start: int, end: int, dead: bool) -> Bars:
+        if self.weekly is not None:
+            have = await asyncio.to_thread(self.weekly.bars, market, symbol, tf)
+            if have is not None and have[1] <= start and have[2] >= end:
+                return join(have[0].until(end - 1), empty_bars(tf), start)
         if dead:
             return await asyncio.to_thread(self._dead_bars, market, symbol, tf, start, end)
         return await self._live_bars(market, symbol, tf, start, end)

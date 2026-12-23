@@ -146,7 +146,7 @@ class ModesPaper:
         report = reports.get(mo.row_key(m))
         chosen = self._chosen(reports)
         if report is None or m.key not in chosen:
-            return {"waiting": "belum lolos uji histori" if report is None else "diganti versi per jam"}
+            return {"waiting": "belum lolos uji histori" if report is None else "versi lain yang dipakai"}
         now = run.bar + BAR_MS
         at = now // m.every * m.every  # the close it decides on
         day = at // DAY_MS * DAY_MS
@@ -175,8 +175,10 @@ class ModesPaper:
         await session.flush()
         started = [k for k, s in states.items() if s.version == mo.MODES_VERSION and k != m.key]
         if fresh and started:  # it passed its test after the others had started
-            replaces = any(k in started for k in siblings(m.key))
-            body = text.joined_text(NAMES[m.key], replaces)
+            stops = None
+            if any(k in started for k in siblings(m.key)):
+                stops = "harian" if m.every < DAY_MS else "per jam"
+            body = text.joined_text(NAMES[m.key], stops)
             await drepo.queue_message(session, f"modes:start:{mo.MODES_VERSION}:{m.key}", "decision", body)
         elif m.key == chosen[0]:  # once, not per mode
             await self._market_message(session, day, before, fresh, market, chosen)

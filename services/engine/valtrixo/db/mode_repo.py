@@ -15,18 +15,35 @@ RUNNING = ("waiting", "open")
 
 async def passed_reports(session: AsyncSession, version: str) -> dict[str, SetupRecord]:
     """The newest history test per mode that the mode passed, by record key. A mode that passed once keeps its
-    PAPER trades while they are compared with that test, also when a later weekly test just misses."""
+    PAPER trades while they are compared with that test, also when a later weekly test just misses. Not when
+    it turned out to have lost money in the years before that test: those days never change."""
     q = (
         select(SetupRecord)
         .where(
             SetupRecord.engine_version == version,
             SetupRecord.strategy_key.like("mode:%"),
+            SetupRecord.strategy_key.not_like("%@%"),  # the test on older years
             SetupRecord.details["verdict"].astext.in_(("paper", "proven")),
         )
         .ext(distinct_on(SetupRecord.strategy_key))
         .order_by(SetupRecord.strategy_key, desc(SetupRecord.id))
     )
-    return {r.strategy_key: r for r in (await session.execute(q)).scalars()}
+    lost = (
+        select(SetupRecord.strategy_key, SetupRecord.details["checks"].label("checks"))
+        .where(
+            SetupRecord.engine_version == version,
+            SetupRecord.strategy_key.like("mode:%"),
+            SetupRecord.strategy_key.not_like("%@%"),
+        )
+        .ext(distinct_on(SetupRecord.strategy_key))
+        .order_by(SetupRecord.strategy_key, desc(SetupRecord.id))
+    )
+    out = {
+        key
+        for key, checks in (await session.execute(lost)).all()
+        if any(c["code"] == "older_years" and not c["passed"] for c in checks or ())
+    }
+    return {r.strategy_key: r for r in (await session.execute(q)).scalars() if r.strategy_key not in out}
 
 
 async def states(session: AsyncSession) -> dict[str, ModeState]:

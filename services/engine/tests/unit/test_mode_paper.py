@@ -293,9 +293,9 @@ def test_a_short_reads_as_a_short() -> None:
     ):
         assert words in said, words
     assert "Tutup 30%" in text.target_text(t, "days", "tp1")
-    joined = text.joined_text("Futures SHORT (dicek tiap jam)", False)
+    joined = text.joined_text("Futures SHORT (dicek tiap jam)")
     assert "Futures SHORT" in joined and "Versi harian" not in joined
-    assert "Versi harian" in text.joined_text("Spot jangka pendek (dicek tiap jam)", True)
+    assert "Versi harian" in text.joined_text("Spot jangka pendek (dicek tiap jam)", "harian")
 
 
 def test_later_messages_say_what_happened() -> None:

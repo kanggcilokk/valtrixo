@@ -65,12 +65,16 @@ const pct = (v: number | null | undefined, digits = 0) =>
   v == null ? "—" : `${v > 0 ? "+" : ""}${v.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}%`;
 const share = (v: number | null | undefined) => (v == null ? "—" : `${(v * 100).toFixed(0)}%`);
 const tone = (v: number | null | undefined) => (v == null || Math.abs(v) < 0.05 ? "" : v > 0 ? "text-up" : "text-down");
+const share1 = (v: number) => `${(v * 100).toFixed(1)}%`;
 const day = (v: number) => new Date(v).toLocaleDateString("id-ID", { month: "short", year: "numeric" });
 const fullDay = (v: number) => new Date(v).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" });
 const span = ([a, b]: [number, number]) => {
   const [x, y] = [Math.max(1, Math.round(a)), Math.max(1, Math.round(b))];
   return x === y ? `${x} hari` : `${x} sampai ${y} hari`;
 };
+
+/** The months of the older test, "Jul 2020 sampai Nov 2023". */
+const older = (m: ModeReport) => (m.older ? `${day(m.older.from)} sampai ${day(m.older.to - 86_400_000)}` : "");
 
 function checkText(code: ModeCheck, m: ModeReport): string {
   switch (code) {
@@ -86,46 +90,76 @@ function checkText(code: ModeCheck, m: ModeReport): string {
       return m.potential_check
         ? `Angka potensinya jujur: bilang ${share(m.potential_check.win_said)} trade untung, kenyataannya ${share(m.potential_check.win_real)}`
         : "Angka potensinya jujur: belum bisa dicek";
-    case "better_than_random":
-      return m.random
-        ? `Lebih baik dari masuk acak di koin yang sama: mengalahkan ${share(m.random.beaten)} dari ${m.random.accounts} percobaan (minimal 95%)`
-        : "Lebih baik dari masuk acak di koin yang sama: belum bisa dicek";
+    case "better_than_random": {
+      if (!m.random) return "Lebih baik dari masuk acak di koin yang sama: belum bisa dicek";
+      const both = m.older?.together_beaten;
+      const more = both == null || m.random.beaten >= 0.95 ? "" : `, atau digabung dengan ${older(m)} ${share1(both)} (minimal 97.5%)`;
+      return `Lebih baik dari masuk acak di koin yang sama: mengalahkan ${share(m.random.beaten)} dari ${m.random.accounts} percobaan (minimal 95%)${more}`;
+    }
+    case "older_years":
+      return m.older
+        ? `Juga untung di ${older(m)}, dengan biaya dobel: ${pct(m.older.double_cost.return_pct)} dari ${m.older.trades.toLocaleString("en-US")} trade (minimal 30)`
+        : "Juga untung di tahun-tahun sebelumnya: belum dihitung";
   }
 }
 
 function Compare({ m, others }: { m: ModeReport; others: ModeReport[] }) {
-  const rows: [string, Partial<AccountFigures> & HoldResult, number | null, boolean?][] = [
-    ["Mode ini", m.account, m.account.taken, true],
-    ["Mode ini, biaya dobel", m.double_cost, m.account.taken],
-    [`Mode ini, tanpa ${m.without_best.left_out} trade terbaik`, m.without_best, null],
-    ...(m.unseen
-      ? [[`Mode ini, sejak ${day(m.unseen.from)} saja`, { ...m.unseen, yearly_pct: undefined }, m.unseen.taken] as [string, Partial<AccountFigures>, number]]
-      : []),
-    ...(m.random ? [["Masuk acak, hasil tengahnya", { return_pct: m.random.return_pct }, null] as [string, Partial<AccountFigures>, null]] : []),
-    ...others.map((o): [string, AccountFigures, number] => [COMPARE[o.mode] ?? o.mode, o.account, o.account.taken]),
-    ["Simpan BTC", m.hold_btc, null],
-    [m.largest ? "Beli koin-koin itu rata" : "Beli semua koin rata", m.hold_basket, null],
+  type Row = { name: string; now: Partial<AccountFigures> & HoldResult; taken?: number; then?: Partial<AccountFigures> & HoldResult; main?: boolean };
+  const o = m.older;
+  const rows: Row[] = [
+    { name: "Mode ini", now: m.account, taken: m.account.taken, then: o?.account, main: true },
+    { name: "Mode ini, biaya dobel", now: m.double_cost, taken: m.account.taken, then: o?.double_cost },
+    { name: `Mode ini, tanpa ${m.without_best.left_out} trade terbaik`, now: m.without_best },
+    ...(m.unseen ? [{ name: `Mode ini, sejak ${day(m.unseen.from)} saja`, now: { ...m.unseen, yearly_pct: undefined }, taken: m.unseen.taken }] : []),
+    ...(m.random ? [{ name: "Masuk acak, hasil tengahnya", now: { return_pct: m.random.return_pct }, then: o?.random ? { return_pct: o.random.return_pct } : undefined }] : []),
+    ...others.map((x) => ({ name: COMPARE[x.mode] ?? x.mode, now: x.account, taken: x.account.taken, then: x.older?.account })),
+    { name: "Simpan BTC", now: m.hold_btc, then: o?.hold_btc },
+    { name: m.largest ? "Beli koin-koin itu rata" : "Beli semua koin rata", now: m.hold_basket, then: o?.hold_basket },
   ];
+  const fall = (x?: Partial<AccountFigures>) => (x?.max_drawdown_pct == null ? "—" : `-${x.max_drawdown_pct.toFixed(0)}%`);
   return (
     <div className="overflow-x-auto">
       <table className="grid-table">
         <thead>
+          {o ? (
+            <tr>
+              <th aria-hidden />
+              <th className="r" colSpan={4} scope="colgroup">
+                {day(m.from)} sampai {day(m.to)}
+              </th>
+              <th className="r border-l border-rule" colSpan={2} scope="colgroup">
+                {older(m)}
+              </th>
+            </tr>
+          ) : null}
           <tr>
             <th>Cara</th>
             <th className="r">Hasil</th>
             <th className="r">Per tahun</th>
             <th className="r">Penurunan terdalam</th>
             <th className="r">Trade diambil</th>
+            {o ? (
+              <>
+                <th className="r border-l border-rule">Hasil</th>
+                <th className="r">Penurunan terdalam</th>
+              </>
+            ) : null}
           </tr>
         </thead>
         <tbody className="num">
-          {rows.map(([name, x, n, main]) => (
+          {rows.map(({ name, now, taken, then, main }) => (
             <tr key={name} className={main ? "font-medium" : "text-muted"}>
               <td>{name}</td>
-              <td className={`r ${tone(x.return_pct)}`}>{pct(x.return_pct)}</td>
-              <td className="r">{pct(x.yearly_pct)}</td>
-              <td className="r">{x.max_drawdown_pct == null ? "—" : `-${x.max_drawdown_pct.toFixed(0)}%`}</td>
-              <td className="r">{n?.toLocaleString("en-US") ?? "—"}</td>
+              <td className={`r ${tone(now.return_pct)}`}>{pct(now.return_pct)}</td>
+              <td className="r">{pct(now.yearly_pct)}</td>
+              <td className="r">{fall(now)}</td>
+              <td className="r">{taken?.toLocaleString("en-US") ?? "—"}</td>
+              {o ? (
+                <>
+                  <td className={`r border-l border-rule ${tone(then?.return_pct)}`}>{pct(then?.return_pct)}</td>
+                  <td className="r">{fall(then)}</td>
+                </>
+              ) : null}
             </tr>
           ))}
         </tbody>
@@ -134,14 +168,21 @@ function Compare({ m, others }: { m: ModeReport; others: ModeReport[] }) {
   );
 }
 
+/** Years of both tests. December 2023 is all the weekly test has of 2023, so the older test's row stands for it. */
+function yearsOf(m: ModeReport): ModeReport["years"] {
+  const then = m.older?.years ?? [];
+  return [...then, ...m.years.filter((y) => !then.some((x) => x.year === y.year))];
+}
+
 function Years({ m }: { m: ModeReport }) {
+  const years = yearsOf(m);
   return (
     <div className="overflow-x-auto">
       <table className="grid-table w-auto">
         <thead>
           <tr>
             <th>Tahun</th>
-            {m.years.map((y) => (
+            {years.map((y) => (
               <th key={y.year} className="r">
                 {y.year}
               </th>
@@ -151,7 +192,7 @@ function Years({ m }: { m: ModeReport }) {
         <tbody className="num">
           <tr>
             <td>Mode ini</td>
-            {m.years.map((y) => (
+            {years.map((y) => (
               <td key={y.year} className={`r ${tone(y.return_pct)}`}>
                 {pct(y.return_pct)}
               </td>
@@ -159,7 +200,7 @@ function Years({ m }: { m: ModeReport }) {
           </tr>
           <tr className="text-muted">
             <td>BTC</td>
-            {m.years.map((y) => (
+            {years.map((y) => (
               <td key={y.year} className="r">
                 {pct(y.btc_pct)}
               </td>
@@ -314,7 +355,7 @@ export function ModesView({ market }: { market: Market }) {
       {shown.length ? (
         <p className="max-w-4xl text-xs text-faint">
           Ukurannya sama untuk semua mode dan tidak memakai pengaturanmu: risiko 1% per trade, maksimal 10 posisi, maksimal 20% modal per koin, tanpa pinjaman.
-          Syarat lolosnya ditulis sebelum hasil ini ada. Di data acak yang tidak bisa menghasilkan untung, sekitar 1 dari 11 uji tetap lolos karena kebetulan,
+          Syarat lolosnya ditulis sebelum hasil ini ada. Di data acak yang tidak bisa menghasilkan untung, bisa sampai 1 dari 11 uji tetap lolos karena kebetulan,
           jadi mode yang lolos masih harus dibuktikan di paper trading. Dihitung {d?.measured_at ? when(d.measured_at) : "—"}.
         </p>
       ) : null}

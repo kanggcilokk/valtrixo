@@ -47,7 +47,8 @@ Written down on 23 December 2026, before the test ran on the server.
 | `double_cost` | still a profit with twice the fees, slippage and spread |
 | `better_than_btc` | a profit, and more yearly return per unit of deepest fall than holding BTC |
 | `both_halves` | a profit in the first and in the second half of the period |
-| `better_than_random` | short-term modes, new in version 3: a better result than 95% of 200 accounts that made the same number of trades in the same coins with the same exits, but got in at random moments at which the mode could have traded |
+| `better_than_random` | short-term modes, new in version 3: a better result than 95% of 200 accounts that made the same number of trades in the same coins with the same exits, but got in at random moments at which the mode could have traded. Since step 4i also met by 97.5% over the last three years and July 2020 to November 2023 together |
+| `older_years` | short-term modes, new in step 4i: a profit from July 2020 to November 2023 at double costs, with at least 30 trades |
 | `potential_right` | the share of winners it announced is within 10 points of what happened, and 35 to 65% of the winners fell in the range that should hold half |
 
 - **failed** (tidak lolos): one or more conditions missed. No signals.
@@ -175,6 +176,37 @@ which is too few to mean much.
 
 If an hourly version fails the test on the server and its daily version passes, PAPER uses the daily one.
 
+### The hourly futures modes on the server, and a second test on older years
+
+| 23 December 2026, 18:08 | Result | Deepest fall | Double cost | Halves | Against random entries | Verdict |
+| --- | --- | --- | --- | --- | --- | --- |
+| Futures long, every hour | +50% | 24% | +41% | +15 / +30% | better than 100% | passed, not proven |
+| Futures long, daily | +55% | 25% | +48% | +12 / +39% | better than at least 95% | passed, not proven |
+| Futures short, every hour | +59% | 7% | +56% | +50 / +7% | better than 92%, middle +37% | failed |
+| Futures short, daily | +25% | 6% | +23% | +21 / +3% | better than 68%, middle +21% | failed |
+
+**The hourly look did not help the longs here.** On ten large survivors it had; with every coin of the month it made no
+more than the daily one with 15 coins, and less with 10 (+32 against +36%), 20 (+21 against +49%) and all coins (−39
+against +8%). Smaller coins give more false alarms during the day. The daily version also has a practical side: one fixed
+moment a day, instead of any hour of the night.
+
+**The short is a near miss.** Every hour is clearly better than once a day, but 92% is not 95%, and 95% stays the limit:
+random shorts in the same coins earned +37% by themselves.
+
+Three years cannot settle either question, so the short-term modes are tested a second time, on **July 2020 to November
+2023**, with the same rules, costs and coins of the month. Written down before the result was known:
+
+1. A new condition, `older_years`, for every short-term mode: a profit there at double costs, with at least 30 trades. A
+   mode that lost there gives no signals, also when it passed before.
+2. `better_than_random` is met with 95% in the last three years, as before, or with **97.5% over both periods together**.
+   The limit is higher because it is a second chance.
+3. Which version of a mode comes first, hourly or daily, is decided by its result over both periods together. The order in
+   `PAPER_GROUPS` is then changed by hand, once, so that it does not flip from week to week.
+
+These years are not entirely new. The rules were chosen on daily prices of about 750 coins that include them (see above),
+so a pass is weaker evidence than it looks. New are Binance's own futures and their coins, funding, stops within the day,
+and everything about the hourly versions. Truly unseen are only the days after 24 December 2026, which PAPER collects.
+
 ### Shorts: breakdowns have no edge
 
 Short versions of the breakdown and of trend following were tested on the wide daily data from 2019 to May 2026: the breakdown rule on 50 coins, only older or
@@ -227,7 +259,7 @@ months (random shorts in the same coins +17% in the middle, the signal +70% and 
 short over all of 2019 to 2026 earned nothing there. A gain that comes from the coins falling anyway turns into a loss
 when they rise, so the condition stays as it is. The hourly version is judged by the same test without changing the rule.
 Should it fail too, the thresholds are not tried again on these three years, because one would pass by luck sooner or
-later; the next test is on futures candles from before December 2023, which no choice has been based on.
+later; the next test is on futures candles from before December 2023 (see the hourly modes on the server, above).
 
 ### A published model as a check
 
@@ -298,7 +330,10 @@ cd /opt/valtrixo/services/engine && .venv/bin/python -m valtrixo.decision.evalua
 ```
 
 The first run downloads daily candles back to April 2018, for coins that were delisted since then too, so it takes longer.
-They stay in the cache. In a rehearsal with the history in place the whole evaluation took about three minutes and
+They stay in the cache. The first run after step 4i also downloads July 2020 to November 2023 for the second test of the
+short-term modes, into `forecast/older`; that can take more than an hour because the request budget is kept low. The
+results are stored under `mode:…@2020`, the folder is removed, and later weeks only read them. If that download fails, the
+weekly test goes on without it and tries again the next time. In a rehearsal with the history in place the whole evaluation took about three minutes and
 0.57 GB. Results are rows in `setup_records` with `strategy_key` `mode:…` and `engine_version` `4.0-uji`. Rows of earlier versions stay and are no longer shown.
 
 The PAPER trades run in the worker with `DECISION_ENGINE_ENABLED=true` and `MODES_PAPER_ENABLED` (on by default). They need

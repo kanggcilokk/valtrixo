@@ -8,8 +8,9 @@ modes (``modes.py``), for both markets.
 
 Runs after the forecast training in the same low-priority service and reads the same cached history: three
 years of the most liquid pairs of every month, delisted ones included. The weeks mode needs only daily candles
-and goes back to 2019; the first run downloads them. Does nothing unless DECISION_ENGINE_ENABLED is on;
-``--dry-run`` works without it.
+and goes back to 2019; the first run downloads them. The short-term modes are also tested once on July 2020 to
+November 2023; that history is kept apart and removed when its results are stored. Does nothing unless
+DECISION_ENGINE_ENABLED is on; ``--dry-run`` works without it.
 """
 
 from __future__ import annotations
@@ -18,9 +19,11 @@ import argparse
 import asyncio
 import logging
 import math
+import shutil
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -289,11 +292,35 @@ async def evaluate_modes(
     return await asyncio.to_thread(judge_all)
 
 
-def mode_rows(reports: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+async def older_years(
+    history: History, sessions: async_sessionmaker[AsyncSession] | None, market: str, a: Assumptions
+) -> dict[str, dict[str, Any]]:
+    """The short-term modes on the years before the weekly test, by mode. Measured once: neither the days nor
+    the rules change, and ``MODES`` gets new keys when a rule does."""
+    modes = [m for m in mo.MODES if (m.market, m.term) == (market, "days")]
+    if sessions is not None:
+        async with sessions() as session:
+            stored = await drepo.newest_records(session, market, mo.MODES_VERSION)
+        known = {m.key: stored[mo.older_key(m)].details for m in modes if mo.older_key(m) in stored}
+        if len(known) == len(modes) and all(
+            (d["from"], d["to"]) == (mo.OLDER_FROM, mo.OLDER_TO) for d in known.values()
+        ):
+            return known
+    days = (mo.OLDER_TO - mo.OLDER_FROM) // DAY_MS
+    found = await evaluate_modes(history, market, "days", mo.OLDER_TO, days, a)
+    if sessions is not None:
+        async with sessions() as session, session.begin():
+            await drepo.add_records(session, mode_rows(found, mo.older_key))
+    return {r["mode"]: r for r in found}
+
+
+def mode_rows(
+    reports: Sequence[dict[str, Any]], key: Callable[[mo.Mode], str] = mo.row_key
+) -> list[dict[str, Any]]:
     by_key = {m.key: m for m in mo.MODES}
     return [
         {
-            "strategy_key": mo.row_key(by_key[r["mode"]]),
+            "strategy_key": key(by_key[r["mode"]]),
             "market": by_key[r["mode"]].market,
             "side": r["side"],
             "engine_version": mo.MODES_VERSION,
@@ -313,12 +340,19 @@ def mode_rows(reports: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
 def describe_mode(r: dict[str, Any]) -> str:
     a, btc = r["account"], r["hold_btc"]
     failed = [c["code"] for c in r["checks"] if not c["passed"]]
+    older = r.get("older")
+    before = ""
+    if older:
+        before = f", 2020-2023 {older['account']['return_pct']:+.1f}% dengan {older['trades']} trade"
+        if older["together_beaten"] is not None:
+            before += f", dua masa digabung mengalahkan {older['together_beaten']:.1%} masuk acak"
     return (
         f"{r['mode']:<26} {r['verdict']:<7} {a['return_pct']:+.1f}% ({a['yearly_pct']:+.1f}% per tahun), "
         f"penurunan terdalam {a['max_drawdown_pct']:.1f}%, "
         f"biaya dobel {r['double_cost']['return_pct']:+.1f}%, "
         f"BTC {btc.get('return_pct', 0):+.1f}%, {r['trades']} trade"
         + (f", mengalahkan {r['random']['beaten']:.0%} masuk acak" if r["random"] else "")
+        + before
         + (f", tidak lolos: {', '.join(failed)}" if failed else "")
     )
 
@@ -333,11 +367,15 @@ async def evaluate(
     history: History | None = None,
     status: Status | None = None,
     only: str = "all",
+    older_history: History | None = None,
 ) -> tuple[list[Evaluation], list[dict[str, Any]]]:
     end = end if end is not None else now_ms() // DAY_MS * DAY_MS
     status = status or Status(settings.data_dir, write=False)
     own = history is None
     history = history or History(settings)
+    folder = Path(settings.data_dir) / "forecast" / "older"
+    before = older_history or (History(settings, folder=folder) if own else None)
+    complete = sessions is not None and own
     out: list[Evaluation] = []
     reports: list[dict[str, Any]] = []
     markets = [m for m in markets if m != "futures" or settings.futures_enabled]
@@ -353,10 +391,21 @@ async def evaluate(
             release_memory()
         for market, term in ((m, t) for t in ("days", "weeks") for m in markets if only != "engine"):
             label = "jangka panjang" if term == "weeks" else "jangka pendek"
+            older: dict[str, dict[str, Any]] = {}
+            if term == "days" and before is not None:
+                before.progress = lambda text, m=market: status.stage(f"uji {m} 2020-2023: {text}")  # type: ignore[misc]
+                try:
+                    older = await older_years(before, sessions, market, assumptions)
+                except HistoryError as exc:  # the weekly test does not depend on it
+                    complete = False
+                    log.warning("evaluate.older_failed", extra=ctx(market=market, error=str(exc)))
+                release_memory()
             history.progress = lambda text, m=market, w=label: status.stage(f"uji {w} {m}: {text}")  # type: ignore[misc]
             found = await evaluate_modes(
                 history, market, term, end, settings.forecast_train_days, assumptions
             )
+            if term == "days" and before is not None:
+                found = [mo.with_older(r, older.get(r["mode"])) for r in found]
             if sessions is not None and found:
                 async with sessions() as session, session.begin():
                     await drepo.add_records(session, mode_rows(found))
@@ -367,6 +416,14 @@ async def evaluate(
     finally:
         if own:
             await history.aclose()
+            if before is not None:
+                await before.aclose()
+    if (
+        complete
+        and only != "engine"
+        and set(markets) == {m for m in MARKETS if m != "futures" or settings.futures_enabled}
+    ):
+        shutil.rmtree(folder, ignore_errors=True)  # its results are stored and its days never change
     return out, reports
 
 
