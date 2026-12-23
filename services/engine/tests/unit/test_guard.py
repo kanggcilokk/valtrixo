@@ -146,4 +146,3 @@ def test_durations_read_well() -> None:
         "47 jam",
         "3 hari",
     ]
-    assert g.clock(NOW) == "23/12 11:26 WIB"

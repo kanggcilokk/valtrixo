@@ -14,6 +14,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from valtrixo.ai.crypto import KeyBox, KeyBoxError
+from valtrixo.alerts import layout
 from valtrixo.alerts.telegram import TelegramClient, TelegramError, esc
 from valtrixo.core.config import Settings
 from valtrixo.core.logging import ctx
@@ -22,7 +23,6 @@ from valtrixo.core.timeframes import ms_to_datetime, now_ms
 from valtrixo.db import decision_repo as drepo
 from valtrixo.db.models import AlertSettings, NotificationLog, Signal
 from valtrixo.decision.holdings import Advice
-from valtrixo.portfolio.ledger import WIB
 from valtrixo.signals.exits import ExitPlan
 
 log = logging.getLogger("valtrixo.decision.messages")
@@ -46,82 +46,111 @@ DECISION_WORDS = {
 
 
 def pct(x: float, base: float) -> str:
-    return f"{(x / base - 1) * 100:+.2f}%"
+    return f"{(x / base - 1) * 100:+.1f}%"
 
 
-def pair(symbol: str) -> str:
-    return esc(symbol.removesuffix("USDT") + "/USDT")
+def coin(symbol: str) -> str:
+    """The coin's name; every pair is against USDT."""
+    return esc(symbol.removesuffix("USDT"))
+
+
+def shares(plan: ExitPlan, verb: str) -> str:
+    """What to do at every target: "Jual 30% di TP1, 20% di TP2, sisanya ikut trailing stop."."""
+    parts = [f"{tp.fraction * 100:g}% di TP{n}" for n, tp in enumerate(plan.take_profits, 1)]
+    rest = "sisanya ikut trailing stop" if plan.trails else ""
+    if not parts:
+        return "Tanpa target, ikut trailing stop." if rest else ""
+    return f"{verb} {', '.join([*parts, rest] if rest else parts)}."
 
 
 def signal_text(symbol: str, strategy: str, record: str, s: Signal) -> str:
+    """A signal of the older engine."""
     futures = s.market == "futures"
-    word = "BUY" if not futures else "LONG" if s.side == "long" else "SHORT"
+    long = not futures or s.side == "long"
+    word = "BUY" if not futures else "LONG" if long else "SHORT"
     price, stop = float(s.current_price), float(s.stop_loss or 0)
     plan = ExitPlan.from_dict(s.exit_plan)
-    lines = [
-        f"<b>{LABEL} · {word} {pair(symbol)}</b> ({'Futures' if futures else 'Spot'})",
-        f"Zona entry: {price_text(float(s.entry_low or 0))} - {price_text(float(s.entry_high or 0))}",
-    ]
-    if s.entry_until is not None:
-        hours = round((s.entry_until - s.data_as_of).total_seconds() / 3600)
-        until = f"{s.entry_until.astimezone(WIB):%d/%m %H:%M} WIB"
-        lines.append(f"Berlaku {hours} jam, sampai {until}; lewat itu, jangan dikejar")
-    lines.append(f"Stop loss: {price_text(stop)} ({pct(stop, price)})")
+    size: Mapping[str, Any] = s.sizing or {}
+    rows = [("Entry", f"{price_text(float(s.entry_low or 0))} - {price_text(float(s.entry_high or 0))}", "")]
+    rows.append(("Stop", price_text(stop), pct(stop, price)))
     for n, tp in enumerate((s.tp1, s.tp2, s.tp3), 1):
         if tp is not None and n <= len(plan.take_profits):
-            part = plan.take_profits[n - 1].fraction * 100
-            lines.append(f"TP{n}: {price_text(float(tp))} ({pct(float(tp), price)}, tutup {part:g}%)")
-    if plan.trails:
-        lines.append("Sisanya ikut trailing stop.")
-    size: Mapping[str, Any] = s.sizing or {}
+            rows.append((f"TP{n}", price_text(float(tp)), pct(float(tp), price)))
     if futures and size.get("leverage"):
-        lines.append(
-            f"Leverage {size['leverage']}x isolated, margin {size['margin']} USDT, "
-            f"likuidasi ≈ {price_text(float(size['liquidation_price']))}"
-        )
+        rows.append(("Likuidasi", price_text(float(size["liquidation_price"])), ""))
+    how = [shares(plan, "Tutup" if futures else "Jual")]
+    if s.entry_until is not None:
+        how.insert(0, f"Masuk paling lambat {layout.clock(s.entry_until)}. Lewat itu jangan dikejar.")
+    amount = []
+    if futures and size.get("leverage"):
+        amount.append(f"Leverage {size['leverage']}x isolated, margin {size['margin']} USDT")
     if size.get("quantity"):
-        sample = " (modal contoh 1.000 USDT)" if size.get("nominal_capital") else ""
-        lines.append(
-            f"Ukuran: {size['quantity']} ≈ {size['notional']} USDT, risiko {size['risk_amount']} USDT{sample}"
+        sample = ", dari modal contoh 1.000 USDT" if size.get("nominal_capital") else ""
+        amount.append(
+            f"{size['quantity']} {coin(symbol)} (sekitar {size['notional']} USDT), "
+            f"risiko {size['risk_amount']} USDT{sample}"
         )
-    lines.append(f"Skor {float(s.score):.0f}/100 (bukan peluang menang) · {esc(strategy)}")
-    lines.append(esc(record))
-    lines.append("Alasan: " + esc(s.explanation)[:500])
+    why = [f"Skor {float(s.score):.0f}/100, bukan peluang menang.", esc(record), esc(s.explanation)[:500]]
     if s.risks:
-        lines.append("Risiko: " + esc(" ".join(s.risks))[:400])
-    return "\n".join(lines)
+        why.append("Risiko: " + esc(" ".join(s.risks))[:400])
+    return layout.message(
+        layout.title(
+            layout.BUY if long else layout.SHORT,
+            f"{word} {coin(symbol)}",
+            LABEL,
+            f"{'Futures' if futures else 'Spot'}, {esc(strategy)}",
+        ),
+        "\n".join(x for x in (layout.levels(rows), *how) if x),
+        layout.section("Ukuran", *amount),
+        layout.fold("\n".join(why)),
+    )
 
 
 def forecast_text(symbol: str, side: str, agreement: str) -> str:
     what = {"with": "sekarang searah", "against": "sekarang berlawanan arah"}.get(
         agreement, "tidak lagi punya arah yang jelas"
     )
-    return (
-        f"{LABEL} · <b>{pair(symbol)}</b> ({side}): forecast yang arahnya terbukti {what}. "
-        "Stop dan target tidak berubah."
+    return layout.message(
+        layout.title(layout.NOTED, f"Forecast {coin(symbol)} berubah", LABEL, f"Untuk sinyal {side}"),
+        f"Forecast yang arahnya terbukti {what}. Stop dan target tidak berubah.",
     )
 
 
 def decision_text(
-    symbol: str, market: str, previous: str | None, advice: Advice, price: float, extra: str = ""
+    symbol: str, market: str, previous: str | None, advice: Advice, price: float, sell: str = ""
 ) -> str:
-    where = "portfolio Spot" if market == "spot" else "posisi Futures di Jurnal"
-    lines = [
-        f"<b>{DECISION_WORDS[advice.decision]} {pair(symbol)}</b> ({where})",
-        f"Harga {price_text(price)}{extra}",
-        "Alasan: " + esc(" ".join(advice.reasons)),
-    ]
-    if advice.risks:
-        lines.append("Catatan: " + esc(" ".join(advice.risks)))
-    if advice.decision.startswith("HOLD"):
-        lines.append(f"Saran {DECISION_WORDS[previous or 'HOLD']} sebelumnya tidak berlaku lagi.")
-    elif market == "spot":
-        lines.append("Valtrixo tidak menjual apa pun. Kalau kamu jual, catat SELL-nya di Portfolio.")
+    """Changed advice on something the owner holds. ``sell`` is the quantity it is about."""
+    spot, hold = market == "spot", advice.decision.startswith("HOLD")
+    now = [f"Harga {price_text(price)}"]
+    if sell:
+        now.append(f"Jual <b>{sell}</b>")
+    if hold:
+        end = f"Saran {DECISION_WORDS[previous or 'HOLD']} sebelumnya tidak berlaku lagi."
+    elif spot:
+        end = "Valtrixo tidak menjual apa pun. Kalau kamu jual, catat SELL-nya di Portfolio."
     else:
-        lines.append(
+        end = (
             "Valtrixo tidak menutup apa pun. Kalau posisinya sudah ditutup di Binance, tutup juga di Jurnal."
         )
-    return "\n".join(lines)
+    return layout.message(
+        layout.title(
+            layout.OFF if hold else layout.DO,
+            f"{DECISION_WORDS[advice.decision]} {coin(symbol)}",
+            "posisimu",
+            "Portfolio Spot" if spot else "Futures di Jurnal",
+        ),
+        "\n".join(now),
+        layout.section("Alasan", layout.points([esc(x) for x in advice.reasons])) if advice.reasons else "",
+        layout.section("Catatan", layout.points([esc(x) for x in advice.risks])) if advice.risks else "",
+        layout.small(end),
+    )
+
+
+def late_text(market: str, late: int, total: int) -> str:
+    return layout.message(
+        layout.title(layout.WARNING, f"Data {'Spot' if market == 'spot' else 'Futures'} telat"),
+        f"{late} dari {total} koin sudah 2 jam tanpa data baru. Sinyal ditahan sampai datanya normal lagi.",
+    )
 
 
 class Messenger:
@@ -144,6 +173,8 @@ class Messenger:
     def _wanted(cfg: AlertSettings, kind: str) -> bool:
         if kind == "signal":
             return cfg.notify_signals
+        if kind == "weekly":
+            return cfg.notify_weekly
         return cfg.notify_exits if kind == "exit" else cfg.notify_decisions
 
     async def flush(self) -> int:

@@ -188,7 +188,7 @@ async def test_signal_becomes_a_paper_trade_and_completes(world: World) -> None:
     assert sig.state == "ACTIVE" and sig.setup_key == f"test_live:ETHUSDT:{world.last}"
     assert float(sig.stop_loss) == pytest.approx(float(sig.current_price) * 1.0006 * 0.97, rel=1e-3)
     assert sig.sizing and sig.sizing["nominal_capital"] is True  # no trading capital set: 1,000 USDT nominal
-    assert "Sinyal BUY: ETHUSDT" in world.telegram.texts()[0] and "Test live" in world.telegram.texts()[0]
+    assert "🟢 <b>BUY ETH</b>" in world.telegram.texts()[0] and "Test live" in world.telegram.texts()[0]
     assert world.telegram.sent[0]["chat_id"] == "42"
 
     # the same bar again changes nothing
@@ -245,9 +245,9 @@ async def test_signal_becomes_a_paper_trade_and_completes(world: World) -> None:
         len(texts) == 4
         and "masuk di" in texts[1]
         and "TP1 tercapai" in texts[2]
-        and "Stop dipindah ke entry" in texts[2]
+        and "Stop dipindah ke harga entry" in texts[2]
     )
-    assert "ditutup (TP2)" in texts[3]
+    assert "ditutup, hasil" in texts[3] and "TP2" in texts[3]
 
     async with world.sessions() as s:  # the history is append-only
         with pytest.raises(DBAPIError):
@@ -418,7 +418,7 @@ async def test_telegram_setup_never_returns_the_token(api: dict[str, Any]) -> No
     found = (await w.post("/api/alerts/telegram/detect-chat")).json()
     assert found["chat_id"] == "777" and found["chat_name"] == "Kang"
     assert (await w.post("/api/alerts/telegram/test")).json() == {"ok": True}
-    assert fake.sent[-1]["chat_id"] == "777" and "Tes notifikasi" in fake.sent[-1]["text"]
+    assert fake.sent[-1]["chat_id"] == "777" and "sudah terhubung" in fake.sent[-1]["text"]
     on = await w.put("/api/alerts/telegram", json={"enabled": True, "notify_exits": False})
     assert on.json()["enabled"] and on.json()["notify_exits"] is False and on.json()["chat_id"] == "777"
     assert (await w.delete("/api/alerts/telegram")).status_code == 204
@@ -458,7 +458,7 @@ async def test_ai_second_opinion_is_linked_and_sent(world: World, api: dict[str,
     (sig,) = await world.signals()
     assert sig.ai_prediction_id is not None
     ai_text = world.telegram.texts()[-1]
-    assert "AI soal ETHUSDT" in ai_text and "BUY 61/100" in ai_text and "&lt;b&gt;pullback" in ai_text
+    assert "Pendapat AI soal ETH: BUY" in ai_text and "61/100" in ai_text and "&lt;b&gt;pullback" in ai_text
     listed = (await api["r"].get("/api/signals")).json()["signals"][0]
     assert listed["ai"]["action"] == "BUY" and listed["ai"]["confidence"] == 61
 
@@ -502,8 +502,8 @@ async def test_futures_short_with_leverage_and_funding(world: World, monkeypatch
     assert sig.sizing is not None and sig.sizing["leverage"] == 3  # ~820 USDT on 333 USDT of margin
     assert float(sig.sizing["liquidation_price"]) == pytest.approx(p * 0.9994 * (1 + 1 / 3 - 0.01), rel=1e-4)
     text = world.telegram.texts()[0]
-    assert "Sinyal SHORT (futures): ETHUSDT" in text and "Leverage: 3x isolated" in text
-    assert "Funding sekarang: 0.0100% per settlement (long bayar)" in text and "tutup 50%" in text
+    assert "🔴 <b>SHORT ETH</b>" in text and "Leverage 3x isolated" in text
+    assert "Funding 0.0100% per settlement (long bayar)" in text and "Tutup 50%" in text
     async with world.sessions() as s:
         assert await s.get(FuturesSymbol, "ETHUSDT") is not None  # contracts were loaded on demand
 
@@ -539,7 +539,11 @@ async def test_futures_short_with_leverage_and_funding(world: World, monkeypatch
         assert journal is not None and float(journal.exit_price) == pytest.approx(entry * 0.9775, rel=1e-3)
         assert float(journal.funding) < 0 and float(journal.realized_pnl) > 0
     texts = world.telegram.texts()
-    assert any("short masuk di" in t for t in texts) and any("short ditutup (TP2)" in t for t in texts)
+    assert (
+        all("Futures short" in t for t in texts[1:])
+        and "masuk di" in texts[1]
+        and "ditutup, hasil" in texts[-1]
+    )
 
 
 async def test_futures_unreachable_is_reported_not_fatal(

@@ -10,17 +10,17 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from typing import Any
 
+from valtrixo.alerts import layout
 from valtrixo.core.text import price_text
 from valtrixo.core.timeframes import HOUR_MS
 from valtrixo.decision import paper as pp
 from valtrixo.decision import rules as dr
 from valtrixo.decision.holdings import NEAR_LIQUIDATION, Advice, Decision
-from valtrixo.portfolio.ledger import WIB
+from valtrixo.decision.messages import shares
 
-TERM = {"days": "JANGKA PENDEK", "weeks": "JANGKA PANJANG"}
+TERM = {"days": "jangka pendek", "weeks": "jangka panjang"}
 WHY = {
     "stop": "Kena stop loss",
     "breakeven": "Harga balik ke harga belimu setelah TP1, kena stop di harga entry",
@@ -57,10 +57,6 @@ class Judged:
     facts: dict[str, Any] = field(default_factory=dict)
 
 
-def _clock(ms: int) -> str:
-    return f"{datetime.fromtimestamp(ms / 1000, UTC).astimezone(WIB):%d/%m %H:%M} WIB"
-
-
 def _away(x: float, price: float) -> str:
     return f"{(x / price - 1) * 100:+.1f}%"
 
@@ -74,7 +70,7 @@ def ending(p: Linked) -> str:
     until = _until(p)
     if until is None:
         return "Dijual saat trend-nya patah atau BTC turun ke bawah rata-rata 200 harinya."
-    return f"{'Ditutup' if p.futures else 'Dijual'} paling lambat {_clock(until)}."
+    return f"{'Ditutup' if p.futures else 'Dijual'} paling lambat {layout.clock(until)}."
 
 
 def parts() -> tuple[float, ...]:
@@ -156,43 +152,48 @@ def judge(p: Linked, t: pp.Trade, price: float, before: Mapping[str, Any] | None
 
 
 # --------------------------------------------------------------------------------------------- messages
-def orders(p: Linked, t: pp.Trade) -> list[str]:
+def orders(p: Linked, t: pp.Trade) -> str:
     """What to place on the exchange right after buying."""
-    what = "tutup" if p.futures else "jual"
-    lines = []
+    rows = [("Entry", price_text(p.entry), "")]
     if t.stop is not None:
-        lines.append(f"Stop loss: {price_text(t.stop)} ({_away(t.stop, p.entry)})")
-    for n, (x, part) in enumerate(zip(t.targets, parts(), strict=False), 1):
-        lines.append(f"TP{n}: {price_text(x)} ({_away(x, p.entry)}, {what} {part * 100:g}%)")
+        rows.append(("Stop", price_text(t.stop), _away(t.stop, p.entry)))
+    rows += [(f"TP{n}", price_text(x), _away(x, p.entry)) for n, x in enumerate(t.targets, 1)]
+    lines = [layout.levels(rows)]
     if t.targets:
-        lines.append("Setelah TP1 stop digeser ke harga entry, setelah TP2 sisanya ikut trailing stop.")
-    return lines
+        lines.append(shares(dr.TREND_PLAN, "Tutup" if p.futures else "Jual"))
+        lines.append("Setelah TP1, stop digeser ke harga entry.")
+    return "\n".join(lines)
 
 
 def message(p: Linked, t: pp.Trade, j: Judged, name: str, price: float, *, first: bool) -> str:
-    """``name`` is the pair as shown, ``first`` the first message about this position."""
+    """``name`` is the coin as shown, ``first`` the first message about this position."""
     where = f"{'Futures' if p.futures else 'Spot'}, ikut sinyal {TERM[p.term]}"
+    sign = layout.DO
     if j.stage == "closed":
         word = "TUTUP " + ("LONG" if p.side > 0 else "SHORT") if p.futures else "JUAL SEMUA"
+        head = f"{word} {name}"
     elif j.advice.decision == "PARTIAL_SELL":
-        word = "JUAL SEBAGIAN"
+        head = f"JUAL SEBAGIAN {name}"
     elif first:
-        lines = [f"<b>Posisimu tercatat: {name}</b> ({where})", f"Entry {price_text(p.entry)}", *orders(p, t)]
-        lines.append(ending(p))
-        lines.append("Pasang stop dan target itu sendiri di Binance. Valtrixo cuma mengabari.")
-        return "\n".join(lines)
-    else:
-        word = f"TP{j.stage[2:]} TERCAPAI"
-    lines = [f"<b>{word} {name}</b> (posisimu, {where})", f"Harga {price_text(price)}"]
-    if j.sell > 0 and not p.futures:
-        coin = name.split("/")[0]
-        share = "" if j.stage == "closed" else f" ({j.sell / p.bought * 100:.0f}% dari yang kamu beli)"
-        lines[-1] += f" · jual {j.sell:.6g} {coin}{share}"
-    lines += j.advice.reasons
-    if p.futures:
-        lines.append("Valtrixo tidak menutup apa pun. Kalau posisinya sudah ditutup, tutup juga di Jurnal.")
-    else:
-        lines.append(
-            "Valtrixo tidak menjual apa pun. Kalau sudah kamu jual, catat SELL-nya dan pilih sinyal ini."
+        return layout.message(
+            layout.title(layout.NOTED, f"Posisi {name} tercatat", "posisimu", where),
+            orders(p, t),
+            layout.section("Sampai kapan", ending(p)),
+            layout.small("Pasang stop dan target itu sendiri di Binance. Valtrixo cuma mengabari."),
         )
-    return "\n".join(lines)
+    else:
+        head, sign = f"{name}: TP{j.stage[2:]} tercapai", layout.GOOD
+    now = [f"Harga {price_text(price)}"]
+    if j.sell > 0 and not p.futures:
+        share = "" if j.stage == "closed" else f" ({j.sell / p.bought * 100:.0f}% dari yang kamu beli)"
+        now.append(f"Jual <b>{j.sell:.6g} {name}</b>{share}")
+    return layout.message(
+        layout.title(sign, head, "posisimu", where),
+        "\n".join(now),
+        layout.section("Alasan", layout.points(j.advice.reasons)),
+        layout.small(
+            "Valtrixo tidak menutup apa pun. Kalau posisinya sudah ditutup, tutup juga di Jurnal."
+            if p.futures
+            else "Valtrixo tidak menjual apa pun. Kalau sudah kamu jual, catat SELL-nya dan pilih sinyal ini."
+        ),
+    )

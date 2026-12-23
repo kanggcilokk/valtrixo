@@ -257,16 +257,16 @@ def test_a_signal_says_what_how_much_and_until_when() -> None:
     until, by = datetime(2026, 12, 24, 4, tzinfo=UTC), datetime(2026, 12, 31, 4, tzinfo=UTC)
     said = text.signal_text(row(), "days", until=until, close_by=by)
     for words in (
-        "PAPER · JANGKA PENDEK",
-        "BUY SOL/USDT</b> (Spot)",
-        "sampai 24/12 11:00 WIB",
-        "Stop loss: 90 (-10.0%)",
-        "TP1: 120 (+20.0%, jual 30%)",
-        "+5% sampai +17%, dalam 7 hari",
-        "Kalau gagal: -3% sampai -10%, dalam 3 sampai 7 hari",
+        "🟢 <b>BUY SOL</b> (PAPER)\nSpot, jangka pendek.",
+        "paling lambat 24 Des 11:00 WIB",
+        "Stop   90   -10.0%",
+        "TP1    120  +20.0%",
+        "Jual 30% di TP1, 20% di TP2, sisanya ikut trailing stop",
+        "<b>+5% sampai +17%</b>, dalam 7 hari",
+        "Kalau gagal: <b>-3% sampai -10%</b>, dalam 3 sampai 7 hari",
         "46 dari 100",
         "Bukan jaminan",
-        "paling lambat 31/12 11:00 WIB",
+        "Ditutup paling lambat 31 Des 11:00 WIB",
         "10% modal",
         "jangan pakai uang asli",
     ):
@@ -274,9 +274,9 @@ def test_a_signal_says_what_how_much_and_until_when() -> None:
     zone = dr.entry_zone(100, 5, 1)
     assert f"{zone.low:g}" in said
     long_term = text.signal_text(row(mode="spot_weeks", targets=[]), "weeks", until=None, close_by=None)
-    assert "JANGKA PANJANG" in long_term and "TP1" not in long_term and "trend-nya patah" in long_term
+    assert "jangka panjang" in long_term and "TP1" not in long_term and "trend-nya patah" in long_term
     futures = text.same_text(row(market="futures"), "days")
-    assert "LONG SOL/USDT</b> (Futures 1x)" in futures and "Pilih salah satu" in futures
+    assert "LONG SOL</b> (PAPER)\nFutures 1x" in futures and "Pilih salah satu" in futures
 
 
 def test_a_short_reads_as_a_short() -> None:
@@ -285,11 +285,12 @@ def test_a_short_reads_as_a_short() -> None:
     said = text.signal_text(t, "days", until=until, close_by=until)
     zone = dr.entry_zone(100, 5, -1)
     for words in (
-        "SHORT SOL/USDT</b> (Futures 1x)",
-        f"Entry: {zone.low:g} - {zone.high:g}",
-        "Stop loss: 110 (+10.0%)",
-        "TP1: 80 (-20.0%, tutup 30%)",
-        "berhasil: +5% sampai +17%",
+        "🔴 <b>SHORT SOL</b> (PAPER)\nFutures 1x",
+        f"Entry  {zone.low:g} - {zone.high:g}",
+        "Stop   110  +10.0%",
+        "TP1    80   -20.0%",
+        "Tutup 30% di TP1",
+        "berhasil: <b>+5% sampai +17%</b>",
     ):
         assert words in said, words
     assert "Tutup 30%" in text.target_text(t, "days", "tp1")
@@ -300,13 +301,14 @@ def test_a_short_reads_as_a_short() -> None:
 
 def test_later_messages_say_what_happened() -> None:
     t = row(entry_price=101.0)
-    assert "TP1 tercapai di 120. Jual 30%. Stop dipindah" in text.target_text(t, "days", "tp1")
-    assert "Jual 20%. Sisanya ikut trailing stop" in text.target_text(t, "days", "tp2")
+    first = text.target_text(t, "days", "tp1")
+    assert "✅ <b>SOL: TP1 tercapai</b>" in first and "Harga 120. Jual 30%, stop sisanya dipindah" in first
+    assert "Jual 20%, sisanya ikut trailing stop" in text.target_text(t, "days", "tp2")
     t = row(exit_price=88.0, exit_reason="trend", result=-0.123)
-    assert "JUAL</b>, trend-nya patah" in text.closed_text(t, "weeks") and "-12.3%" in text.closed_text(
-        t, "weeks"
-    )
-    assert "TUTUP" in text.closed_text(row(market="futures", exit_reason="stop", result=0.0), "days")
+    sold = text.closed_text(t, "weeks")
+    assert "❌ <b>JUAL SOL, hasil -12.3%</b>" in sold and "trend-nya patah" in sold
+    even = text.closed_text(row(market="futures", exit_reason="stop", result=0.0), "days")
+    assert "⚪ <b>TUTUP SOL, hasil 0%</b>" in even
     assert "zona entry" in text.missed_text(t, "days", "zone")
     down = text.start_text(["Spot jangka pendek"], False, -30.2)
     assert "BTC 30% di bawah rata-rata 200 harinya" in down and "tidak ada sinyal baru" in down

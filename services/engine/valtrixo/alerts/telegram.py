@@ -4,13 +4,15 @@ exception text that could contain it."""
 from __future__ import annotations
 
 import asyncio
-import html
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import httpx
 
+from valtrixo.alerts.layout import clip, esc, plain
+
+__all__ = ["TelegramClient", "TelegramError", "esc"]
 API = "https://api.telegram.org"
 
 
@@ -74,11 +76,15 @@ class TelegramClient:
         return None
 
     async def send(self, token: str, chat_id: str, text: str) -> None:
-        await self._call(
-            token,
-            "sendMessage",
-            {"chat_id": chat_id, "text": text[:4000], "parse_mode": "HTML", "disable_web_page_preview": True},
-        )
+        """Send a message in Telegram's HTML; without its markup when Telegram cannot read that, because what
+        it says matters more than how it looks."""
+        rest = {"chat_id": chat_id, "disable_web_page_preview": True}
+        try:
+            await self._call(token, "sendMessage", rest | {"text": clip(text), "parse_mode": "HTML"})
+        except TelegramError as exc:
+            if "can't parse entities" not in str(exc):
+                raise
+            await self._call(token, "sendMessage", rest | {"text": clip(plain(text))})
 
     async def send_file(self, token: str, chat_id: str, path: Path, caption: str) -> int:
         """Send a file without a sound; returns the message's id."""
@@ -97,7 +103,3 @@ class TelegramClient:
         except TelegramError:
             return False
         return True
-
-
-def esc(value: object) -> str:
-    return html.escape(str(value), quote=False)

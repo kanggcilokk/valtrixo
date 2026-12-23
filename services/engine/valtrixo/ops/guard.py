@@ -20,7 +20,7 @@ import sys
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +28,7 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from valtrixo.ai.crypto import KeyBox, KeyBoxError
+from valtrixo.alerts import layout
 from valtrixo.alerts.telegram import TelegramClient, TelegramError, esc
 from valtrixo.core.config import Settings, get_settings
 from valtrixo.core.logging import configure_logging, ctx
@@ -36,7 +37,6 @@ from valtrixo.db.models import AlertSettings, ScannerState, SignalEngineState
 from valtrixo.db.session import create_engine, session_factory
 from valtrixo.forecast.store import read_status
 from valtrixo.ops import files
-from valtrixo.portfolio.ledger import WIB
 
 log = logging.getLogger("valtrixo.ops.guard")
 
@@ -82,10 +82,6 @@ class Facts:
     weekly_error: str | None = None
 
 
-def clock(ms: int) -> str:
-    return f"{datetime.fromtimestamp(ms / 1000, UTC).astimezone(WIB):%d/%m %H:%M} WIB"
-
-
 def lasted(ms: int) -> str:
     minutes = max(1, round(ms / MINUTE_MS))
     if minutes < 60:
@@ -106,7 +102,7 @@ def problems(f: Facts, now: int) -> dict[str, Problem]:
             "systemctl status postgresql",
         )
     elif f.heartbeat_ms is None or now - f.heartbeat_ms > WORKER_QUIET_S * 1000:
-        since = f" sejak {clock(f.heartbeat_ms)}" if f.heartbeat_ms is not None else ""
+        since = f" sejak {layout.clock(f.heartbeat_ms)}" if f.heartbeat_ms is not None else ""
         out["worker"] = Problem(
             f"Worker mati{since}. Selama mati tidak ada sinyal, PAPER, dan forecast.",
             journal.format("worker"),
@@ -123,7 +119,7 @@ def problems(f: Facts, now: int) -> dict[str, Problem]:
             )
         elif f.deciding and f.bar_closed_ms is not None and now - f.bar_closed_ms > BAR_LATE_MS:
             out["signals"] = Problem(
-                f"Sinyal terakhir dihitung untuk candle {clock(f.bar_closed_ms)}. "
+                f"Sinyal terakhir dihitung untuk candle {layout.clock(f.bar_closed_ms)}. "
                 "Sejak itu tidak ada sinyal baru.",
                 journal.format("worker"),
             )
@@ -191,32 +187,31 @@ def message(state: Mapping[str, Any], now: int) -> tuple[str | None, list[str], 
     if fresh or again:
         # with something new to tell, the rest that still lasts is repeated: one message says it all
         listed = [c for c, p in current.items() if c in fresh or c in again or p["told"]]
-        lines = [f"<b>Valtrixo {'bermasalah' if fresh else 'masih bermasalah'}</b>"]
+        parts.append(layout.title(layout.BROKEN, f"Valtrixo {'bermasalah' if fresh else 'masih bermasalah'}"))
         for c in listed:
-            lines.append(f"• {esc(current[c]['text'])}")
-            if current[c]["look"]:
-                lines.append(f"Cek di VPS: <code>{esc(current[c]['look'])}</code>")
-        lines.append("Kamu dikabari lagi begitu normal.")
-        parts.append("\n".join(lines))
+            look = current[c]["look"]
+            parts.append(
+                esc(current[c]["text"]) + (f"\nCek di VPS: <code>{esc(look)}</code>" if look else "")
+            )
+        parts.append(layout.small("Kamu dikabari lagi begitu normal."))
         fresh = listed
     if over:
         left = any(p["told"] for p in current.values()) or bool(fresh)
-        lines = [f"<b>{'Sebagian sudah normal' if left else 'Valtrixo normal lagi'}</b>"]
+        parts.append(layout.title(layout.GOOD, "Sebagian sudah normal" if left else "Valtrixo normal lagi"))
         for c in over:
             p = state[c]
-            lines.append(f"• Selesai setelah {lasted(int(p['until']) - int(p['since']))}: {esc(p['text'])}")
+            parts.append(f"Selesai setelah {lasted(int(p['until']) - int(p['since']))}: {esc(p['text'])}")
         if any(c in MISSES_SIGNALS for c in over):
-            lines.append("Setup yang muncul selama itu mungkin terlewat.")
-        parts.append("\n".join(lines))
-    return ("\n\n".join(parts) or None), fresh, over
+            parts.append(layout.small("Setup yang muncul selama itu mungkin terlewat."))
+    return (layout.message(*parts) or None), fresh, over
 
 
 def first_text(outside: bool, copies: bool) -> str:
-    return (
-        "<b>Penjaga app aktif</b>\n"
-        "Valtrixo dicek tiap 5 menit. Kamu dikabari kalau ada yang mati, dan kalau sudah normal lagi.\n"
-        f"Kabar kalau VPS-nya sendiri mati: {'aktif' if outside else 'belum diaktifkan'}.\n"
-        f"Salinan backup ke Telegram: {'aktif' if copies else 'belum diaktifkan'}."
+    return layout.message(
+        layout.title(layout.GOOD, "Penjaga app aktif", under="Valtrixo dicek tiap 5 menit."),
+        "Kamu dikabari kalau ada yang mati, dan kalau sudah normal lagi.",
+        f"Kabar kalau VPS-nya sendiri mati: {'aktif' if outside else 'belum diaktifkan'}\n"
+        f"Salinan backup ke Telegram: {'aktif' if copies else 'belum diaktifkan'}",
     )
 
 

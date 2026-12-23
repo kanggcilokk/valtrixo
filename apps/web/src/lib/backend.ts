@@ -56,7 +56,7 @@ const MUTATIONS: { method: string; path: RegExp; write: boolean; timeoutMs?: num
   { method: "PUT", path: /^live\/strategies\/[a-z0-9_]{1,40}$/, write: true },
   { method: "PUT", path: /^alerts\/telegram$/, write: true, timeoutMs: 25_000 },
   { method: "DELETE", path: /^alerts\/telegram$/, write: true },
-  { method: "POST", path: /^alerts\/telegram\/(detect-chat|test)$/, write: true, timeoutMs: 25_000 },
+  { method: "POST", path: /^alerts\/telegram\/(detect-chat|test|recap)$/, write: true, timeoutMs: 25_000 },
 ];
 
 export type Access = { allowed: false } | { allowed: true; write: boolean; timeoutMs?: number };

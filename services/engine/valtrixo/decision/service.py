@@ -51,7 +51,8 @@ from valtrixo.decision import linked as lk
 from valtrixo.decision import modes as mo
 from valtrixo.decision import paper as pp
 from valtrixo.decision import rules as dr
-from valtrixo.decision.messages import decision_text, forecast_text, pair, signal_text
+from valtrixo.decision.messages import coin as coin_name
+from valtrixo.decision.messages import decision_text, forecast_text, late_text, signal_text
 from valtrixo.portfolio.ledger import QUOTE, Kind, replay
 from valtrixo.portfolio.lots import DUST, Coin, split
 from valtrixo.risk.futures import liquidation_price
@@ -297,8 +298,7 @@ class DecisionService:
                 session,
                 f"{said}{run.bar}",
                 "health",
-                f"<b>Data {market} telat</b>\n{len(m.stale)} dari {len(pairs)} pair sudah 2 jam "
-                "tanpa data baru. Sinyal ditahan sampai datanya kembali normal.",
+                late_text(market, len(m.stale), len(pairs)),
                 market=market,
             )
         return {
@@ -593,7 +593,7 @@ class DecisionService:
         note = ""
         if advice.sell_pct is not None and extra.get("quantity"):
             part = Decimal(str(extra["quantity"])) * Decimal(str(advice.sell_pct))
-            note = f" · jual {advice.sell_pct * 100:.0f}% = {float(part):.6g} {symbol.removesuffix(QUOTE)}"
+            note = f"{float(part):.6g} {symbol.removesuffix(QUOTE)} ({advice.sell_pct * 100:.0f}%)"
         # the same advice for the same subject at most once a day, however often the price crosses a line
         await drepo.queue_message(
             session,
@@ -775,7 +775,7 @@ class DecisionService:
                 session,
                 f"own:{market}:{symbol}:{ref}:{got.stage}:{now:%Y-%m-%d}",
                 "decision",
-                lk.message(p, t, got, pair(symbol), price, first=row is None),
+                lk.message(p, t, got, coin_name(symbol), price, first=row is None),
                 market=market,
                 symbol=symbol,
             )

@@ -82,7 +82,7 @@ class World:
             futures=self.futures.client(),
             clock=lambda: self.now + 40_000,
         )
-        e.decisions = None  # its own tests are elsewhere
+        e.decisions = e.recap = None  # their own tests are elsewhere
         return e
 
     async def put(self, symbol: str, b: Bars) -> None:
@@ -224,8 +224,8 @@ async def test_a_long_term_trade_from_signal_to_sale(world: World) -> None:
     assert eth.potential["up_pct"][1] == pytest.approx(20.0 * eth.stop_distance / 0.10, abs=0.01)
     start, *signals = world.telegram.texts()
     assert "Uji coba mode dimulai" in start and "di atas rata-rata" in start
-    assert [("BTC/USDT" in x, "ETH/USDT" in x) for x in signals] == [(True, False), (False, True)]
-    assert "JANGKA PANJANG" in signals[0] and "40 dari 100" in signals[0]
+    assert [("BUY BTC" in x, "BUY ETH" in x) for x in signals] == [(True, False), (False, True)]
+    assert "jangka panjang" in signals[0] and "40 dari 100" in signals[0]
 
     # bought at the next open; the same candle again changes nothing
     await world.step()
@@ -249,7 +249,7 @@ async def test_a_long_term_trade_from_signal_to_sale(world: World) -> None:
     )
     assert t["BTCUSDT"].state == "open" and len(t["BTCUSDT"].marks) == 2
     last = world.telegram.texts()[-1]
-    assert "JUAL</b>, trend-nya patah" in last and "-6.3%" in last
+    assert "JUAL ETH, hasil -6.3%" in last and "trend-nya patah" in last
     # it is not bought again while its trend is broken
     await world.next_midnight()
     assert len(await world.rows(ModeTrade)) == 2
@@ -305,11 +305,11 @@ async def test_the_account_limits_decide_what_is_sent(world: World, monkeypatch:
     await world.close()
     t = await world.trades()
     assert t["BTCUSDT"].taken and not t["ETHUSDT"].taken  # BTC trades most
-    assert not any("ETH/USDT" in x for x in world.telegram.texts())
+    assert not any("ETH" in x for x in world.telegram.texts())
     await world.step({"ETHUSDT": 0.5})
     await world.step({"ETHUSDT": 0.5})
     assert (await world.trades())["ETHUSDT"].state == "closed"  # still followed, silently
-    assert not any("ETH/USDT" in x for x in world.telegram.texts())
+    assert not any("ETH" in x for x in world.telegram.texts())
 
 
 async def test_an_error_in_the_modes_leaves_the_rest_alone(
@@ -347,8 +347,8 @@ async def test_a_short_term_signal_in_both_markets_warns_against_doubling(
     monkeypatch.setattr(ps.ModesPaper, "_days", found)
     await world.close()
     _start, spot, futures = world.telegram.texts()
-    assert "BUY SOL/USDT" in spot and "TP1" in spot and "Ditutup paling lambat" in spot
-    assert "LONG SOL/USDT" in futures and "Pilih salah satu" in futures
+    assert "BUY SOL" in spot and "TP1" in spot and "Ditutup paling lambat" in spot
+    assert "LONG SOL" in futures and "Pilih salah satu" in futures
     await world.step()
     for mode in ("spot_days", "futures_days_long"):
         t = (await world.trades(mode))["SOLUSDT"]
@@ -385,7 +385,7 @@ async def test_a_mode_that_passes_later_joins_and_shorts_only_a_healthy_market(
     t = (await world.trades("futures_days_fade"))["SOLUSDT"]
     assert t.side == "short" and t.stop > t.price > t.targets[0]
     texts = world.telegram.texts()
-    assert sum("ikut uji coba" in x for x in texts) == 1 and "SHORT SOL/USDT" in texts[-1]
+    assert sum("ikut uji coba" in x for x in texts) == 1 and "SHORT SOL" in texts[-1]
     await world.step({"SOLUSDT": 1.15})
     await world.step()
     t = (await world.trades("futures_days_fade"))["SOLUSDT"]
@@ -434,7 +434,7 @@ async def test_the_hourly_version_takes_over_from_its_daily_spare(
     t = (await world.trades("spot_hours"))["SOLUSDT"]
     assert (
         t.signal_at == ms_to_datetime(world.day + 2 * HOUR_MS)
-        and "JANGKA PENDEK" in world.telegram.texts()[-1]
+        and "jangka pendek" in world.telegram.texts()[-1]
     )
     await world.next_midnight()
     assert {k for k, _at in calls[n:]} == {"spot_hours"}

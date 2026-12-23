@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
@@ -9,9 +10,11 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import desc, select
 
 from valtrixo.ai.crypto import KeyBox, KeyBoxError, key_hint
+from valtrixo.alerts import layout
 from valtrixo.alerts.telegram import TelegramClient, TelegramError
 from valtrixo.api.deps import ReadRole, SessionDep, SettingsDep, WriteRole
 from valtrixo.api.routes_backtest import ExitPlanIn
+from valtrixo.core.timeframes import DAY_MS
 from valtrixo.db.models import (
     AIPrediction,
     AlertSettings,
@@ -21,6 +24,7 @@ from valtrixo.db.models import (
     SignalEvent,
     Strategy,
 )
+from valtrixo.decision import weekly
 from valtrixo.paper.live import OPEN_STATES, ensure_live_rows
 from valtrixo.signals.exits import PRESETS, ExitPlan
 from valtrixo.signals.strategies import STRATEGIES
@@ -263,6 +267,7 @@ class TelegramIn(BaseModel):
     notify_signals: bool = True
     notify_exits: bool = True
     notify_decisions: bool | None = None  # omitted = keep
+    notify_weekly: bool | None = None
 
     @field_validator("token")
     @classmethod
@@ -297,6 +302,7 @@ async def alert_settings(session: SessionDep, settings: SettingsDep, _: ReadRole
         "notify_signals": row.notify_signals,
         "notify_exits": row.notify_exits,
         "notify_decisions": row.notify_decisions,
+        "notify_weekly": row.notify_weekly,
         "encryption_ready": len(settings.ai_key_encryption_secret) >= 32,
     }
 
@@ -320,6 +326,8 @@ async def put_telegram(
     row.enabled, row.notify_signals, row.notify_exits = body.enabled, body.notify_signals, body.notify_exits
     if body.notify_decisions is not None:
         row.notify_decisions = body.notify_decisions
+    if body.notify_weekly is not None:
+        row.notify_weekly = body.notify_weekly
     await session.commit()
     return await alert_settings(session, settings, r)
 
@@ -354,19 +362,34 @@ async def detect_chat(
     return await alert_settings(session, settings, r) | {"chat_name": found[1]}
 
 
-@router.post("/alerts/telegram/test")
-async def test_telegram(
-    request: Request, session: SessionDep, settings: SettingsDep, _: WriteRole
-) -> dict[str, Any]:
+async def _send_now(request: Request, session: SessionDep, settings: Any, text: str) -> None:
     row, token = await _token(session, settings)
     if not row.telegram_chat_id:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "cari chat dulu (langkah 2)")
     try:
-        await _telegram(request).send(
-            token, row.telegram_chat_id, "Tes notifikasi Valtrixo: Telegram sudah terhubung."
-        )
+        await _telegram(request).send(token, row.telegram_chat_id, text)
     except TelegramError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+
+
+@router.post("/alerts/telegram/test")
+async def test_telegram(
+    request: Request, session: SessionDep, settings: SettingsDep, _: WriteRole
+) -> dict[str, Any]:
+    text = layout.message(
+        layout.title(layout.GOOD, "Telegram sudah terhubung"), "Kabar dari Valtrixo akan muncul di chat ini."
+    )
+    await _send_now(request, session, settings, text)
+    return {"ok": True}
+
+
+@router.post("/alerts/telegram/recap")
+async def send_recap(
+    request: Request, session: SessionDep, settings: SettingsDep, _: WriteRole
+) -> dict[str, Any]:
+    """The recap of the seven days up to the last daily close, now. Monday's still comes on Monday."""
+    end = (int(datetime.now(UTC).timestamp() * 1000) - weekly.SETTLE_MS) // DAY_MS * DAY_MS
+    await _send_now(request, session, settings, weekly.text(await weekly.collect(session, settings, end)))
     return {"ok": True}
 
 
