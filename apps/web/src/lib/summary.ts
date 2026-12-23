@@ -2,6 +2,7 @@
 
 import { DECISION_LABEL, needsAction, sellQuantity } from "./decisions.ts";
 import { followed } from "./follow.ts";
+import { priceFromResult, type LadderInput } from "./ladder.ts";
 import type { AlertSettings, Decision, DecisionList, GuardState, PaperMode, PaperNeed, PaperResponse, PaperTrade, RiskStatus } from "./types";
 
 /** A problem comes before advice on a position, that before a new signal. "tidy" can wait. */
@@ -10,8 +11,11 @@ export type Rank = "problem" | "act" | "signal" | "tidy";
 export interface Todo {
   key: string;
   rank: Rank;
+  /** The word on the chip: JUAL SEBAGIAN, BUY, SHORT. */
+  word?: string;
   title: string;
   text: string;
+  ladder?: LadderInput;
   href: string;
   link: string;
   /** What the AI can be asked to explain. */
@@ -27,6 +31,21 @@ const SILENT_AFTER = 50 * 60_000;
 
 const num = (v: number) => v.toLocaleString("en-US", { maximumSignificantDigits: 6 });
 const pct = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
+
+/** The levels of something that is held. ``cost`` is the average price of a coin that follows no signal. */
+export function ladderOf(d: Decision, cost?: string | null): LadderInput {
+  const x = d.details;
+  return {
+    side: x.side === "short" ? "short" : "long",
+    entry: x.entry ?? (cost ? Number(cost) : null),
+    stop: x.line ?? x.stop ?? null,
+    targets: x.targets ?? (x.target ? [x.target] : []),
+    hits: x.hits,
+    price: d.price === null ? null : Number(d.price),
+    from: "price",
+  };
+}
+
 const coin = (symbol: string) => symbol.replace(/USDT$/, "");
 
 function fromDecision(d: Decision): Todo {
@@ -40,8 +59,10 @@ function fromDecision(d: Decision): Todo {
   return {
     key: `${d.market}-${d.symbol}-${d.ref_id}`,
     rank: "act",
-    title: `${DECISION_LABEL[d.decision]} ${c}${signal ? `, ${signal}` : ""}`,
+    word: DECISION_LABEL[d.decision],
+    title: `${c}${spot ? " di Spot" : " di Futures"}${signal ? `, ${signal}` : ""}`,
     text: parts.join(" "),
+    ladder: ladderOf(d),
     href: spot ? `/portfolio?asset=${c}` : "/journal",
     link: spot ? "Buka di Portfolio" : "Buka Jurnal",
     subject: `held:${d.market}:${d.symbol}:${d.ref_id}`,
@@ -59,15 +80,14 @@ export function newSignals(paper: PaperResponse, now: number): { t: PaperTrade; 
 
 function fromSignal(t: PaperTrade, m: PaperMode): Todo {
   const base = t.entry_price ?? t.price;
-  const levels = [`${t.entry_price ? "Entry" : "Harga"} ${num(base)}`];
-  if (t.stop !== null) levels.push(`stop ${num(t.stop)} (${pct((t.stop / base - 1) * 100)})`);
-  t.targets.forEach((x, i) => levels.push(`TP${i + 1} ${num(x)} (${pct((x / base - 1) * 100)})`));
   const futures = t.market === "futures";
   return {
     key: `signal-${t.id}`,
     rank: "signal",
-    title: `${futures ? t.side.toUpperCase() : "BUY"} ${coin(t.symbol)}, ${futures ? "Futures" : "Spot"} jangka ${m.term === "weeks" ? "panjang" : "pendek"}`,
-    text: `${levels.join(", ")}. ${m.term === "weeks" ? "Dipegang sampai trend-nya patah." : "Ditutup paling lama 7 hari."}`,
+    word: futures ? t.side.toUpperCase() : "BUY",
+    title: `${coin(t.symbol)}, ${futures ? "Futures" : "Spot"} jangka ${m.term === "weeks" ? "panjang" : "pendek"}`,
+    text: `${t.entry_price ? "PAPER sudah masuk di" : "Harga saat sinyal"} ${num(base)}. ${m.term === "weeks" ? "Dipegang sampai trend-nya patah." : "Ditutup paling lama 7 hari."}`,
+    ladder: { side: t.side, entry: base, stop: t.stop, targets: t.targets, hits: t.hits, price: priceFromResult(t.entry_price, t.result_pct, t.side) },
     href: "/signals",
     link: "Lihat sinyalnya",
     subject: `signal:${t.id}`,

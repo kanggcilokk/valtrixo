@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { Button, Field, Message } from "@/components/Form";
 import { PageHeader } from "@/components/PageHeader";
+import { Chip, More, Panel } from "@/components/ui";
 import { ErrorNote, Loading } from "@/components/States";
 import { apiSend } from "@/lib/send";
 import { when } from "@/lib/format";
@@ -44,103 +45,83 @@ function Telegram({ a, onSaved }: { a: AlertSettings; onSaved: () => void }) {
       />
     );
   }
-  const status = !a.telegram_configured
-    ? "Belum terhubung"
-    : !a.chat_id
-      ? "Token tersimpan, chat belum ditemukan"
-      : a.enabled
-        ? "Terhubung, notifikasi aktif"
-        : "Terhubung, notifikasi mati";
-  return (
-    <div className="space-y-6">
-      <p className={a.enabled && a.chat_id ? "text-up" : "text-muted"}>{status}</p>
-      <ol className="max-w-prose list-decimal space-y-6 pl-5">
-        <li>
-          <p>
-            Di Telegram, buka <span className="text-paper">@BotFather</span>, kirim <span className="num">/newbot</span>{" "}
-            dan ikuti langkahnya. Tempel token yang diberikan di sini.
-          </p>
-          <form
-            className="mt-2 flex flex-wrap items-end gap-3"
-            onSubmit={(e) => {
-              e.preventDefault();
+  const connected = Boolean(a.telegram_configured && a.chat_id);
+  const status = !a.telegram_configured ? "Belum terhubung" : !a.chat_id ? "Chat belum ditemukan" : a.enabled ? "Notifikasi aktif" : "Notifikasi mati";
+
+  const steps = (
+    <ol className="space-y-6">
+      <li className="space-y-3">
+        <p className="max-w-3xl">
+          <span className="font-semibold">1. Buat bot.</span> Di Telegram, buka <span className="font-medium">@BotFather</span>, kirim <code>/newbot</code> dan ikuti langkahnya. Tempel token yang
+          diberikan di sini.
+        </p>
+        <form
+          className="flex flex-wrap items-end gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void run(async () => {
+              await put({ token: token.trim(), enabled: false });
+              setToken("");
+              return "Token bot tersimpan (terenkripsi di server). Lanjut ke langkah 2.";
+            });
+          }}
+        >
+          <Field
+            className="w-full sm:w-96"
+            label={a.telegram_configured ? `Token ••••${a.token_hint} tersimpan (tempel untuk ganti)` : "Token bot"}
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="123456789:AA..."
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+          />
+          <Button type="submit" disabled={busy || !token.trim()}>
+            Simpan token
+          </Button>
+        </form>
+      </li>
+      <li className="space-y-3">
+        <p className="max-w-3xl">
+          <span className="font-semibold">2. Hubungkan chat.</span> Buka bot barumu di Telegram dan kirim pesan apa saja, misalnya <code>/start</code>. Lalu:
+        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            variant="quiet"
+            disabled={busy || !a.telegram_configured}
+            onClick={() =>
               void run(async () => {
-                await put({ token: token.trim(), enabled: false });
-                setToken("");
-                return "Token bot tersimpan (terenkripsi di server). Lanjut ke langkah 2.";
-              });
-            }}
+                const res = await apiSend<AlertSettings>("POST", "alerts/telegram/detect-chat");
+                await put({ enabled: true, chat_id: res.chat_id });
+                return `Terhubung ke ${res.chat_name || "chat kamu"}. Notifikasi aktif.`;
+              })
+            }
           >
-            <Field
-              className="w-full sm:w-80"
-              label={a.telegram_configured ? `Token ••••${a.token_hint} tersimpan (tempel untuk ganti)` : "Token bot"}
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="123456789:AA..."
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-            />
-            <Button type="submit" disabled={busy || !token.trim()}>
-              Simpan token
-            </Button>
-          </form>
-        </li>
-        <li>
-          <p>Buka bot barumu di Telegram dan kirim pesan apa saja, misalnya /start. Lalu:</p>
-          <div className="mt-2 flex flex-wrap items-center gap-3">
-            <Button
-              variant="quiet"
-              disabled={busy || !a.telegram_configured}
-              onClick={() =>
-                void run(async () => {
-                  const res = await apiSend<AlertSettings>("POST", "alerts/telegram/detect-chat");
-                  await put({ enabled: true, chat_id: res.chat_id });
-                  return `Terhubung ke ${res.chat_name || "chat kamu"}. Notifikasi aktif.`;
-                })
-              }
-            >
-              Cari chat saya
-            </Button>
-            {a.chat_id ? <span className="num text-muted">Chat {a.chat_id}</span> : null}
-          </div>
-        </li>
-        <li>
-          <p>Pilih notifikasi yang mau diterima, lalu kirim pesan tes.</p>
-          <div className="mt-2 flex flex-col gap-2">
-            {(
-              [
-                ["enabled", "Kirim notifikasi"],
-                ["notify_signals", "Sinyal baru"],
-                ["notify_exits", "Entry, target tercapai, exit dan sinyal batal"],
-                ["notify_decisions", "Aset dan posisimu (JUAL, TUTUP), forecast berbalik, peringatan data"],
-              ] as const
-            ).map(([k, label]) => (
-              <label key={k} className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={a[k]}
-                  disabled={busy || !a.telegram_configured}
-                  onChange={(e) => void run(async () => (await put({ [k]: e.target.checked }), "Tersimpan."))}
-                />
-                {label}
-              </label>
-            ))}
-          </div>
-          <div className="mt-3 flex flex-wrap gap-3">
-            <Button
-              variant="quiet"
-              disabled={busy || !a.chat_id}
-              onClick={() =>
-                void run(async () => {
-                  await apiSend("POST", "alerts/telegram/test");
-                  return "Pesan tes terkirim. Cek Telegram.";
-                })
-              }
-            >
-              Kirim pesan tes
-            </Button>
-            {a.telegram_configured ? (
+            Cari chat saya
+          </Button>
+          {a.chat_id ? <span className="num text-muted">Chat {a.chat_id}</span> : null}
+        </div>
+      </li>
+    </ol>
+  );
+
+  return (
+    <>
+      <Panel title="Bot Telegram" aside={<Chip tone={connected && a.enabled ? "up" : "brass"}>{status}</Chip>}>
+        {connected ? (
+          <>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    await apiSend("POST", "alerts/telegram/test");
+                    return "Pesan tes terkirim. Cek Telegram.";
+                  })
+                }
+              >
+                Kirim pesan tes
+              </Button>
               <Button
                 variant="danger"
                 disabled={busy}
@@ -154,15 +135,44 @@ function Telegram({ a, onSaved }: { a: AlertSettings; onSaved: () => void }) {
               >
                 Putuskan
               </Button>
-            ) : null}
-          </div>
-        </li>
-      </ol>
-      {msg ? <Message tone={msg.tone}>{msg.text}</Message> : null}
-      <p className="max-w-prose text-xs text-faint">
-        Strategi mana yang boleh kirim notifikasi diatur per strategi di Riset › Strategi (kolom Telegram).
-      </p>
-    </div>
+            </div>
+            <More label="Ganti bot atau chat">{steps}</More>
+          </>
+        ) : (
+          steps
+        )}
+        {msg ? <Message tone={msg.tone}>{msg.text}</Message> : null}
+      </Panel>
+      <Panel title="Pesan yang dikirim" flush>
+        <ul className="divide-y divide-rule">
+          {(
+            [
+              ["enabled", "Semua notifikasi", "Saklar utama"],
+              ["notify_signals", "Sinyal baru", "Setiap trade PAPER yang dibuka"],
+              ["notify_exits", "Perkembangan sinyal", "Entry, target tercapai, exit dan sinyal batal"],
+              ["notify_decisions", "Aset dan posisimu", "Saran JUAL atau TUTUP, dan peringatan kalau data telat"],
+            ] as const
+          ).map(([k, label, about]) => (
+            <li key={k}>
+              <label className="flex cursor-pointer items-center justify-between gap-4 px-4 py-3 hover:bg-raised md:px-5">
+                <span>
+                  <span className="block font-medium">{label}</span>
+                  <span className="block text-xs text-muted">{about}</span>
+                </span>
+                <input
+                  type="checkbox"
+                  className="h-5 w-5 shrink-0"
+                  checked={a[k]}
+                  disabled={busy || !a.telegram_configured}
+                  onChange={(e) => void run(async () => (await put({ [k]: e.target.checked }), "Tersimpan."))}
+                />
+              </label>
+            </li>
+          ))}
+        </ul>
+        <p className="border-t border-rule px-4 py-3 text-xs text-faint md:px-5">Strategi yang kamu pantau sendiri punya saklar Telegram masing-masing di Riset › Strategi.</p>
+      </Panel>
+    </>
   );
 }
 
@@ -192,15 +202,12 @@ function MessageLog() {
   const log = useApi<NotificationRow[]>("notifications?limit=30", 60_000);
   if (!log.data?.length) return null;
   return (
-    <section aria-labelledby="log-heading" className="mt-10">
-      <h2 id="log-heading" className="heading border-b border-rule pb-2">
-        Pesan terakhir
-      </h2>
+    <Panel title="Pesan terakhir" flush>
       <ul className="divide-y divide-rule">
         {log.data.map((m) => {
           const [first, ...rest] = plain(m.text).split("\n");
           return (
-            <li key={m.id} className="py-2">
+            <li key={m.id} className="px-4 py-2.5 md:px-5">
               <details>
                 <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-4 gap-y-0.5">
                   <span className="num text-muted">{when(m.created_at)}</span>
@@ -216,14 +223,14 @@ function MessageLog() {
           );
         })}
       </ul>
-    </section>
+    </Panel>
   );
 }
 
 export function TelegramView() {
   const alerts = useApi<AlertSettings>("alerts/settings");
   return (
-    <div className="max-w-3xl">
+    <div className="max-w-5xl space-y-5">
       <PageHeader title="Notifikasi Telegram" />
       {alerts.error ? <ErrorNote message={alerts.error} /> : null}
       {alerts.loading && !alerts.data ? <Loading /> : null}

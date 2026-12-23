@@ -5,6 +5,7 @@ import { Fragment, useState } from "react";
 
 import { MarketSwitch, type Market } from "@/components/MarketSwitch";
 import { PageHeader } from "@/components/PageHeader";
+import { Panel, Segments } from "@/components/ui";
 import { Empty, ErrorNote, Loading } from "@/components/States";
 import { HORIZONS, HORIZON_LABEL, MODEL_LABEL, REASON_TEXT, REGIME_LABEL, signedPct } from "@/lib/forecast";
 import { when } from "@/lib/format";
@@ -35,25 +36,25 @@ function Row({ r, min, target, regime }: { r: ForecastPerformanceRow; min: numbe
         {r.status === "candidate" ? <span className="ml-2 text-xs text-faint">diuji, belum dipakai</span> : null}
         {r.status === "active" ? <span className="ml-2 text-xs text-muted">dipakai</span> : null}
       </td>
-      {regime ? <td className="whitespace-nowrap text-muted">{r.regime ? (REGIME_LABEL[r.regime] ?? r.regime) : "—"}</td> : null}
-      <td className="r num">{r.scored.toLocaleString("en-US")}</td>
-      <td className={`r num ${r.enough ? "" : "text-brass"}`}>{r.times}</td>
+      {regime ? <td data-label="Kondisi" className="whitespace-nowrap text-muted">{r.regime ? (REGIME_LABEL[r.regime] ?? r.regime) : "—"}</td> : null}
+      <td data-label="Dinilai" className="r num">{r.scored.toLocaleString("en-US")}</td>
+      <td data-label="Waktu berbeda" className={`r num ${r.enough ? "" : "text-brass"}`}>{r.times}</td>
       {r.enough ? (
         <>
-          <td className={`r num ${off ? "text-brass" : ""}`}>{num(r.coverage_pct)}</td>
-          <td className="r num">{num(r.mae_pct, 2)}</td>
-          <td className="r num">{num(r.rmse_pct, 2)}</td>
-          <td className={`r num ${!baseline && r.skill_pct != null ? (r.skill_pct > 0 ? "text-up" : "text-down") : "text-muted"}`}>
+          <td data-label="Masuk rentang" className={`r num ${off ? "text-brass" : ""}`}>{num(r.coverage_pct)}</td>
+          <td data-label="MAE" className="r num">{num(r.mae_pct, 2)}</td>
+          <td data-label="RMSE" className="r num">{num(r.rmse_pct, 2)}</td>
+          <td data-label="Skill" className={`r num ${!baseline && r.skill_pct != null ? (r.skill_pct > 0 ? "text-up" : "text-down") : "text-muted"}`}>
             {baseline ? "patokan" : signedPct(r.skill_pct)}
           </td>
-          <td className="r num whitespace-nowrap">
+          <td data-label="Akurasi arah" className="r num whitespace-nowrap">
             {r.directional === 0 ? (
               <span className="text-faint">tanpa arah</span>
             ) : r.direction_enough ? (
               <>
                 {num(r.direction_accuracy_pct)}
                 <span className="block text-xs text-faint">
-                  vs {num(r.always_one_way_pct)} · {r.directional.toLocaleString("en-US")} kali
+                  vs {num(r.always_one_way_pct)}, {r.directional.toLocaleString("en-US")} kali
                 </span>
               </>
             ) : (
@@ -66,7 +67,7 @@ function Row({ r, min, target, regime }: { r: ForecastPerformanceRow; min: numbe
       ) : (
         <td colSpan={5} className="text-brass">
           sampel belum cukup ({r.times} dari {min} waktu)
-          {r.scored === 0 && r.open > 0 ? <span className="text-faint"> · {r.open.toLocaleString("en-US")} forecast masih berjalan</span> : null}
+          {r.scored === 0 && r.open > 0 ? <span className="text-faint">, {r.open.toLocaleString("en-US")} masih berjalan</span> : null}
         </td>
       )}
     </tr>
@@ -115,17 +116,25 @@ function ModelCheck({ market }: { market: Market }) {
   });
   const blind = rows.some(({ m }) => m.params.delisted_known === false);
   return (
-    <section aria-labelledby="model-check" className="mt-12 border-t border-rule pt-6">
-      <h2 id="model-check" className="heading pb-2">
-        Uji model sebelum dipakai
-      </h2>
+    <Panel
+      title="Uji model sebelum dipakai"
+      help={
+        rows.length ? (
+          <p>
+            Model dilatih {day(rows[0].m.created_at)} dari {String(rows[0].m.params.coins ?? "—")} koin, termasuk {String(rows[0].m.params.delisted_coins ?? 0)} yang sudah
+            delisting. Hasil uji berasal dari periode yang tidak dipakai untuk melatih model. &quot;Paling buruk&quot; adalah batas bawah 95%; kalau di bawah 0, keunggulannya bisa
+            jadi kebetulan.
+          </p>
+        ) : null
+      }
+    >
       {status.error ? <ErrorNote message={status.error} /> : null}
       {models.error ? <ErrorNote message={models.error} /> : null}
       {status.data ? <TrainingLine status={status.data} /> : null}
       {rows.length ? (
         <>
-          <div className="overflow-x-auto">
-            <table className="grid-table mt-4">
+          <div className="-mx-4 overflow-x-auto border-t border-rule md:-mx-5">
+            <table className="grid-table stack">
               <thead>
                 <tr>
                   <th>Horizon</th>
@@ -142,19 +151,19 @@ function ModelCheck({ market }: { market: Market }) {
                 {rows.map(({ m, v }) => (
                   <tr key={m.horizon} className="align-top">
                     <td className="whitespace-nowrap">{HORIZON_LABEL[m.horizon]}</td>
-                    <td className="min-w-44">
+                    <td data-label="Hasil" className="min-w-44">
                       {v.passed ? <span className="text-up">dipakai</span> : <span className="text-brass">tidak dipakai</span>}
                       {v.reasons.length ? <span className="block text-xs text-muted">{why(v.reasons)}</span> : null}
                     </td>
-                    <td className="r num whitespace-nowrap">
+                    <td data-label="Lebih baik dari patokan" className="r num whitespace-nowrap">
                       {signedPct(v.skill_pct)}
                       <span className="block text-xs text-faint">paling buruk {signedPct(v.skill_low_pct)}</span>
                     </td>
-                    <td className="r num whitespace-nowrap">
+                    <td data-label="Masuk rentang" className="r num whitespace-nowrap">
                       {share(v.coverage)}
                       <span className="block text-xs text-faint">patokan {share(v.base_coverage)}</span>
                     </td>
-                    <td className="min-w-52">
+                    <td data-label="Arah" className="min-w-52">
                       {v.direction_passed ? <span className="text-up">terbukti</span> : <span className="text-muted">belum terbukti</span>}
                       {v.claims ? (
                         <span className="num block text-xs text-faint">
@@ -163,7 +172,7 @@ function ModelCheck({ market }: { market: Market }) {
                       ) : null}
                       {v.direction_reasons.length ? <span className="block text-xs text-muted">{why(v.direction_reasons)}</span> : null}
                     </td>
-                    <td className="r num whitespace-nowrap">
+                    <td data-label="Diuji pada" className="r num whitespace-nowrap">
                       {v.forecasts.toLocaleString("en-US")} forecast
                       <span className="block text-xs text-faint">
                         {day(v.test_from)} – {day(v.test_to)}
@@ -174,26 +183,21 @@ function ModelCheck({ market }: { market: Market }) {
               </tbody>
             </table>
           </div>
-          <p className="mt-3 max-w-4xl text-xs text-faint">
-            Model dilatih {day(rows[0].m.created_at)} dari {String(rows[0].m.params.coins ?? "—")} koin, termasuk {String(rows[0].m.params.delisted_coins ?? 0)}{" "}
-            yang sudah delisting. Hasil uji berasal dari periode yang tidak dipakai untuk melatih model. &quot;Paling buruk&quot; adalah batas bawah 95%;
-            kalau di bawah 0, keunggulannya bisa jadi kebetulan. Ini hasil uji di masa lalu, bukan jaminan ke depan.
-          </p>
           {blind ? (
-            <p className="mt-2 max-w-4xl text-xs text-brass">
+            <p className="max-w-3xl text-xs text-brass">
               Daftar koin yang sudah delisting tidak bisa diambil saat training, jadi hasil uji ini bisa terlalu bagus.
             </p>
           ) : null}
         </>
       ) : null}
-    </section>
+    </Panel>
   );
 }
 
 const VIEWS = [
-  { key: "prediksi", label: "Prediksi harga" },
-  { key: "sinyal", label: "Sinyal" },
   { key: "mode", label: "Uji dua mode" },
+  { key: "prediksi", label: "Prediksi harga" },
+  { key: "sinyal", label: "Mesin lama" },
 ] as const;
 
 /** Forecasts and trading signals are judged apart: a good forecast is not a good trade, and the reverse. */
@@ -202,21 +206,21 @@ export function PerformanceView() {
   const router = useRouter();
   const pathname = usePathname();
   const [market, setMarket] = useState<Market>("spot");
-  const view = VIEWS.find((v) => v.key === params.get("view"))?.key ?? "prediksi";
+  const view = VIEWS.find((v) => v.key === params.get("view"))?.key ?? "mode";
   return (
-    <div>
-      <PageHeader title="Performa">
+    <div className="space-y-5">
+      <PageHeader title="Performa" lead="Rapor semua yang dihitung Valtrixo, di histori dan di harga live.">
         <MarketSwitch value={market} onChange={setMarket} />
       </PageHeader>
-      <div role="tablist" aria-label="Yang dinilai" className="mb-6 flex gap-6 border-b border-rule">
+      <div role="tablist" aria-label="Yang dinilai" className="flex gap-1 overflow-x-auto border-b border-rule-strong">
         {VIEWS.map((v) => (
           <button
             key={v.key}
             type="button"
             role="tab"
             aria-selected={view === v.key}
-            onClick={() => router.replace(v.key === "prediksi" ? pathname : `${pathname}?view=${v.key}`, { scroll: false })}
-            className={`-mb-px border-b-2 pb-2 ${view === v.key ? "border-paper" : "border-transparent text-muted hover:text-paper"}`}
+            onClick={() => router.replace(v.key === "mode" ? pathname : `${pathname}?view=${v.key}`, { scroll: false })}
+            className={`-mb-px whitespace-nowrap border-b-2 px-3 py-2.5 ${view === v.key ? "border-paper font-semibold" : "border-transparent text-muted hover:text-paper"}`}
           >
             {v.label}
           </button>
@@ -240,37 +244,45 @@ function ForecastPerformanceView({ market }: { market: Market }) {
   const columns = byRegime ? 9 : 8;
 
   return (
-    <div>
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-3 pb-5">
-        <div role="radiogroup" aria-label="Periode" className="flex border border-rule-strong">
-          {PERIODS.map((x) => (
-            <button
-              key={x.days}
-              type="button"
-              role="radio"
-              aria-checked={days === x.days}
-              onClick={() => setDays(x.days)}
-              className={`px-3 py-1.5 ${days === x.days ? "bg-paper text-ground" : "text-muted hover:text-paper"}`}
-            >
-              {x.label}
-            </button>
-          ))}
-        </div>
-        <label className="flex items-center gap-2">
-          <input type="checkbox" checked={byRegime} onChange={(e) => setByRegime(e.target.checked)} />
-          <span>Pecah per kondisi pasar</span>
-        </label>
-      </div>
-
+    <div className="space-y-5">
+      <Panel
+        title="Forecast yang sudah selesai"
+        flush={Boolean(p?.rows.length)}
+        aside={
+          <>
+            <label className="flex items-center gap-2 text-xs">
+              <input type="checkbox" checked={byRegime} onChange={(e) => setByRegime(e.target.checked)} />
+              Pecah per kondisi pasar
+            </label>
+            <Segments label="Periode" options={PERIODS.map((x) => [String(x.days), x.label] as const)} value={String(days)} onChange={(v) => setDays(Number(v))} />
+          </>
+        }
+        help={
+          <>
+            <p>
+              <span className="text-paper">Waktu berbeda.</span> Koin-koin bergerak bareng di jam yang sama, jadi 50 koin di satu jam bukan 50 bukti. Persentase baru muncul setelah 30
+              waktu.
+            </p>
+            <p>
+              <span className="text-paper">Masuk rentang.</span> Target 80%. Jauh di bawah berarti rentangnya terlalu sempit, jauh di atas berarti terlalu lebar.
+            </p>
+            <p>
+              <span className="text-paper">Skill.</span> Seberapa jauh lebih baik dari random walk pada forecast yang sama. Model baru dipakai hanya kalau angkanya di atas 0.
+            </p>
+            <p>
+              <span className="text-paper">Akurasi arah.</span> Dibandingkan dengan selalu menebak arah yang paling sering terjadi. Kalau tidak lebih tinggi, tebakannya tidak menambah
+              apa-apa.
+            </p>
+          </>
+        }
+      >
       {perf.error ? <ErrorNote message={perf.error} /> : null}
       {perf.loading && !p ? <Loading label="Menghitung performa" /> : null}
-      {p && p.rows.length === 0 ? (
-        <Empty>Belum ada forecast di periode ini. Angka muncul setelah forecast pertama selesai dan dinilai.</Empty>
-      ) : null}
+      {p && p.rows.length === 0 ? <Empty>Belum ada forecast di periode ini. Angka muncul setelah forecast pertama selesai dan dinilai.</Empty> : null}
 
       {p && p.rows.length ? (
         <div className="overflow-x-auto">
-          <table className="grid-table">
+          <table className="grid-table stack">
             <thead>
               <tr>
                 <th>Model</th>
@@ -295,7 +307,7 @@ function ForecastPerformanceView({ market }: { market: Market }) {
                 return (
                   <Fragment key={h}>
                     <tr>
-                      <th colSpan={columns} scope="rowgroup" className="pt-5 text-left font-medium text-paper">
+                      <th colSpan={columns} scope="rowgroup" className="!static !bg-ground text-left !font-semibold !text-paper">
                         {HORIZON_LABEL[h]}
                       </th>
                     </tr>
@@ -310,24 +322,7 @@ function ForecastPerformanceView({ market }: { market: Market }) {
         </div>
       ) : null}
 
-      <dl className="mt-8 grid max-w-4xl gap-x-10 gap-y-4 pt-1 sm:grid-cols-2">
-        {(
-          [
-            ["Waktu berbeda", "Koin-koin bergerak bareng di jam yang sama, jadi 50 koin di satu jam bukan 50 bukti. Persentase baru muncul setelah 30 waktu."],
-            ["Masuk rentang", "Target 80%. Jauh di bawah berarti rentangnya terlalu sempit, jauh di atas berarti terlalu lebar."],
-            ["Skill", "Seberapa jauh lebih baik dari random walk pada forecast yang sama. Model baru dipakai hanya kalau angkanya di atas 0."],
-            ["Akurasi arah", "Dibandingkan dengan selalu menebak arah yang paling sering terjadi. Kalau tidak lebih tinggi, tebakannya tidak menambah apa-apa."],
-          ] as const
-        ).map(([k, v]) => (
-          <div key={k}>
-            <dt>{k}</dt>
-            <dd className="text-muted">{v}</dd>
-          </div>
-        ))}
-      </dl>
-      <p className="mt-5 text-xs text-faint">
-        Ini hasil prediksi harga saja. Hasil sinyal ada di tab Sinyal, dan trade yang kamu ambil sendiri di Jurnal.
-      </p>
+      </Panel>
 
       <ModelCheck market={market} />
     </div>

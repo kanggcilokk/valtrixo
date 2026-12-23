@@ -1,81 +1,59 @@
 "use client";
 
-import Link from "next/link";
-import { useState } from "react";
-
 import { Explain } from "@/components/Explain";
+import { Ladder } from "@/components/Ladder";
 import { Empty, ErrorNote } from "@/components/States";
+import { ActionLink, Chip, Figure, Figures, gainTone, More, Panel, PaperChip } from "@/components/ui";
 import { when } from "@/lib/format";
+import { priceFromResult } from "@/lib/ladder";
 import { EXIT_WORDS, MODE_NAMES, between, cadence, days, paperMarket, percent0, waitingNote } from "@/lib/paper";
 import type { PaperMode, PaperResponse, PaperTrade } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 
 const px = (v: number | null | undefined) => (v == null ? "—" : v.toLocaleString("en-US", { maximumSignificantDigits: 6 }));
-const tone = (v: number | null | undefined) => (v == null || Math.abs(v) < 0.05 ? "" : v > 0 ? "text-up" : "text-down");
+const tone = (v: number | null | undefined) => gainTone(v, 0.05);
 const pct1 = (v: number | null | undefined) => (v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(1)}%`);
-const from = (v: number | null, base: number) => (v == null ? "" : pct1((v / base - 1) * 100));
 
-function Fact({ name, children }: { name: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <dt className="text-muted">{name}</dt>
-      <dd className="text-md">{children}</dd>
-    </div>
-  );
-}
-
+/** One PAPER trade on its own sheet: what it is, how close to its stop and targets, until when. */
 function Running({ t, term }: { t: PaperTrade; term: PaperMode["term"] }) {
   const base = t.entry_price ?? t.price;
   const waiting = t.state === "waiting";
   const p = t.potential;
+  const futures = t.market === "futures";
+  const name = `${t.symbol.replace(/USDT$/, "")} ${futures ? t.side.toUpperCase() : "BUY"}`;
   return (
-    <article className={`border-l-2 pl-4 ${waiting ? "border-brass" : t.hits.length ? "border-up" : "border-paper"}`}>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h3 className="heading">
-          {t.symbol.replace(/USDT$/, "")}
-          <span className="text-faint">/USDT</span> <span className={t.side === "short" ? "text-down" : "text-up"}>{t.market === "futures" ? t.side.toUpperCase() : "BUY"}</span>
+    <article aria-label={name} className="panel flex flex-col">
+      <div className="panel-head">
+        <h3 className="flex flex-wrap items-center gap-2">
+          <Chip tone={t.side === "short" ? "down" : "up"}>{futures ? t.side.toUpperCase() : "BUY"}</Chip>
+          <span className="heading">{t.symbol.replace(/USDT$/, "")}</span>
           <span className="text-muted">
-            {" "}
-            · {t.market === "futures" ? "Futures 1x" : "Spot"} · {term === "days" ? "jangka pendek" : "jangka panjang"}
+            {futures ? "Futures 1x" : "Spot"}, {term === "days" ? "jangka pendek" : "jangka panjang"}
           </span>
         </h3>
-        <span className={waiting ? "text-brass" : ""}>{waitingNote(t, term)}</span>
+        <span className={`text-xs font-medium ${waiting ? "text-brass" : t.hits.length ? "text-up" : "text-muted"}`}>{waitingNote(t, term)}</span>
       </div>
-      <dl className="num mt-3 grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-4">
-        <Fact name={waiting ? "Harga saat sinyal" : "Entry"}>{px(base)}</Fact>
-        <Fact name={t.hits.includes("tp1") ? "Stop loss (sudah digeser)" : "Stop loss"}>
-          <span className="text-down">{px(t.stop)}</span> <span className="text-sm text-muted">{from(t.stop, base)}</span>
-        </Fact>
-        {t.targets.map((x, i) => (
-          <Fact key={x} name={`TP${i + 1}${t.hits.includes(`tp${i + 1}`) ? " · tercapai" : ""}`}>
-            <span className="text-up">{px(x)}</span> <span className="text-sm text-muted">{from(x, base)}</span>
-          </Fact>
-        ))}
-        {waiting ? null : (
-          <Fact name="Hasil sejauh ini">
-            <span className={tone(t.result_pct)}>{pct1(t.result_pct)}</span>
-          </Fact>
-        )}
-        <Fact name="Ditutup">{term === "weeks" ? "saat trend patah" : t.state === "open" ? `paling lambat ${when(t.until)}` : "maksimal 7 hari"}</Fact>
-        <Fact name="Ukuran">{t.share_pct.toFixed(0)}% modal PAPER</Fact>
-      </dl>
-      {p ? (
-        <p className="num mt-3 max-w-prose text-muted">
-          Biasanya kalau berhasil <span className="text-paper">{between(p.up_pct[0], p.up_pct[1])}</span> dalam {days(p.up_days)}, kalau gagal{" "}
-          <span className="text-paper">{between(p.down_pct[1], p.down_pct[0])}</span> dalam {days(p.down_days)}. Di histori, {(p.win * 100).toFixed(0)} dari 100 trade
-          seperti ini untung.
-        </p>
-      ) : null}
-      <p className="mt-3">
-        {t.followed ? <span className="text-muted">Kamu punya posisi yang ikut sinyal ini, sarannya ada di Ringkasan. </span> : null}
-        <Link
-          href={t.market === "futures" ? `/journal?sinyal=${t.id}` : `/portfolio?catat=${t.id}`}
-          className="underline decoration-faint underline-offset-4 hover:decoration-paper"
-        >
-          {t.followed ? (t.market === "futures" ? "Catat posisi lagi" : "Catat pembelian lagi") : t.market === "futures" ? "Sudah buka posisi ini? Catat di Jurnal" : "Sudah beli karena sinyal ini? Catat di Portfolio"}
-        </Link>
-      </p>
-      <Explain subject={`signal:${t.id}`} label="Jelaskan sinyal ini pakai AI" />
+      <div className="panel-body flex flex-1 flex-col gap-4">
+        <Ladder side={t.side} entry={base} stop={t.stop} targets={t.targets} hits={t.hits} price={waiting ? null : priceFromResult(t.entry_price, t.result_pct, t.side)} />
+        <Figures>
+          <Figure name="Ditutup" value={term === "weeks" ? "Saat trend patah" : t.state === "open" ? when(t.until) : "Maksimal 7 hari"} />
+          <Figure name="Ukuran" value={`${t.share_pct.toFixed(0)}% modal PAPER`} />
+          {p ? (
+            <>
+              <Figure name="Kalau berhasil" value={between(p.up_pct[0], p.up_pct[1])} tone="text-up" note={`biasanya ${days(p.up_days)}`} />
+              <Figure name="Kalau gagal" value={between(p.down_pct[1], p.down_pct[0])} tone="text-down" note={`biasanya ${days(p.down_days)}`} />
+              <Figure name="Untung di histori" value={`${(p.win * 100).toFixed(0)} dari 100`} />
+            </>
+          ) : null}
+        </Figures>
+        <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
+          <ActionLink href={futures ? `/journal?sinyal=${t.id}` : `/portfolio?catat=${t.id}`}>
+            {t.followed ? (futures ? "Catat posisi lagi" : "Catat pembelian lagi") : futures ? "Catat di Jurnal" : "Catat di Portfolio"}
+          </ActionLink>
+          <Explain subject={`signal:${t.id}`} />
+          {t.followed ? <p className="basis-full text-xs text-muted">Kamu punya posisi yang ikut sinyal ini. Sarannya ada di Ringkasan.</p> : null}
+        </div>
+      </div>
     </article>
   );
 }
@@ -84,7 +62,7 @@ function Running({ t, term }: { t: PaperTrade; term: PaperMode["term"] }) {
 function Results({ modes }: { modes: PaperMode[] }) {
   return (
     <div className="overflow-x-auto">
-      <table className="grid-table">
+      <table className="grid-table stack">
         <thead>
           <tr>
             <th>Mode</th>
@@ -98,32 +76,40 @@ function Results({ modes }: { modes: PaperMode[] }) {
         <tbody className="num">
           {modes.map((m) => {
             const { results: r, expected: e } = m;
-            const said = (v: string | null) => <span className="block text-xs text-muted">{v ? `histori ${v}` : " "}</span>;
+            const said = (v: string | null) => <span className="block text-xs text-faint">{v ? `histori ${v}` : " "}</span>;
             return (
               <tr key={m.mode} className="align-top">
                 <td>
-                  {MODE_NAMES[m.mode] ?? m.mode}
+                  <span className="font-medium">{MODE_NAMES[m.mode] ?? m.mode}</span>
                   <span className="block text-xs text-muted">
                     {m.active ? cadence(m) : m.passed ? "versi lama, tidak membuka trade baru" : "belum lolos uji histori"}
                     {m.active ? (m.started_at ? `, sejak ${when(m.started_at)}` : ", belum mulai") : null}
                   </span>
                 </td>
-                <td className="r">{r.closed}</td>
-                <td className="r">
-                  {r.win_rate == null ? "—" : `${(r.win_rate * 100).toFixed(0)}%`}
-                  {said(e?.win_rate != null ? `${(e.win_rate * 100).toFixed(0)}%` : null)}
+                <td className="r" data-label="Trade selesai">{r.closed}</td>
+                <td className="r" data-label="Yang untung">
+                  <span>
+                    {r.win_rate == null ? "—" : `${(r.win_rate * 100).toFixed(0)}%`}
+                    {said(e?.win_rate != null ? `${(e.win_rate * 100).toFixed(0)}%` : null)}
+                  </span>
                 </td>
-                <td className={`r ${tone(r.average_pct)}`}>
-                  {pct1(r.average_pct)}
-                  {said(e?.average_pct != null ? pct1(e.average_pct) : null)}
+                <td className={`r ${tone(r.average_pct)}`} data-label="Rata-rata per trade">
+                  <span>
+                    {pct1(r.average_pct)}
+                    {said(e?.average_pct != null ? pct1(e.average_pct) : null)}
+                  </span>
                 </td>
-                <td className={`r ${tone(r.return_pct)}`}>
-                  {pct1(r.return_pct)}
-                  {said(e?.yearly_pct != null ? `${percent0(e.yearly_pct)} per tahun` : null)}
+                <td className={`r ${tone(r.return_pct)}`} data-label="Hasil akun">
+                  <span>
+                    {pct1(r.return_pct)}
+                    {said(e?.yearly_pct != null ? `${percent0(e.yearly_pct)} per tahun` : null)}
+                  </span>
                 </td>
-                <td className="r">
-                  {r.max_drawdown_pct > 0.05 ? `-${r.max_drawdown_pct.toFixed(1)}%` : "0%"}
-                  {said(e?.max_drawdown_pct != null ? `-${e.max_drawdown_pct.toFixed(0)}%` : null)}
+                <td className="r" data-label="Penurunan terdalam">
+                  <span>
+                    {r.max_drawdown_pct > 0.05 ? `-${r.max_drawdown_pct.toFixed(1)}%` : "0%"}
+                    {said(e?.max_drawdown_pct != null ? `-${e.max_drawdown_pct.toFixed(0)}%` : null)}
+                  </span>
                 </td>
               </tr>
             );
@@ -134,31 +120,23 @@ function Results({ modes }: { modes: PaperMode[] }) {
   );
 }
 
+/** The newest finished trades, folded away. */
 function Finished({ modes }: { modes: PaperMode[] }) {
-  const [open, setOpen] = useState(false);
   const rows = modes
     .flatMap((m) => m.finished.map((t) => ({ t, m })))
     .sort((a, b) => (b.t.exit_at ?? b.t.signal_at).localeCompare(a.t.exit_at ?? a.t.signal_at));
   if (!rows.length) return null;
   return (
-    <div className="space-y-3">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((x) => !x)}
-        className="text-muted underline decoration-faint underline-offset-4 hover:text-paper"
-      >
-        {open ? "Sembunyikan trade yang selesai" : `Lihat ${rows.length} trade terakhir yang selesai`}
-      </button>
-      {open ? (
-        <div className="max-h-[28rem] overflow-auto">
-          <table className="grid-table">
+    <More label={`Lihat ${rows.length} trade terakhir yang selesai`}>
+      <Panel flush>
+        <div className="max-h-[32rem] overflow-auto">
+          <table className="grid-table stack">
             <thead>
               <tr>
-                <th>Sinyal</th>
-                <th>Pair</th>
+                <th>Koin</th>
                 <th>Mode</th>
-                <th>Berakhir</th>
+                <th>Sinyal</th>
+                <th>Berakhir karena</th>
                 <th className="r">Entry</th>
                 <th className="r">Keluar</th>
                 <th className="r">Hasil</th>
@@ -167,20 +145,28 @@ function Finished({ modes }: { modes: PaperMode[] }) {
             <tbody className="num">
               {rows.map(({ t, m }) => (
                 <tr key={t.id}>
-                  <td>{when(t.signal_at)}</td>
-                  <td>{t.symbol.replace(/USDT$/, "")}</td>
-                  <td className="text-muted">{MODE_NAMES[m.mode] ?? m.mode}</td>
-                  <td>{t.state === "missed" ? "Batal sebelum entry" : (EXIT_WORDS[t.exit_reason ?? ""] ?? "Target tercapai")}</td>
-                  <td className="r">{px(t.entry_price)}</td>
-                  <td className="r">{px(t.exit_price)}</td>
-                  <td className={`r ${tone(t.result_pct)}`}>{pct1(t.state === "missed" ? null : t.result_pct)}</td>
+                  <td className="font-medium">{t.symbol.replace(/USDT$/, "")}</td>
+                  <td className="text-muted" data-label="Mode">
+                    {MODE_NAMES[m.mode] ?? m.mode}
+                  </td>
+                  <td data-label="Sinyal">{when(t.signal_at)}</td>
+                  <td data-label="Berakhir karena">{t.state === "missed" ? "Batal sebelum entry" : (EXIT_WORDS[t.exit_reason ?? ""] ?? "Target tercapai")}</td>
+                  <td className="r" data-label="Entry">
+                    {px(t.entry_price)}
+                  </td>
+                  <td className="r" data-label="Keluar">
+                    {px(t.exit_price)}
+                  </td>
+                  <td className={`r font-medium ${tone(t.result_pct)}`} data-label="Hasil">
+                    {pct1(t.state === "missed" ? null : t.result_pct)}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-      ) : null}
-    </div>
+      </Panel>
+    </More>
   );
 }
 
@@ -194,35 +180,42 @@ export function PaperModes() {
   const market = paperMarket(d.modes);
   const notes = [...new Set(d.modes.map((m) => m.note).filter(Boolean))];
   return (
-    <section aria-labelledby="paper-heading" className="space-y-5">
-      <h2 id="paper-heading" className="heading border-b border-rule pb-2">
-        Uji coba mode <span className="ml-1 border border-brass px-1.5 py-0.5 text-xs font-medium text-brass">PAPER</span>
-      </h2>
-      <div className="max-w-4xl space-y-1">
-        <p>
+    <>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <PaperChip />
+        <p className="max-w-3xl">
           {market.text} <span className="text-muted">{market.then}</span>
         </p>
         {notes.map((n) => (
-          <p key={n} className="text-xs text-brass">
+          <p key={n} className="basis-full text-xs text-brass">
             {n}
           </p>
         ))}
       </div>
       {running.length ? (
-        <div className="space-y-8">
+        <div className="grid gap-5 xl:grid-cols-2">
           {running.map(({ t, m }) => (
             <Running key={t.id} t={t} term={m.term} />
           ))}
         </div>
       ) : (
-        <Empty>Belum ada trade PAPER yang jalan. Kalau tidak ada setup, tidak ada sinyal.</Empty>
+        <Panel title="Trade yang jalan">
+          <Empty>Belum ada. Kalau tidak ada setup yang memenuhi syarat, tidak ada sinyal.</Empty>
+        </Panel>
       )}
-      <Results modes={d.modes} />
+      <Panel
+        title="Hasil PAPER dibanding histori"
+        flush
+        help={
+          <p>
+            Tidak ada yang dibeli atau dijual. Trade-nya diikuti dengan aturan dan biaya yang sama dengan uji histori, supaya hasilnya bisa dibandingkan. Jangan pakai
+            uang asli sebelum syarat di Ringkasan terpenuhi.
+          </p>
+        }
+      >
+        <Results modes={d.modes} />
+      </Panel>
       <Finished modes={d.modes} />
-      <p className="max-w-4xl text-xs text-faint">
-        Tidak ada yang dibeli atau dijual. Trade-nya diikuti dengan aturan dan biaya yang sama dengan uji histori, supaya hasilnya bisa dibandingkan. Jangan pakai uang
-        asli sebelum hasil PAPER mirip dengan historinya.
-      </p>
-    </section>
+    </>
   );
 }

@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { useState } from "react";
 
+import { selectClass } from "@/components/Form";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorNote, Loading } from "@/components/States";
+import { ActionLink, Chip, inlineLink, More, Notice, Panel } from "@/components/ui";
 import { apiSend } from "@/lib/send";
 import { byCategory } from "@/lib/strategies";
 import type { LiveStrategiesResponse, LiveStrategy, SignalList, SignalStats, StrategiesResponse } from "@/lib/types";
@@ -71,11 +73,10 @@ function StrategyRow({ s, presets, stats, onSaved }: {
       {label}
     </label>
   );
-  const select = "rounded-sm border border-rule-strong bg-panel px-2 py-1";
   const avg = signed(stats?.avg_r ?? null);
 
   return (
-    <li className="border-b border-rule py-3">
+    <li className="px-4 py-3 md:px-5">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <label className="flex min-w-0 flex-1 items-center gap-3">
           <input
@@ -88,8 +89,8 @@ function StrategyRow({ s, presets, stats, onSaved }: {
           />
           <span className={s.enabled ? "text-paper" : "text-muted"}>
             {s.name}
-            {s.side === "short" ? <span className="text-down"> · short</span> : null}
           </span>
+          {s.side === "short" ? <Chip tone="down">short</Chip> : null}
         </label>
         <span className="num text-xs text-muted">
           {stats?.signals ? (
@@ -97,16 +98,15 @@ function StrategyRow({ s, presets, stats, onSaved }: {
               {stats.signals} sinyal
               {stats.closed ? (
                 <>
-                  {" "}
-                  · rata-rata <span className={avg.cls}>{avg.text}R</span> dari {stats.closed} selesai
+                  , rata-rata <span className={avg.cls}>{avg.text}R</span> dari {stats.closed} selesai
                 </>
               ) : (
-                " · belum ada yang selesai"
+                ", belum ada yang selesai"
               )}
             </>
           ) : (
             <>
-              {TF_WORDS[s.entry_timeframe] ?? s.entry_timeframe} · {holdText(s.exit_plan.max_hold_hours)}
+              {TF_WORDS[s.entry_timeframe] ?? s.entry_timeframe}, {holdText(s.exit_plan.max_hold_hours)}
             </>
           )}
         </span>
@@ -120,18 +120,18 @@ function StrategyRow({ s, presets, stats, onSaved }: {
                 value={s.market}
                 disabled={busy}
                 onChange={(e) => void save({ market: e.target.value as LiveStrategy["market"] })}
-                className={select}
+                className={selectClass}
               >
                 <option value="spot">Spot</option>
                 <option value="futures">Futures</option>
               </select>
             </label>
           ) : (
-            <span className="text-muted">Market: Futures</span>
+            <Chip>Futures</Chip>
           )}
           <label className="flex items-center gap-2">
             <span className="text-muted">Exit</span>
-            <select value={current} disabled={busy} onChange={(e) => void save({ preset: e.target.value })} className={select}>
+            <select value={current} disabled={busy} onChange={(e) => void save({ preset: e.target.value })} className={selectClass}>
               {presetKeys(presets).map((k) => (
                 <option key={k} value={k}>
                   {k}
@@ -157,27 +157,20 @@ function LiveStrategies({ data, stats, onSaved }: {
   onSaved: () => void;
 }) {
   return (
-    <div className="space-y-8">
-      {byCategory(data.strategies).map((g) => (
-        <div key={g.key}>
-          <h3 className="font-semibold">
-            {g.label} <span className="font-normal text-muted">· {g.items.filter((s) => s.enabled).length} dipantau</span>
-          </h3>
-          <p className="mt-1 max-w-prose text-xs text-faint">{g.note}</p>
-          <ul className="mt-2 border-t border-rule">
-            {[...g.items.filter((s) => s.enabled), ...g.items.filter((s) => !s.enabled)].map((s) => (
-              <StrategyRow key={s.key} s={s} presets={data.presets} stats={stats[s.key]} onSaved={onSaved} />
-            ))}
-          </ul>
-        </div>
-      ))}
-      <p className="max-w-prose text-xs text-faint">
-        Nyalakan hanya strategi yang backtest walk-forward-nya (di market yang sama, dengan 6 bulan terakhir
-        disisihkan) tetap di atas nol setelah biaya, dan menang dari masuk acak. Paper trade masuk di open 15m
-        berikutnya dengan fee dan slippage-mu, mengikuti exit plan persis, dan muncul di Jurnal › Paper. Tanya AI
-        memakai satu jatah request AI harian per sinyal.
-      </p>
-    </div>
+    <>
+      {byCategory(data.strategies).map((g) => {
+        const on = g.items.filter((s) => s.enabled).length;
+        return (
+          <Panel key={g.key} title={g.label} flush aside={<Chip tone={on ? "up" : "plain"}>{on} dipantau</Chip>} help={<p>{g.note}</p>}>
+            <ul className="divide-y divide-rule">
+              {[...g.items.filter((s) => s.enabled), ...g.items.filter((s) => !s.enabled)].map((s) => (
+                <StrategyRow key={s.key} s={s} presets={data.presets} stats={stats[s.key]} onSaved={onSaved} />
+              ))}
+            </ul>
+          </Panel>
+        );
+      })}
+    </>
   );
 }
 
@@ -189,84 +182,92 @@ export function StrategyLabView() {
   const stats = signals.data?.stats ?? {};
 
   return (
-    <div className="max-w-5xl space-y-12">
-      <PageHeader title="Strategi">
-        <span>Pilih strategi yang dipantau live, dan baca aturan di balik setiap sinyal.</span>
-      </PageHeader>
-
-      <section aria-labelledby="live-heading" className="space-y-3">
-        <h2 id="live-heading" className="heading">
-          Dipantau live
-        </h2>
-        <p className="max-w-prose text-muted">
-          Centang strategi yang mau dipantau. Sinyalnya muncul di Trading › Sinyal, dan kalau Telegram dicentang,
-          juga dikirim ke Telegram (atur bot-nya di Pengaturan › Telegram).
+    <div className="space-y-5">
+      <PageHeader title="Strategi" lead="Pilih strategi yang mau dipantau live, dan baca aturan di baliknya." />
+      <Notice tone="plain">
+        <p className="text-muted">
+          Pilihan di sini tidak mengubah sinyal mode PAPER di halaman{" "}
+          <Link href="/signals" className={inlineLink}>
+            Sinyal
+          </Link>
+          . Cek dulu backtest-nya sebelum menyalakan sebuah strategi.
         </p>
-        {live.error ? <ErrorNote message={live.error} /> : null}
-        {live.data ? <LiveStrategies data={live.data} stats={stats} onSaved={live.reload} /> : <Loading />}
-      </section>
+      </Notice>
+
+      {live.error ? <ErrorNote message={live.error} /> : null}
+      {live.data ? <LiveStrategies data={live.data} stats={stats} onSaved={live.reload} /> : <Loading />}
+      <More label="Kapan sebuah strategi layak dinyalakan">
+        <p className="max-w-3xl text-muted">
+          Nyalakan hanya strategi yang backtest walk-forward-nya (di market yang sama, dengan 6 bulan terakhir disisihkan) tetap di atas nol setelah biaya, dan menang dari masuk acak.
+        </p>
+        <p className="max-w-3xl text-muted">
+          Paper trade masuk di open 15m berikutnya dengan fee dan slippage-mu, mengikuti exit plan persis, dan muncul di Jurnal bagian Paper. Tanya AI memakai satu jatah request AI
+          harian per sinyal.
+        </p>
+      </More>
 
       {meta.error ? <ErrorNote message={meta.error} /> : null}
       {meta.data ? (
         <>
-          <section aria-labelledby="catalog-heading" className="space-y-3">
-            <h2 id="catalog-heading" className="heading border-b border-rule pb-2">
-              Aturan tiap strategi
-            </h2>
-            <p className="max-w-prose text-muted">
-              Hanya candle yang sudah tutup yang dipakai. Sinyal muncul saat semua aturan terpenuhi di candle
-              timeframe strategi; trade dimulai di open candle 15 menit berikutnya. Mengubah aturan atau angka
-              membuat versi baru, jadi backtest lama tetap bisa dibandingkan.
-            </p>
+          <Panel
+            title="Aturan tiap strategi"
+            flush
+            help={
+              <p>
+                Hanya candle yang sudah tutup yang dipakai. Sinyal muncul saat semua aturan terpenuhi di candle timeframe strategi; trade dimulai di open candle 15 menit berikutnya.
+                Mengubah aturan atau angka membuat versi baru, jadi backtest lama tetap bisa dibandingkan.
+              </p>
+            }
+          >
             {byCategory(meta.data.strategies).map((g) => (
-            <div key={g.key} className="pt-2">
-              <h3 className="pb-1 font-semibold">{g.label}</h3>
-              {g.items.map((s) => (
-                <details key={s.key} className="group border-b border-rule">
-                  <summary className="flex cursor-pointer list-none flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-3">
-                    <span>
-                      <span className="mr-2 inline-block text-faint transition-transform group-open:rotate-90">›</span>
-                      {s.name} <span className="text-faint">v{s.version}</span>
-                      {s.side === "short" ? <span className="text-down"> · short, Futures saja</span> : null}
-                    </span>
-                    <span className="text-muted">{TF_WORDS[s.entry_timeframe] ?? s.entry_timeframe}</span>
-                  </summary>
-                  <div className="space-y-3 pb-5 pl-5">
-                    <p className="max-w-prose">{s.description}</p>
-                    <ol className="list-decimal space-y-1 pl-6">
-                      {s.rules.map((r) => (
-                        <li key={r}>{r}</li>
-                      ))}
-                    </ol>
-                    <p className="text-muted">
-                      Exit bawaan: <span className="text-paper">{s.default_preset}</span> (
-                      {meta.data?.preset_labels?.[s.default_preset]}) ·{" "}
-                      <Link
-                        href={`/backtesting?strategy=${s.key}`}
-                        className="underline decoration-faint underline-offset-4 hover:text-paper"
-                      >
-                        Backtest strategi ini
-                      </Link>
-                    </p>
-                  </div>
-                </details>
-              ))}
-            </div>
+              <div key={g.key} className="border-b border-rule last:border-b-0">
+                <h3 className="bg-ground px-4 py-2 text-xs font-semibold text-muted md:px-5">{g.label}</h3>
+                <div className="divide-y divide-rule">
+                  {g.items.map((s) => (
+                    <details key={s.key} className="group">
+                      <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3 hover:bg-raised md:px-5 [&::-webkit-details-marker]:hidden">
+                        <span className="flex items-center gap-2.5">
+                          <svg aria-hidden width="10" height="10" viewBox="0 0 10 10" className="shrink-0 text-faint transition-transform group-open:rotate-90">
+                            <path d="M3 1l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                          </svg>
+                          <span className="font-medium">{s.name}</span>
+                          <span className="text-xs text-faint">v{s.version}</span>
+                          {s.side === "short" ? <Chip tone="down">short</Chip> : null}
+                        </span>
+                        <span className="text-xs text-muted">{TF_WORDS[s.entry_timeframe] ?? s.entry_timeframe}</span>
+                      </summary>
+                      <div className="space-y-3 border-t border-rule bg-ground px-4 py-4 md:px-5">
+                        <p className="max-w-3xl">{s.description}</p>
+                        <ol className="max-w-3xl list-decimal space-y-1 pl-6 text-muted">
+                          {s.rules.map((r) => (
+                            <li key={r}>{r}</li>
+                          ))}
+                        </ol>
+                        <p className="max-w-3xl text-muted">
+                          Exit bawaan: <span className="text-paper">{s.default_preset}</span> ({meta.data?.preset_labels?.[s.default_preset]})
+                        </p>
+                        <ActionLink href={`/backtesting?strategy=${s.key}`}>Backtest strategi ini</ActionLink>
+                      </div>
+                    </details>
+                  ))}
+                </div>
+              </div>
             ))}
-          </section>
+          </Panel>
 
-          <section aria-labelledby="exit-heading" className="space-y-3">
-            <h2 id="exit-heading" className="heading border-b border-rule pb-2">
-              Exit plan
-            </h2>
-            <p className="max-w-prose text-muted">
-              Stop bisa persentase tetap, kelipatan rata-rata range candle (ATR), atau low setup-nya. Target berupa
-              persen atau kelipatan risiko (R: 1R adalah jarak entry ke stop). Ukuran posisi mengikuti risiko per
-              trade, jadi stop yang lebih lebar artinya posisi lebih kecil, bukan rugi lebih besar. Setelah target
-              pertama kena, stop pindah ke harga entry.
-            </p>
+          <Panel
+            title="Exit plan"
+            flush
+            help={
+              <p>
+                Stop bisa persentase tetap, kelipatan rata-rata range candle (ATR), atau low setup-nya. Target berupa persen atau kelipatan risiko (R: 1R adalah jarak entry ke stop).
+                Ukuran posisi mengikuti risiko per trade, jadi stop yang lebih lebar artinya posisi lebih kecil, bukan rugi lebih besar. Setelah target pertama kena, stop pindah ke
+                harga entry.
+              </p>
+            }
+          >
             <div className="overflow-x-auto">
-              <table className="grid-table">
+              <table className="grid-table stack">
                 <thead>
                   <tr>
                     <th>Preset</th>
@@ -274,12 +275,14 @@ export function StrategyLabView() {
                     <th>Cocok untuk</th>
                   </tr>
                 </thead>
-                <tbody className="num">
+                <tbody className="num align-top">
                   {presetKeys(meta.data.presets).map((k) => (
                     <tr key={k}>
-                      <td>{k}</td>
-                      <td>{meta.data?.preset_labels?.[k] ?? ""}</td>
-                      <td className="min-w-64 whitespace-normal text-muted" style={{ whiteSpace: "normal" }}>
+                      <td className="font-medium">{k}</td>
+                      <td data-label="Rencana" className="wide min-w-64 !whitespace-normal">
+                        {meta.data?.preset_labels?.[k] ?? ""}
+                      </td>
+                      <td data-label="Cocok untuk" className="wide min-w-64 !whitespace-normal text-muted">
                         {PRESET_NOTES[k] ?? ""}
                       </td>
                     </tr>
@@ -287,7 +290,7 @@ export function StrategyLabView() {
                 </tbody>
               </table>
             </div>
-          </section>
+          </Panel>
         </>
       ) : meta.loading ? (
         <Loading />

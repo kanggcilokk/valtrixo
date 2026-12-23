@@ -23,7 +23,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
             <div className="flex min-w-0 flex-1 flex-col">
               <StatusStrip />
               <SubNav />
-              <main className="min-w-0 flex-1 px-5 pb-28 pt-7 md:px-8 md:pb-10">{children}</main>
+              <main className="w-full min-w-0 max-w-7xl flex-1 px-4 pb-28 pt-5 md:px-8 md:pb-12 md:pt-7">{children}</main>
             </div>
           </div>
           <BottomBar />

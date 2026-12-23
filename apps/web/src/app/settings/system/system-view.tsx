@@ -3,6 +3,7 @@
 import { IntegrityMatrix } from "@/components/IntegrityMatrix";
 import { useLiveData } from "@/components/LiveData";
 import { PageHeader } from "@/components/PageHeader";
+import { More, Panel, Rows } from "@/components/ui";
 import { ErrorNote } from "@/components/States";
 import { ago, secondsSince, when } from "@/lib/format";
 import type { GuardState, ScannerRun } from "@/lib/types";
@@ -54,28 +55,18 @@ function Guard() {
     ],
   ];
   return (
-    <section className="max-w-3xl" aria-labelledby="guard-heading">
-      <h2 id="guard-heading" className="heading border-b border-rule pb-2">
-        Penjaga dan backup
-      </h2>
+    <Panel title="Penjaga dan backup" flush>
       {g.problems.length ? (
-        <ul className="mt-3 space-y-1">
+        <ul className="space-y-1 border-b border-rule bg-down/10 px-4 py-3 md:px-5">
           {g.problems.map((p) => (
-            <li key={p.code} className="text-down">
+            <li key={p.code}>
               {p.text} <span className="num text-muted">Sejak {when(p.since)}.</span>
             </li>
           ))}
         </ul>
       ) : null}
-      <dl className="mt-3 grid grid-cols-1 gap-y-2 sm:grid-cols-[14rem_1fr]">
-        {rows.map(([k, v, cls]) => (
-          <div key={k} className="contents">
-            <dt className="text-muted">{k}</dt>
-            <dd className={`num mb-2 sm:mb-0 ${cls ?? ""}`}>{v}</dd>
-          </div>
-        ))}
-      </dl>
-    </section>
+      <Rows items={rows} />
+    </Panel>
   );
 }
 
@@ -98,43 +89,32 @@ export function SystemView() {
   ];
 
   return (
-    <div className="space-y-12">
-      <PageHeader title="Sistem">
-        <span>Kondisi server dan data pasar. Biasanya tidak perlu dibuka.</span>
-      </PageHeader>
-      {status.error ? (
-        <ErrorNote
-          message={status.error}
-          hint="Dashboard membaca VALTRIXO_API_URL dan VALTRIXO_API_READ_TOKEN di server."
-        />
-      ) : null}
+    <div className="space-y-5">
+      <PageHeader title="Sistem" lead="Kondisi server dan data pasar. Biasanya tidak perlu dibuka: penjaga mengabari lewat Telegram kalau ada yang macet." />
+      {status.error ? <ErrorNote message={status.error} hint="Dashboard membaca VALTRIXO_API_URL dan VALTRIXO_API_READ_TOKEN di server." /> : null}
 
-      <section className="max-w-3xl">
-        <h2 className="heading border-b border-rule pb-2">Scanner</h2>
-        <dl className="mt-3 grid grid-cols-1 gap-y-2 sm:grid-cols-[14rem_1fr]">
-          {rows.map(([k, v, cls]) => (
-            <div key={k} className="contents">
-              <dt className="text-muted">{k}</dt>
-              <dd className={`num mb-2 sm:mb-0 ${cls ?? ""}`}>{v}</dd>
-            </div>
-          ))}
-        </dl>
-        <p className="mt-4 text-xs text-faint">
-          Menyalakan atau mematikan scanner butuh token admin, yang tidak dipegang dashboard:{" "}
-          <code className="text-muted">POST /api/scanner/start</code> atau <code className="text-muted">/stop</code>{" "}
-          dengan <code className="text-muted">Authorization: Bearer $API_ADMIN_TOKEN</code>.
-        </p>
-      </section>
-
-      <Guard />
+      <div className="grid items-start gap-5 xl:grid-cols-2">
+        <Panel
+          title="Scanner"
+          flush
+          help={
+            <p>
+              Menyalakan atau mematikan scanner butuh token admin, yang tidak dipegang dashboard: <code>POST /api/scanner/start</code> atau <code>/stop</code> dengan{" "}
+              <code>Authorization: Bearer $API_ADMIN_TOKEN</code>.
+            </p>
+          }
+        >
+          <Rows items={rows} />
+        </Panel>
+        <Guard />
+      </div>
 
       {list.length ? <IntegrityMatrix tickers={list} timeframes={timeframes} /> : null}
 
-      <section className="max-w-3xl">
-        <h2 className="heading border-b border-rule pb-2">Scan terakhir</h2>
+      <Panel title="Scan terakhir" flush={Boolean(runs.data?.length)}>
         {runs.data && runs.data.length > 0 ? (
           <div className="overflow-x-auto">
-            <table className="grid-table mt-2">
+            <table className="grid-table stack">
               <thead>
                 <tr>
                   <th>Mulai</th>
@@ -149,37 +129,44 @@ export function SystemView() {
                 {runs.data.map((r) => (
                   <tr key={r.id}>
                     <td className="num">{ago(secondsSince(r.started_at, now))}</td>
-                    <td className={r.status === "completed" ? "" : "text-brass"}>{RUN_STATUS[r.status] ?? r.status}</td>
-                    <td className="r num">{r.assets_scanned}</td>
-                    <td className="r num">{r.assets_ok}</td>
-                    <td className={`r num ${r.assets_degraded ? "text-brass" : "text-muted"}`}>{r.assets_degraded}</td>
-                    <td className="max-w-md truncate text-muted">{r.error ?? ""}</td>
+                    <td data-label="Status" className={r.status === "completed" ? "" : "text-brass"}>
+                      {RUN_STATUS[r.status] ?? r.status}
+                    </td>
+                    <td data-label="Discan" className="r num">
+                      {r.assets_scanned}
+                    </td>
+                    <td data-label="Terbaru" className="r num">
+                      {r.assets_ok}
+                    </td>
+                    <td data-label="Bermasalah" className={`r num ${r.assets_degraded ? "text-brass" : "text-muted"}`}>
+                      {r.assets_degraded}
+                    </td>
+                    <td data-label="Catatan" className="max-w-md truncate text-muted">
+                      {r.error ?? "—"}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         ) : (
-          <p className="mt-3 text-muted">{runs.error ?? "Belum ada scan yang tercatat."}</p>
+          <p className="text-muted">{runs.error ?? "Belum ada scan yang tercatat."}</p>
         )}
-      </section>
+      </Panel>
 
-      <section className="max-w-3xl">
-        <h2 className="heading border-b border-rule pb-2">Integritas data sejak worker jalan</h2>
-        <table className="grid-table mt-2">
-          <tbody>
-            {COUNTERS.map((c) => (
-              <tr key={c.key}>
-                <td style={{ whiteSpace: "normal" }}>
-                  <div>{c.label}</div>
-                  <div className="text-xs text-muted">{c.help}</div>
-                </td>
-                <td className="r num align-top">{counters[c.key] ?? "—"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
+      <More label="Hitungan integritas data sejak worker jalan">
+        <Panel flush>
+          <Rows
+            items={COUNTERS.map((c) => [
+              <span key={c.key}>
+                <span className="block text-paper">{c.label}</span>
+                <span className="block text-xs">{c.help}</span>
+              </span>,
+              counters[c.key] ?? "—",
+            ])}
+          />
+        </Panel>
+      </More>
     </div>
   );
 }

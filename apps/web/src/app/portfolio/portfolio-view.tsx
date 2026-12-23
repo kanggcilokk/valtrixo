@@ -6,11 +6,14 @@ import { Fragment, useState } from "react";
 import { Explain } from "@/components/Explain";
 import { Button, Field, Message } from "@/components/Form";
 import { PageHeader } from "@/components/PageHeader";
+import { Ladder } from "@/components/Ladder";
 import { ErrorNote, Loading } from "@/components/States";
-import { DECISION_LABEL, decisionTone, needsAction, sellQuantity } from "@/lib/decisions";
+import { DecisionChip, Figure, Figures, More, Panel } from "@/components/ui";
+import { DECISION_LABEL, sellQuantity } from "@/lib/decisions";
 import { byCoin, followed, signalName } from "@/lib/follow";
 import { avgPrice, day, price, usdt, when } from "@/lib/format";
 import { apiSend } from "@/lib/send";
+import { ladderOf } from "@/lib/summary";
 import type {
   Decision,
   DecisionEvent,
@@ -44,76 +47,76 @@ const KIND_LABEL: Record<string, string> = { BUY: "BUY", SELL: "SELL", DEPOSIT: 
 const KIND_TONE: Record<string, string> = { BUY: "text-up", SELL: "text-down", DEPOSIT: "", WITHDRAW: "" };
 
 function Summary({ o }: { o: PortfolioOverview }) {
-  const unreal = signed(o.unrealized_pnl, " USDT");
-  const real = signed(o.realized_pnl, " USDT");
+  const unreal = signed(o.unrealized_pnl);
+  const real = signed(o.realized_pnl);
   const cash = Number(o.usdt_balance);
-  const items: [string, string, string, string?][] = [
-    ["Total nilai portfolio", `${usdt(o.total_value)} USDT`, "Nilai pasar aset + saldo USDT"],
-    ["Nilai pasar aset", `${usdt(o.market_value)} USDT`, o.complete ? "Harga terakhir" : "Sebagian aset belum punya harga"],
-    ["Saldo USDT", `${usdt(o.usdt_balance)} USDT`, "Dari deposit, withdraw, BUY dan SELL", cash < 0 ? "text-down" : undefined],
-    ["Modal tertanam", `${usdt(o.invested)} USDT`, "Biaya aset yang belum dijual, bukan uang tersedia"],
-    ["Unrealized P/L", unreal.text, o.unrealized_pct ? pct(o.unrealized_pct) : "Aset yang masih dipegang", unreal.tone],
-    ["Realized P/L", real.text, "Dari penjualan yang sudah terjadi", real.tone],
-    ["Total fee", `${usdt(o.fees_usdt)} USDT`, "Semua fee, dinilai dalam USDT"],
-    ["Deposit / withdraw", `${usdt(o.deposited)} / ${usdt(o.withdrawn)}`, "USDT"],
-  ];
   return (
-    <dl className="grid grid-cols-2 gap-x-8 gap-y-5 border-b border-rule pb-6 lg:grid-cols-4">
-      {items.map(([k, v, hint, tone]) => (
-        <div key={k}>
-          <dt className="text-muted">{k}</dt>
-          <dd className={`num mt-0.5 text-md ${tone ?? ""}`}>{v}</dd>
-          <dd className="text-xs text-faint">{hint}</dd>
+    <section aria-label="Ringkasan portfolio" className="panel">
+      <div className="grid md:grid-cols-[18rem_minmax(0,1fr)]">
+        <div className="border-b border-rule bg-raised px-4 py-4 md:border-b-0 md:border-r md:px-5 md:py-5">
+          <p className="text-xs text-muted">Total nilai portfolio</p>
+          <p className="num text-2xl font-semibold leading-tight">
+            {usdt(o.total_value)} <span className="text-md font-normal text-muted">USDT</span>
+          </p>
+          <p className="num mt-1 text-xs text-muted">
+            Koin {usdt(o.market_value)} + USDT {usdt(o.usdt_balance)}
+          </p>
         </div>
-      ))}
-    </dl>
+        <div className="px-4 py-4 md:px-5 md:py-5">
+          <Figures className="md:!grid-cols-3">
+            <Figure name="Untung/rugi belum dijual" value={unreal.text} tone={unreal.tone} note={o.unrealized_pct ? pct(o.unrealized_pct) : undefined} />
+            <Figure name="Untung/rugi sudah dijual" value={real.text} tone={real.tone} />
+            <Figure name="Modal tertanam" value={usdt(o.invested)} note="di koin yang belum dijual" />
+            <Figure name="Saldo USDT" value={usdt(o.usdt_balance)} tone={cash < 0 ? "text-down" : ""} note={o.usdt_allocation_pct ? `${Number(o.usdt_allocation_pct).toFixed(1)}% dari total` : undefined} />
+            <Figure name="Deposit bersih" value={usdt(String(Number(o.deposited) - Number(o.withdrawn)))} note={Number(o.withdrawn) > 0 ? `withdraw ${usdt(o.withdrawn)}` : undefined} />
+            <Figure name="Total fee" value={usdt(o.fees_usdt)} />
+          </Figures>
+        </div>
+      </div>
+    </section>
   );
 }
 
 type Advice = Record<string, Decision[]>;
 
 /** The advice for one coin with its reasons, the quantity it is about, and how it changed. */
-function CoinDecision({ d, alone }: { d: Decision; alone: boolean }) {
+function CoinDecision({ d, alone, cost }: { d: Decision; alone: boolean; cost: string | null }) {
   const past = useApi<DecisionEvent[]>(`decisions/${d.symbol}/history?market=spot&limit=50`, 120_000);
   const events = (past.data ?? []).filter((e) => e.kind === "holding" && e.ref_id === d.ref_id).slice(0, 8);
   const sell = sellQuantity(d);
   const coin = d.symbol.replace(/USDT$/, "");
   return (
-    <div className={`mt-4 border-l-2 pl-4 ${needsAction(d) ? "border-brass" : "border-rule-strong"}`}>
-      <p>
-        <span className={`font-medium ${decisionTone(d.decision)}`}>{DECISION_LABEL[d.decision]}</span>{" "}
-        {followed(d) ? (
-          <span className="text-muted">
-            {price(d.details.quantity)} {coin} yang {followed(d)},{" "}
-          </span>
-        ) : !alone && d.details.quantity ? (
-          <span className="text-muted">
-            {price(d.details.quantity)} {coin} sisanya,{" "}
-          </span>
-        ) : null}
-        <span className="num text-muted">sejak {when(d.since)}</span>
+    <div className="space-y-3">
+      <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+        <DecisionChip d={d.decision} />
+        <span className="font-medium">
+          {followed(d) ? `${price(d.details.quantity)} ${coin} yang ${followed(d)}` : !alone && d.details.quantity ? `${price(d.details.quantity)} ${coin} sisanya` : `Semua ${coin}`}
+        </span>
+        <span className="num text-xs text-faint">sejak {when(d.since)}</span>
       </p>
-      <p className="mt-1 max-w-prose">{d.reasons.join(" ")}</p>
+      <Ladder {...ladderOf(d, alone ? cost : null)} />
+      <p className="max-w-3xl text-muted">{d.reasons.join(" ")}</p>
       {sell ? (
-        <p className="mt-1">
-          Saran jual {Math.round((d.details.sell_pct ?? 0) * 100)}% dari {price(d.details.quantity)} {coin} = <span className="num">{sell}</span> {coin}. Setelah
-          kamu jual di Binance, catat SELL-nya di sini{followed(d) ? " dan pilih sinyalnya" : ""}.
+        <p className="max-w-3xl">
+          Saran jual <span className="num font-semibold">{sell}</span> {coin} ({Math.round((d.details.sell_pct ?? 0) * 100)}%). Setelah kamu jual di Binance, catat SELL-nya di
+          sini{followed(d) ? " dan pilih sinyalnya" : ""}.
         </p>
       ) : null}
-      {d.risks.length ? <p className="mt-1 max-w-prose text-brass">{d.risks.join(" ")}</p> : null}
-      {d.late ? <p className="mt-1 text-brass">Datanya telat: keputusan ini dari {when(d.data_as_of)}.</p> : null}
-      <Explain subject={`held:${d.market}:${d.symbol}:${d.ref_id}`} label="Jelaskan saran ini pakai AI" />
+      {d.risks.length ? <p className="max-w-3xl text-brass">{d.risks.join(" ")}</p> : null}
+      {d.late ? <p className="text-brass">Datanya telat: keputusan ini dari {when(d.data_as_of)}.</p> : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <Explain subject={`held:${d.market}:${d.symbol}:${d.ref_id}`} />
+      </div>
       {events.length > 1 ? (
-        <details className="mt-2 text-muted">
-          <summary className="cursor-pointer">Riwayat keputusan</summary>
-          <ol className="mt-1 space-y-1 text-xs">
+        <More label="Riwayat keputusan">
+          <ol className="space-y-1.5 text-xs text-muted">
             {events.map((e) => (
               <li key={`${e.occurred_at}-${e.to_decision}`}>
-                <span className="num">{when(e.occurred_at)}</span> · {e.to_decision ? DECISION_LABEL[e.to_decision] : "berhenti"} · {e.reasons.join(" ")}
+                <span className="num text-paper">{when(e.occurred_at)}</span> {e.to_decision ? DECISION_LABEL[e.to_decision] : "berhenti"}. {e.reasons.join(" ")}
               </li>
             ))}
           </ol>
-        </details>
+        </More>
       ) : null}
     </div>
   );
@@ -122,69 +125,61 @@ function CoinDecision({ d, alone }: { d: Decision; alone: boolean }) {
 function Holdings({ rows, advice, onOpen }: { rows: PortfolioHolding[]; advice: Advice | null; onOpen: (asset: string) => void }) {
   return (
     <div className="overflow-x-auto">
-      <table className="grid-table mt-2">
+      <table className="grid-table stack">
         <thead>
           <tr>
             <th>Aset</th>
-            {advice ? <th>Keputusan</th> : null}
+            {advice ? <th>Saran</th> : null}
             <th className="r">Jumlah</th>
             <th className="r">Harga rata-rata</th>
             <th className="r">Harga terakhir</th>
             <th className="r">Nilai</th>
-            <th className="r">Unrealized</th>
-            <th className="r">Realized</th>
-            <th className="r">Alokasi</th>
-            <th />
+            <th className="r">Untung/rugi</th>
+            <th className="r">Porsi</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((h) => {
             const u = signed(h.unrealized_pnl);
-            const r = signed(h.realized_pnl);
             return (
               <tr key={h.asset}>
                 <td>
-                  <button type="button" onClick={() => onOpen(h.asset)} className="font-medium hover:underline">
+                  <button type="button" onClick={() => onOpen(h.asset)} className="font-semibold underline decoration-faint underline-offset-4 hover:decoration-paper">
                     {h.asset}
                   </button>
                   {!h.tracked ? <span className="block text-xs text-faint">tidak dipantau</span> : null}
                 </td>
                 {advice ? (
-                  <td>
+                  <td data-label="Saran" className="wide">
                     {advice[h.asset] ? (
-                      advice[h.asset].map((d) => (
-                        <span key={d.ref_id} className="block" title={d.reasons.join(" ")}>
-                          <span className={decisionTone(d.decision)}>{DECISION_LABEL[d.decision]}</span>
-                          {d.details.mode ? <span className="text-xs text-muted"> {signalName(d.details.mode)}</span> : null}
-                        </span>
-                      ))
+                      <span className="flex flex-col items-start gap-1.5">
+                        {advice[h.asset].map((d) => (
+                          <span key={d.ref_id} title={d.reasons.join(" ")}>
+                            <DecisionChip d={d.decision} />
+                            {d.details.mode ? <span className="ml-1.5 text-xs text-muted">{signalName(d.details.mode)}</span> : null}
+                          </span>
+                        ))}
+                      </span>
                     ) : (
                       <span className="text-faint">{h.tracked ? "belum ada" : "—"}</span>
                     )}
                   </td>
                 ) : null}
-                <td className="r num">{price(h.quantity)}</td>
-                <td className="r num">{avgPrice(h.avg_cost)}</td>
-                <td className="r num">
-                  {price(h.price)}
-                  {h.price_source === "stored" ? (
-                    <span className="block text-xs text-brass" title="Binance tidak menjawab; candle terakhir yang tersimpan">
-                      tersimpan {when(h.price_at)}
-                    </span>
-                  ) : null}
+                <td className="r num" data-label="Jumlah">{price(h.quantity)}</td>
+                <td className="r num" data-label="Harga rata-rata">{avgPrice(h.avg_cost)}</td>
+                <td className="r num" data-label="Harga terakhir">
+                  <span title={h.price_source === "stored" ? `Binance tidak menjawab; candle terakhir yang tersimpan, ${when(h.price_at)}` : undefined} className={h.price_source === "stored" ? "text-brass" : ""}>
+                    {price(h.price)}
+                  </span>
                 </td>
-                <td className="r num">{usdt(h.market_value)}</td>
-                <td className={`r num ${u.tone}`}>
-                  {u.text}
-                  {h.unrealized_pct ? <span className="block text-xs">{pct(h.unrealized_pct)}</span> : null}
+                <td className="r num" data-label="Nilai">{usdt(h.market_value)}</td>
+                <td className={`r num font-medium ${u.tone}`} data-label="Untung/rugi">
+                  <span>
+                    {u.text}
+                    {h.unrealized_pct ? <span className="block text-xs font-normal">{pct(h.unrealized_pct)}</span> : null}
+                  </span>
                 </td>
-                <td className={`r num ${r.tone}`}>{r.tone ? r.text : "—"}</td>
-                <td className="r num text-muted">{h.allocation_pct ? `${Number(h.allocation_pct).toFixed(1)}%` : "—"}</td>
-                <td className="r">
-                  <button type="button" onClick={() => onOpen(h.asset)} className="hover:underline">
-                    Detail
-                  </button>
-                </td>
+                <td className="r num text-muted" data-label="Porsi">{h.allocation_pct ? `${Number(h.allocation_pct).toFixed(1)}%` : "—"}</td>
               </tr>
             );
           })}
@@ -228,7 +223,7 @@ function AuditTrail({ audit }: { audit: PortfolioAudit[] }) {
             : [];
         return (
           <li key={i}>
-            <span className="num">{when(a.at)}</span> ·{" "}
+            <span className="num text-paper">{when(a.at)}</span>{" "}
             {a.action === "create" ? "dicatat" : a.action === "edit" ? "diedit" : "dibatalkan"}
             {changes.length ? `: ${changes.join("; ")}` : ""}
             {a.reason ? ` (${a.reason})` : ""}
@@ -257,14 +252,14 @@ function Transactions({
   onReverse: (t: PortfolioTransaction) => void;
 }) {
   const [open, setOpen] = useState<number | null>(null);
-  if (rows.length === 0) return <p className="mt-3 text-muted">Belum ada transaksi.</p>;
+  if (rows.length === 0) return <p className="px-4 py-4 text-muted md:px-5">Belum ada transaksi.</p>;
   return (
     <div className="overflow-x-auto">
-      <table className="grid-table mt-2">
+      <table className="grid-table stack">
         <thead>
           <tr>
+            <th>Transaksi</th>
             <th>Waktu</th>
-            <th>Jenis</th>
             <th className="r">Jumlah</th>
             <th className="r">Harga</th>
             <th className="r">Total (USDT)</th>
@@ -279,38 +274,40 @@ function Transactions({
             return (
               <Fragment key={t.id}>
                 <tr className={reversed ? "opacity-50" : ""}>
-                  <td className="num whitespace-nowrap">{when(t.executed_at)}</td>
-                  <td className="whitespace-nowrap">
-                    <span className={KIND_TONE[t.kind]}>{KIND_LABEL[t.kind]}</span> {t.kind === "BUY" || t.kind === "SELL" ? t.asset : ""}
+                  <td>
+                    <span className={`font-semibold ${KIND_TONE[t.kind]}`}>{KIND_LABEL[t.kind]}</span> {t.kind === "BUY" || t.kind === "SELL" ? t.asset : ""}
                     {reversed ? <span className="block text-xs text-faint">dibatalkan</span> : null}
                     {t.follows ? <span className="block text-xs text-muted">ikut sinyal {signalName(t.follows)}</span> : null}
                   </td>
-                  <td className="r num">{price(t.quantity)}</td>
-                  <td className="r num">{t.price ? price(t.price) : "—"}</td>
-                  <td className="r num">{t.total ? usdt(t.total) : usdt(t.quantity)}</td>
-                  <td className="num text-muted">{feeText(t)}</td>
-                  <td className="max-w-48 truncate text-muted" title={t.note ?? undefined}>
-                    {t.note ?? ""}
+                  <td className="num" data-label="Waktu">{when(t.executed_at)}</td>
+                  <td className="r num" data-label="Jumlah">{price(t.quantity)}</td>
+                  <td className="r num" data-label="Harga" data-dash={!t.price}>{t.price ? price(t.price) : "—"}</td>
+                  <td className="r num" data-label="Total (USDT)">{t.total ? usdt(t.total) : usdt(t.quantity)}</td>
+                  <td className="num text-muted" data-label="Fee" data-dash={Number(t.fee) === 0}>{feeText(t)}</td>
+                  <td className="max-w-48 text-muted sm:truncate" title={t.note ?? undefined} data-label="Catatan" data-dash={!t.note}>
+                    {t.note ?? "—"}
                   </td>
-                  <td className="r whitespace-nowrap">
-                    <button type="button" onClick={() => setOpen(open === t.id ? null : t.id)} className="mr-4 text-muted hover:text-paper">
-                      Riwayat
-                    </button>
-                    {!reversed ? (
-                      <>
-                        <button type="button" onClick={() => onEdit(t)} className="mr-4 hover:underline">
-                          Edit
-                        </button>
-                        <button type="button" onClick={() => onReverse(t)} className="text-faint hover:text-down">
-                          Batalkan
-                        </button>
-                      </>
-                    ) : null}
+                  <td className="r wide">
+                    <span className="flex gap-4 sm:justify-end">
+                      {!reversed ? (
+                        <>
+                          <button type="button" onClick={() => onEdit(t)} className="font-medium hover:underline">
+                            Edit
+                          </button>
+                          <button type="button" onClick={() => onReverse(t)} className="text-muted hover:text-down">
+                            Batalkan
+                          </button>
+                        </>
+                      ) : null}
+                      <button type="button" aria-expanded={open === t.id} onClick={() => setOpen(open === t.id ? null : t.id)} className="text-muted hover:text-paper">
+                        Riwayat
+                      </button>
+                    </span>
                   </td>
                 </tr>
                 {open === t.id ? (
                   <tr>
-                    <td colSpan={8} className="bg-panel">
+                    <td colSpan={8} className="bg-ground">
                       <AuditTrail audit={t.audit} />
                     </td>
                   </tr>
@@ -329,16 +326,12 @@ function AssetPanel({
   decisions,
   onClose,
   onChanged,
-  onEdit,
-  onReverse,
   onAdd,
 }: {
   asset: string;
   decisions: Decision[];
   onClose: () => void;
   onChanged: () => void;
-  onEdit: (t: PortfolioTransaction) => void;
-  onReverse: (t: PortfolioTransaction) => void;
   onAdd: () => void;
 }) {
   const detail = useApi<PortfolioAssetDetail>(`portfolio/assets/${asset}`);
@@ -377,60 +370,41 @@ function AssetPanel({
   };
 
   return (
-    <section aria-labelledby="asset-heading" className="border border-rule-strong p-4 sm:p-5">
-      <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <h2 id="asset-heading" className="heading">
-          {asset}
-          {h && !h.tracked ? <span className="ml-2 text-sm font-normal text-faint">tidak dipantau</span> : null}
-        </h2>
-        <div className="flex flex-wrap gap-3">
-          <Button variant="quiet" onClick={onAdd}>
-            Catat transaksi {asset}
-          </Button>
-          {h ? (
-            <Button variant="quiet" onClick={toggle}>
-              {h.tracked ? "Berhenti pantau" : "Pantau lagi"}
-            </Button>
-          ) : null}
+    <Panel
+      title={h && !h.tracked ? `${asset}, tidak dipantau` : asset}
+      rows
+      aside={
+        <span className="flex flex-wrap gap-2">
+          <Button onClick={onAdd}>Catat transaksi</Button>
           <Button variant="quiet" onClick={onClose}>
             Tutup
           </Button>
-        </div>
-      </div>
+        </span>
+      }
+    >
       {detail.error ? <ErrorNote message={detail.error} /> : null}
       {detail.loading && !detail.data ? <Loading label={`Memuat ${asset}`} /> : null}
-      {h && detail.data ? (
-        <>
-          <dl className="mt-4 grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-4">
-            {(
-              [
-                ["Jumlah", price(h.quantity)],
-                ["Harga rata-rata", avgPrice(h.avg_cost)],
-                ["Modal tertanam", `${usdt(h.cost)} USDT`],
-                ["Nilai sekarang", h.market_value ? `${usdt(h.market_value)} USDT` : "—"],
-                ["Unrealized P/L", `${signed(h.unrealized_pnl).text}${h.unrealized_pct ? ` (${pct(h.unrealized_pct)})` : ""}`, signed(h.unrealized_pnl).tone],
-                ["Realized P/L", signed(h.realized_pnl).text, signed(h.realized_pnl).tone],
-                ["Total fee", `${usdt(h.fees_usdt)} USDT`],
-                ["Dipegang sejak", day(h.first_at)],
-              ] as [string, string, string?][]
-            ).map(([k, v, tone]) => (
-              <div key={k}>
-                <dt className="text-muted">{k}</dt>
-                <dd className={`num mt-0.5 ${tone ?? ""}`}>{v}</dd>
-              </div>
-            ))}
-          </dl>
-          {decisions.map((d) => (
-            <CoinDecision key={d.ref_id} d={d} alone={decisions.length === 1} />
-          ))}
-          <div className="mt-5 grid gap-4 sm:grid-cols-[2fr_1fr_auto] sm:items-start">
+      {h ? (
+        <Figures>
+          <Figure name="Jumlah" value={price(h.quantity)} />
+          <Figure name="Harga rata-rata" value={avgPrice(h.avg_cost)} />
+          <Figure name="Nilai sekarang" value={h.market_value ? usdt(h.market_value) : "—"} note={`modal ${usdt(h.cost)}`} />
+          <Figure name="Untung/rugi belum dijual" value={signed(h.unrealized_pnl).text} tone={signed(h.unrealized_pnl).tone} note={h.unrealized_pct ? pct(h.unrealized_pct) : undefined} />
+          <Figure name="Untung/rugi sudah dijual" value={signed(h.realized_pnl).text} tone={signed(h.realized_pnl).tone} />
+          <Figure name="Dipegang sejak" value={day(h.first_at)} note={`fee ${usdt(h.fees_usdt)}`} />
+        </Figures>
+      ) : null}
+      {h ? decisions.map((d) => <CoinDecision key={d.ref_id} d={d} alone={decisions.length === 1} cost={h.avg_cost} />) : null}
+      {h ? (
+        <div className="space-y-3">
+          <div className="grid gap-4 sm:grid-cols-[2fr_1fr]">
             <label className="block">
               <span className="block text-muted">Alasan memegang (opsional)</span>
               <input
                 value={note ?? h.note ?? ""}
                 onChange={(e) => setNote(e.target.value)}
                 maxLength={1000}
-                className="mt-1 w-full rounded-sm border border-rule-strong bg-panel px-2.5 py-1.5 text-paper"
+                className="mt-1 w-full rounded-sm border border-rule-strong bg-ground px-3 py-2 text-paper"
               />
             </label>
             <Field
@@ -439,24 +413,21 @@ function AssetPanel({
               inputMode="decimal"
               value={invalidation ?? h.invalidation_price ?? ""}
               onChange={(e) => setInvalidation(e.target.value)}
-              hint="Kalau diisi, dipakai mesin sebagai batas JUAL SEMUA menggantikan garis otomatis"
+              hint="Batas JUAL SEMUA buatanmu sendiri"
             />
-            <div className="sm:pt-6">
-              <Button variant="quiet" onClick={saveNotes}>
-                Simpan
-              </Button>
-            </div>
           </div>
-          {message ? (
-            <div className="mt-3">
-              <Message tone={message.tone}>{message.text}</Message>
-            </div>
-          ) : null}
-          <h3 className="mt-6 text-muted">Transaksi yang mengubah {asset}</h3>
-          <Transactions rows={detail.data.transactions} onEdit={onEdit} onReverse={onReverse} />
-        </>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="quiet" onClick={saveNotes}>
+              Simpan catatan
+            </Button>
+            <Button variant="quiet" onClick={toggle}>
+              {h.tracked ? "Berhenti pantau" : "Pantau lagi"}
+            </Button>
+          </div>
+          {message ? <Message tone={message.tone}>{message.text}</Message> : null}
+        </div>
       ) : null}
-    </section>
+    </Panel>
   );
 }
 
@@ -479,6 +450,7 @@ export function PortfolioView() {
   const form = opened ?? (signal ? { editing: null, asset: signal.symbol.replace(/USDT$/, ""), signal: signal.id } : null);
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [panelKey, setPanelKey] = useState(0);
+  const [everything, setEverything] = useState(false);
 
   const reload = () => {
     overview.reload();
@@ -510,11 +482,12 @@ export function PortfolioView() {
   const known = [...new Set([...(overview.data?.holdings ?? []), ...(overview.data?.closed ?? [])].map((h) => h.asset))].sort();
   const o = overview.data;
 
+  // with a coin open the list below shows that coin only, unless asked for all
+  const rows = (txs.data?.transactions ?? []).filter((t) => !selected || everything || t.asset === selected);
+
   return (
-    <div className="space-y-10">
-      <PageHeader title="Portfolio Spot">
-        {!form ? <Button onClick={() => setForm({ editing: null })}>Catat transaksi</Button> : null}
-      </PageHeader>
+    <div className="space-y-5">
+      <PageHeader title="Portfolio Spot">{!form ? <Button onClick={() => setForm({ editing: null })}>Catat transaksi</Button> : null}</PageHeader>
 
       {form ? (
         <TransactionForm
@@ -550,8 +523,6 @@ export function PortfolioView() {
           decisions={advice?.[selected] ?? []}
           onClose={() => openAsset(null)}
           onChanged={() => overview.reload()}
-          onEdit={edit}
-          onReverse={(t) => void reverse(t)}
           onAdd={() => {
             setForm({ editing: null, asset: selected });
             window.scrollTo({ top: 0, behavior: "smooth" });
@@ -559,75 +530,78 @@ export function PortfolioView() {
         />
       ) : null}
 
-      <section aria-labelledby="holdings-heading">
-        <h2 id="holdings-heading" className="heading border-b border-rule pb-2">
-          Aset yang dipegang
-        </h2>
-        {o && o.holdings.length === 0 ? (
-          <p className="mt-3 text-muted">
-            Belum ada aset. Catat BUY pertama, dan deposit USDT kalau mau saldo USDT-nya ikut benar.
+      <Panel
+        title="Koin yang dipegang"
+        flush={Boolean(o?.holdings.length)}
+        help={
+          <p>
+            Klik nama koinnya untuk rincian. Saran dicek tiap 15 menit: yang ikut sinyal memakai aturan jual sinyal itu, sisanya garis stop umum. Itu saran, Valtrixo
+            tidak pernah menjual sendiri.
           </p>
+        }
+      >
+        {o && o.holdings.length === 0 ? (
+          <p className="text-muted">Belum ada koin. Catat BUY pertama, dan deposit USDT kalau mau saldonya ikut benar.</p>
         ) : o ? (
           <Holdings rows={o.holdings} advice={advice} onOpen={openAsset} />
         ) : null}
-        {o?.holdings.length && advice ? (
-          <p className="mt-2 text-xs text-faint">
-            Keputusan dicek tiap 15 menit. Yang ikut sinyal memakai aturan jual sinyal itu, sisanya garis stop umum. Itu saran, bukan perintah jual otomatis.
-          </p>
-        ) : null}
-        {o && o.usdt_allocation_pct ? (
-          <p className="mt-2 text-xs text-faint">USDT: {Number(o.usdt_allocation_pct).toFixed(1)}% dari total nilai.</p>
-        ) : null}
-      </section>
+      </Panel>
+
+      <Panel
+        title={selected && !everything ? `Transaksi ${selected}` : "Riwayat transaksi"}
+        flush
+        aside={
+          selected ? (
+            <button type="button" onClick={() => setEverything((x) => !x)} className="text-xs text-muted underline decoration-faint underline-offset-4 hover:text-paper">
+              {everything ? `Cuma ${selected}` : "Tampilkan semua koin"}
+            </button>
+          ) : null
+        }
+        help={<p>Cuma transaksi yang kamu catat di sini yang mengubah portfolio, sinyal tidak pernah. Yang salah bisa diedit atau dibatalkan, dan perubahannya tersimpan.</p>}
+      >
+        {txs.error ? <ErrorNote message={txs.error} /> : null}
+        {txs.data ? <Transactions rows={rows} onEdit={edit} onReverse={(t) => void reverse(t)} /> : null}
+      </Panel>
 
       {o && o.closed.length ? (
-        <section aria-labelledby="closed-heading">
-          <h2 id="closed-heading" className="heading border-b border-rule pb-2">
-            Sudah dijual semua
-          </h2>
+        <Panel title="Sudah dijual semua" flush>
           <div className="overflow-x-auto">
-            <table className="grid-table mt-2">
+            <table className="grid-table stack">
               <thead>
                 <tr>
-                  <th>Aset</th>
-                  <th className="r">Realized P/L</th>
+                  <th>Koin</th>
+                  <th className="r">Untung/rugi</th>
                   <th className="r">Total fee</th>
-                  <th>Terakhir</th>
+                  <th className="r">Terakhir</th>
                 </tr>
               </thead>
               <tbody>
                 {o.closed.map((h) => {
-                  const r = signed(h.realized_pnl, " USDT");
+                  const r = signed(h.realized_pnl);
                   return (
                     <tr key={h.asset}>
                       <td>
-                        <button type="button" onClick={() => openAsset(h.asset)} className="hover:underline">
+                        <button type="button" onClick={() => openAsset(h.asset)} className="font-semibold underline decoration-faint underline-offset-4 hover:decoration-paper">
                           {h.asset}
                         </button>
                       </td>
-                      <td className={`r num ${r.tone}`}>{r.text}</td>
-                      <td className="r num text-muted">{usdt(h.fees_usdt)}</td>
-                      <td className="num text-muted">{day(h.last_at)}</td>
+                      <td className={`r num font-medium ${r.tone}`} data-label="Untung/rugi">
+                        {r.text}
+                      </td>
+                      <td className="r num text-muted" data-label="Total fee">
+                        {usdt(h.fees_usdt)}
+                      </td>
+                      <td className="r num text-muted" data-label="Terakhir">
+                        {day(h.last_at)}
+                      </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
           </div>
-        </section>
+        </Panel>
       ) : null}
-
-      <section aria-labelledby="tx-heading">
-        <h2 id="tx-heading" className="heading border-b border-rule pb-2">
-          Riwayat transaksi
-        </h2>
-        {txs.error ? <ErrorNote message={txs.error} /> : null}
-        {txs.data ? <Transactions rows={txs.data.transactions} onEdit={edit} onReverse={(t) => void reverse(t)} /> : null}
-        <p className="mt-3 text-xs text-faint">
-          Sinyal tidak pernah mengubah portfolio; hanya transaksi yang kamu catat di sini. Transaksi tidak dihapus: yang salah bisa diedit atau
-          dibatalkan, dan semuanya tercatat di riwayat.
-        </p>
-      </section>
     </div>
   );
 }

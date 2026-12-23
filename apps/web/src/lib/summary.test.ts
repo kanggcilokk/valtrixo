@@ -91,10 +91,11 @@ test("problems come first, then selling all, selling a part, new signals and wha
     NOW,
   );
   assert.deepEqual(ranks(list), ["problem", "act", "act", "signal", "tidy", "tidy", "tidy"]);
-  assert.equal(list[1].title, "TUTUP LONG ETH");
+  assert.deepEqual([list[1].word, list[1].title], ["TUTUP LONG", "ETH di Futures"]);
   assert.match(list[2].text, /Jual 0\.6 ETH\./);
-  assert.match(list[3].title, /^BUY SOL, Spot jangka pendek$/);
-  assert.match(list[3].text, /Harga 100, stop 90 \(-10\.0%\), TP1 110 \(\+10\.0%\)/);
+  assert.deepEqual([list[3].word, list[3].title], ["BUY", "SOL, Spot jangka pendek"]);
+  assert.match(list[3].text, /Harga saat sinyal 100\./);
+  assert.deepEqual(list[3].ladder?.targets, [110, 125]);
   assert.equal(headline(list, "ok"), "Ada masalah yang perlu dibereskan dulu. 2 posisi perlu kamu jual atau tutup, ada 1 sinyal baru.");
 });
 

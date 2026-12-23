@@ -41,14 +41,14 @@ export function StatusStrip() {
   }
 
   return (
-    <header className="flex items-center gap-x-5 border-b border-rule px-5 py-2.5 md:px-8">
+    <header className="flex min-h-12 items-center gap-x-5 border-b border-rule bg-panel px-4 py-2 md:px-8">
       <Link href="/" className="font-[650] md:hidden" style={{ fontStretch: "122%" }}>
         Valtrixo
       </Link>
       <Link href="/settings/system" className="flex min-w-0 items-center gap-2 hover:text-paper" title="Detail di Pengaturan › Sistem">
         <span className={`inline-block h-2 w-2 shrink-0 rounded-full ${dot}`} aria-hidden />
         <span className="truncate">{text}</span>
-        {t?.captured_at && !status.error ? <span className="hidden text-muted sm:inline">· {ago(scanAge)}</span> : null}
+        {t?.captured_at && !status.error ? <span className="hidden text-faint sm:inline">{ago(scanAge)}</span> : null}
       </Link>
       <span className="num ml-auto shrink-0 text-muted">{clock}</span>
     </header>

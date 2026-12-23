@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import { MarketSwitch, type Market } from "@/components/MarketSwitch";
+import { Notice, Panel } from "@/components/ui";
 import { DECISION_LABEL, decisionTone } from "@/lib/decisions";
 import { when } from "@/lib/format";
 import type { Decision, DecisionList, RecordsResponse, ScoreCard } from "@/lib/types";
@@ -15,7 +16,7 @@ export function EngineNote({ d }: { d: DecisionList }) {
   if (!missing) return null;
   const run = records.data?.evaluation;
   return (
-    <div className="border-l-2 border-brass py-1 pl-4">
+    <Notice>
       <p>Belum ada sinyal dari mesin ini: rekam jejak strategi belum dihitung.</p>
       <p className="mt-1 text-muted">
         {run?.state === "running" ? (
@@ -28,7 +29,7 @@ export function EngineNote({ d }: { d: DecisionList }) {
           </>
         )}
       </p>
-    </div>
+    </Notice>
   );
 }
 
@@ -57,9 +58,9 @@ function PairRow({ d }: { d: Decision }) {
   return (
     <>
       <tr className="align-top">
-        <td>{d.symbol.replace(/USDT$/, "")}</td>
-        <td className={decisionTone(d.decision)}>{DECISION_LABEL[d.decision]}</td>
-        <td className="r num">
+        <td className="font-medium">{d.symbol.replace(/USDT$/, "")}</td>
+        <td data-label="Keputusan" className={decisionTone(d.decision)}>{DECISION_LABEL[d.decision]}</td>
+        <td className="r num" data-label="Skor">
           {best ? (
             <button
               type="button"
@@ -74,7 +75,8 @@ function PairRow({ d }: { d: Decision }) {
             <span className="text-faint">—</span>
           )}
         </td>
-        <td className="min-w-72 !whitespace-normal text-muted">
+        <td className="min-w-72 !whitespace-normal text-muted" data-label="Alasan">
+          <span>
           {best ? (
             <span className="text-paper">
               {best.strategy_name}
@@ -82,12 +84,13 @@ function PairRow({ d }: { d: Decision }) {
             </span>
           ) : null}
           {d.reasons.join(" ")}
+          </span>
         </td>
-        <td className={`num ${d.late ? "text-brass" : "text-muted"}`}>{when(d.data_as_of)}</td>
+        <td data-label="Data" className={`num ${d.late ? "text-brass" : "text-muted"}`}>{when(d.data_as_of)}</td>
       </tr>
       {open && best ? (
         <tr>
-          <td colSpan={5} className="bg-panel !whitespace-normal">
+          <td colSpan={5} className="bg-ground !whitespace-normal">
             <Score card={best.score} />
             <p className="mt-2 pb-1 text-xs text-muted">{best.record}</p>
           </td>
@@ -105,25 +108,26 @@ export function Pairs({ data }: { data: DecisionList }) {
   const withSetup = pairs.filter((d) => d.details.best || d.decision !== "WAIT");
   const rows = all ? pairs : withSetup;
   return (
-    <section aria-labelledby="pairs-heading" className="space-y-3">
-      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-rule pb-2">
-        <h2 id="pairs-heading" className="heading">
-          Pair yang dicek
-        </h2>
-        <MarketSwitch value={market} onChange={setMarket} />
+    <Panel title="Pair yang dicek" flush aside={<MarketSwitch value={market} onChange={setMarket} />}>
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 md:px-5">
+        <p className="text-muted">
+          {pairs.length ? (
+            <>
+              {withSetup.length} dari {pairs.length} pair punya setup. Skor minimal {data.min_score.toFixed(0)}, dicek tiap jam.
+            </>
+          ) : (
+            <>Belum ada pengecekan. Semua pair dicek setiap candle 1 jam tutup.</>
+          )}
+        </p>
+        {pairs.length > withSetup.length ? (
+          <button type="button" onClick={() => setAll((x) => !x)} className="text-muted underline decoration-faint underline-offset-4 hover:text-paper">
+            {all ? "Yang punya setup saja" : `Tampilkan semua ${pairs.length} pair`}
+          </button>
+        ) : null}
       </div>
-      <p className="text-muted">
-        {pairs.length ? (
-          <>
-            {pairs.length} pair dicek tiap jam, {withSetup.length} punya setup di pengecekan terakhir. Skor minimal {data.min_score.toFixed(0)}.
-          </>
-        ) : (
-          <>Belum ada pengecekan. Mesin mengecek semua pair setiap jam, tepat setelah candle 1 jam tutup.</>
-        )}
-      </p>
       {rows.length ? (
-        <div className="max-h-[32rem] overflow-auto">
-          <table className="grid-table">
+        <div className="max-h-[32rem] overflow-auto border-t border-rule">
+          <table className="grid-table stack">
             <thead>
               <tr>
                 <th>Pair</th>
@@ -141,15 +145,6 @@ export function Pairs({ data }: { data: DecisionList }) {
           </table>
         </div>
       ) : null}
-      {pairs.length > withSetup.length ? (
-        <button
-          type="button"
-          onClick={() => setAll((x) => !x)}
-          className="text-muted underline decoration-faint underline-offset-4 hover:text-paper"
-        >
-          {all ? "Tampilkan yang punya setup saja" : `Tampilkan semua ${pairs.length} pair`}
-        </button>
-      ) : null}
-    </section>
+    </Panel>
   );
 }

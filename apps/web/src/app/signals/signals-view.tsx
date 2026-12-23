@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { useState } from "react";
 
+import { Ladder } from "@/components/Ladder";
 import { PageHeader } from "@/components/PageHeader";
 import { Empty, ErrorNote, Loading } from "@/components/States";
+import { ActionLink, Chip, Figure, Figures, inlineLink, More, Notice, PaperChip, Panel } from "@/components/ui";
 import { ago, when } from "@/lib/format";
 import type {
   DecisionList,
@@ -32,25 +34,12 @@ export const STATE_WORDS: Record<SignalState, string> = {
   EXPIRED: "Waktu habis",
   INVALIDATED: "Batal sebelum entry",
 };
-const STATE_EDGE: Partial<Record<SignalState, string>> = {
-  PENDING_ENTRY: "border-brass",
-  ACTIVE: "border-brass",
-  TRIGGERED: "border-paper",
-  TP1: "border-up",
-  TP2: "border-up",
-  TP3: "border-up",
-};
 const CLOSED: SignalState[] = ["COMPLETED", "STOPPED", "EXPIRED", "INVALIDATED"];
 
 /** Prices come as decimal strings or floats from the paper position; show up to 7 significant digits. */
 function px(v: string | number | null | undefined): string {
   if (v === null || v === undefined || v === "") return "—";
   return Number(v).toLocaleString("en-US", { maximumSignificantDigits: 7 });
-}
-function pctFrom(target: string | number | null | undefined, base: string | number | null | undefined): string {
-  if (target == null || base == null || Number(base) === 0) return "";
-  const v = (Number(target) / Number(base) - 1) * 100;
-  return `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
 }
 function signed(v: string | number | null | undefined, suffix: string, digits = 2): { text: string; cls: string } {
   if (v === null || v === undefined) return { text: "—", cls: "" };
@@ -73,11 +62,10 @@ function EngineStatus({ engine }: { engine: LiveStrategiesResponse["engine"] }) 
   return (
     <span>
       Candle {bar} diperiksa {ago(secs)}
-      {stale.length ? <span className="text-brass"> · {stale.length} pair dilewati karena datanya telat</span> : null}
+      {stale.length ? <span className="text-brass">, {stale.length} pair dilewati karena datanya telat</span> : null}
       {futuresStale.length ? (
         <span className="text-brass" title={futuresStale.join(", ")}>
-          {" "}
-          · {futuresStale.length} kontrak futures menunggu karena candle futures-nya telat
+          , {futuresStale.length} kontrak futures menunggu karena candle futures-nya telat
         </span>
       ) : null}
       {futuresError ? <span className="block text-down">Futures: {futuresError}</span> : null}
@@ -97,7 +85,7 @@ function Events({ id }: { id: number }) {
           <span className="text-muted">{when(e.occurred_at)}</span>
           <span>
             {STATE_WORDS[e.to_state as SignalState] ?? e.to_state}
-            <span className="text-muted"> · {e.reason}</span>
+            <span className="text-muted">, {e.reason}</span>
           </span>
         </li>
       ))}
@@ -119,17 +107,6 @@ function journalHref(s: LiveSignal): string {
       : {}),
   });
   return `/journal?${q.toString()}`;
-}
-
-/** BUY for Spot; LONG or SHORT for futures. */
-function Direction({ s }: { s: LiveSignal }) {
-  const short = s.market === "futures" && s.side === "short";
-  return (
-    <span className={short ? "text-down" : "text-up"}>
-      {s.market === "futures" ? (short ? "SHORT" : "LONG") : "BUY"}
-      <span className="text-muted"> · {s.market === "futures" ? "Futures" : "Spot"}</span>
-    </span>
-  );
 }
 
 /** What only the decision engine's signals have: the entry zone's time limit, risks, forecast and score. */
@@ -185,134 +162,68 @@ function OpenSignal({ s }: { s: LiveSignal }) {
   const stop = s.current_stop ?? s.stop_loss;
   const movedToEntry = s.entry_price !== null && s.current_stop !== null && Math.abs(s.current_stop - s.entry_price) < 1e-9;
   const short = s.side === "short";
+  const futures = s.market === "futures";
   return (
-    <article className={`border-l-2 pl-4 ${STATE_EDGE[s.state] ?? "border-rule-strong"}`}>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h3 className="heading">
-          {s.symbol.replace(/USDT$/, "")}
-          <span className="text-faint">/USDT</span> <Direction s={s} />
-          {engine ? <span className="ml-3 border border-brass px-1.5 py-0.5 text-xs font-medium text-brass">PAPER</span> : null}
+    <article className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <h3 className="flex flex-wrap items-center gap-2">
+          <Chip tone={short ? "down" : "up"}>{futures ? (short ? "SHORT" : "LONG") : "BUY"}</Chip>
+          <span className="heading">{s.symbol.replace(/USDT$/, "")}</span>
+          <span className="text-muted">
+            {futures ? "Futures" : "Spot"}, {s.strategy_name}
+          </span>
+          {engine ? <PaperChip /> : null}
         </h3>
-        <span className={s.state === "ACTIVE" || s.state === "PENDING_ENTRY" ? "text-brass" : s.state.startsWith("TP") ? "text-up" : ""}>
-          {STATE_WORDS[s.state]}
+        <span className={`text-xs font-medium ${s.state === "ACTIVE" || s.state === "PENDING_ENTRY" ? "text-brass" : s.state.startsWith("TP") ? "text-up" : "text-muted"}`}>
+          {STATE_WORDS[s.state]}, candle {when(s.data_as_of)}
         </span>
       </div>
-      <p className="mt-1 text-muted">
-        {s.strategy_name} · candle {when(s.data_as_of)}
-      </p>
-      <dl className="num mt-4 grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-4">
-        <div>
-          <dt className="text-muted">
-            {s.entry_price !== null ? "Entry (paper)" : s.market === "futures" ? "Mark price saat sinyal" : "Harga saat sinyal"}
-          </dt>
-          <dd className="text-md">{px(base)}</dd>
-        </div>
+      <Ladder side={s.side} entry={base === null ? null : Number(base)} stop={stop === null ? null : Number(stop)} targets={s.take_profits.map(Number)} hits={s.targets_hit} price={null} />
+      <Figures>
         {s.state === "PENDING_ENTRY" ? (
-          <div>
-            <dt className="text-muted">Zona entry</dt>
-            <dd className="text-md">
-              {px(s.entry_low)} – {px(s.entry_high)}
-            </dd>
-          </div>
+          <Figure
+            name="Zona entry"
+            value={
+              <>
+                {px(s.entry_low)} – {px(s.entry_high)}
+              </>
+            }
+          />
         ) : null}
-        <div>
-          <dt className="text-muted">{movedToEntry ? "Stop loss (sudah di entry)" : "Stop loss"}</dt>
-          <dd className="text-md text-down">
-            {px(stop)} <span className="text-sm">{movedToEntry ? "" : pctFrom(stop, base)}</span>
-          </dd>
-        </div>
-        {s.take_profits.map((tp, i) => (
-          <div key={tp}>
-            <dt className="text-muted">
-              TP{i + 1} · {short ? "tutup" : "jual"}{" "}
-              {plan.take_profits[i] ? `${+(plan.take_profits[i].fraction * 100).toFixed(0)}%` : "—"}
-              {s.targets_hit.includes(`tp${i + 1}`) ? " · tercapai" : ""}
-            </dt>
-            <dd className="text-md text-up">
-              {px(tp)} <span className="text-sm">{pctFrom(tp, base)}</span>
-            </dd>
-          </div>
-        ))}
-        {engine && s.risk_reward ? (
-          <div>
-            <dt className="text-muted">Reward/risk rata-rata</dt>
-            <dd className="text-md">1:{Number(s.risk_reward).toFixed(1)}</dd>
-          </div>
-        ) : null}
-        {!s.take_profits.length ? (
-          <div>
-            <dt className="text-muted">Take profit</dt>
-            <dd className="text-md">Trailing stop</dd>
-          </div>
-        ) : null}
-        <div>
-          <dt className="text-muted">Ukuran posisi</dt>
-          <dd className="text-md">
-            {s.sizing ? `${s.sizing.quantity} (≈${Number(s.sizing.notional).toFixed(0)} USDT)` : "—"}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-muted">Tutup paling lambat</dt>
-          <dd className="text-md">{when(s.expires_at)}</dd>
-        </div>
-        {s.market === "futures" && s.sizing?.leverage ? (
+        <Figure name={movedToEntry ? "Stop loss" : "Take profit"} value={movedToEntry ? "Sudah di entry" : plan.take_profits.length ? plan.take_profits.map((x) => `${+(x.fraction * 100).toFixed(0)}%`).join(" lalu ") : "Trailing stop"} />
+        {engine && s.risk_reward ? <Figure name="Reward/risk rata-rata" value={`1:${Number(s.risk_reward).toFixed(1)}`} /> : null}
+        <Figure name="Ukuran posisi" value={s.sizing ? `${s.sizing.quantity} (≈${Number(s.sizing.notional).toFixed(0)} USDT)` : "—"} />
+        <Figure name="Tutup paling lambat" value={when(s.expires_at)} />
+        {futures && s.sizing?.leverage ? (
           <>
-            <div>
-              <dt className="text-muted">Leverage</dt>
-              <dd className="text-md text-brass">{s.sizing.leverage}x isolated</dd>
-            </div>
-            <div>
-              <dt className="text-muted">Margin</dt>
-              <dd className="text-md">{Number(s.sizing.margin).toFixed(2)} USDT</dd>
-            </div>
-            <div>
-              <dt className="text-muted">Likuidasi ≈</dt>
-              <dd className="text-md">{px(s.sizing.liquidation_price)}</dd>
-            </div>
+            <Figure name="Leverage" value={`${s.sizing.leverage}x isolated`} />
+            <Figure name="Margin" value={`${Number(s.sizing.margin).toFixed(2)} USDT`} />
+            <Figure name="Likuidasi ≈" value={px(s.sizing.liquidation_price)} />
             {s.sizing.funding_rate != null ? (
-              <div>
-                <dt className="text-muted">Funding sekarang</dt>
-                <dd className="text-md">
-                  {(s.sizing.funding_rate * 100).toFixed(4)}%{" "}
-                  <span className="text-sm text-muted">
-                    {s.sizing.funding_rate > 0 ? "long bayar" : s.sizing.funding_rate < 0 ? "short bayar" : ""}
-                  </span>
-                </dd>
-              </div>
+              <Figure name="Funding sekarang" value={`${(s.sizing.funding_rate * 100).toFixed(4)}%`} note={s.sizing.funding_rate > 0 ? "long bayar" : s.sizing.funding_rate < 0 ? "short bayar" : undefined} />
             ) : null}
           </>
         ) : null}
-      </dl>
-      <p className="mt-3 max-w-prose text-muted">{s.explanation}</p>
+      </Figures>
+      <p className="max-w-3xl text-muted">{s.explanation}</p>
       {engine ? <EngineDetail s={s} /> : null}
       {s.sizing?.nominal_capital ? (
-        <p className="mt-2 text-xs text-faint">
-          Ukuran dihitung dari modal contoh 1.000 USDT karena modal trading belum diisi di Pengaturan › Modal & risiko.
-        </p>
+        <p className="max-w-3xl text-xs text-faint">Ukuran dihitung dari modal contoh 1.000 USDT karena modal trading belum diisi di Pengaturan › Modal & risiko.</p>
       ) : null}
-      {s.sizing?.status === "blocked" ? (
-        <p className="mt-2 text-brass">Batas risikomu akan menolak trade ini: {s.sizing.reasons.join(" ")}</p>
-      ) : null}
+      {s.sizing?.status === "blocked" ? <p className="max-w-3xl text-brass">Batas risikomu akan menolak trade ini: {s.sizing.reasons.join(" ")}</p> : null}
       {s.ai ? (
-        <p className="mt-3">
+        <p className="max-w-3xl">
           <span className="text-muted">Pendapat AI ({s.ai.model}): </span>
           <span className={s.ai.action === "BUY" && s.ai.status === "accepted" ? "text-up" : "text-brass"}>
             {s.ai.action}
             {s.ai.confidence !== null ? ` ${s.ai.confidence}/100` : ""}
           </span>
-          {s.ai.summary ? <span className="text-muted"> · {s.ai.summary}</span> : null}
+          {s.ai.summary ? <span className="text-muted">. {s.ai.summary}</span> : null}
         </p>
       ) : null}
-      <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2">
-        <Link href={journalHref(s)} className="underline decoration-faint underline-offset-4 hover:decoration-paper">
-          Saya ambil trade ini: catat di jurnal
-        </Link>
-        <button
-          type="button"
-          aria-expanded={history}
-          className="text-muted underline decoration-faint underline-offset-4 hover:text-paper"
-          onClick={() => setHistory((x) => !x)}
-        >
+      <div className="flex flex-wrap items-center gap-2">
+        <ActionLink href={journalHref(s)}>Catat di Jurnal</ActionLink>
+        <button type="button" aria-expanded={history} className="min-h-9 rounded-sm border border-rule-strong px-3 py-1.5 font-medium text-muted hover:border-paper hover:text-paper" onClick={() => setHistory((x) => !x)}>
           {history ? "Sembunyikan riwayat" : "Riwayat"}
         </button>
       </div>
@@ -327,11 +238,11 @@ function History({ list }: { list: LiveSignal[] }) {
   if (!list.length) return <Empty>Belum ada sinyal yang selesai.</Empty>;
   return (
     <div className="max-h-[32rem] overflow-auto">
-      <table className="grid-table">
+      <table className="grid-table stack">
         <thead>
           <tr>
-            <th>Sinyal</th>
             <th>Pair</th>
+            <th>Sinyal</th>
             <th>Strategi</th>
             <th>Berakhir</th>
             <th className="r">Entry</th>
@@ -345,38 +256,35 @@ function History({ list }: { list: LiveSignal[] }) {
             const res = signed(s.result_pct, "%");
             const r = signed(s.result_r, "", 2);
             return (
-              <tr
-                key={s.id}
-                className="cursor-pointer"
-                onClick={() => setOpen(open === s.id ? null : s.id)}
-                aria-expanded={open === s.id}
-              >
-                <td>{when(s.data_as_of)}</td>
+              <tr key={s.id}>
                 <td>
-                  {s.symbol}
-                  {s.market === "futures" ? (
-                    <span className={s.side === "short" ? "text-down" : "text-up"}> · {s.side}</span>
-                  ) : null}
-                  {s.source === "engine" ? <span className="text-xs text-brass"> PAPER</span> : null}
+                  <button
+                    type="button"
+                    aria-expanded={open === s.id}
+                    onClick={() => setOpen(open === s.id ? null : s.id)}
+                    className="font-medium underline decoration-faint underline-offset-4 hover:decoration-paper"
+                  >
+                    {s.symbol.replace(/USDT$/, "")}
+                  </button>
+                  {s.market === "futures" ? <span className={s.side === "short" ? "text-down" : "text-up"}> {s.side}</span> : null}
                 </td>
-                <td className="text-muted">{s.strategy_name}</td>
-                <td>
+                <td data-label="Sinyal">{when(s.data_as_of)}</td>
+                <td data-label="Strategi" className="text-muted">{s.strategy_name}</td>
+                <td data-label="Berakhir">
                   {STATE_WORDS[s.state]}
-                  {s.targets_hit.length ? (
-                    <span className="text-muted"> · {s.targets_hit.join(", ").toUpperCase()}</span>
-                  ) : null}
+                  {s.targets_hit.length ? <span className="text-muted">, {s.targets_hit.join(", ").toUpperCase()}</span> : null}
                 </td>
-                <td className="r">{px(s.entry_price)}</td>
-                <td className={`r ${res.cls}`}>{res.text}</td>
-                <td className={`r ${r.cls}`}>{r.text}</td>
-                <td>{when(s.closed_at)}</td>
+                <td data-label="Entry" className="r">{px(s.entry_price)}</td>
+                <td data-label="Hasil" className={`r ${res.cls}`}>{res.text}</td>
+                <td data-label="R" className={`r ${r.cls}`}>{r.text}</td>
+                <td data-label="Ditutup">{when(s.closed_at)}</td>
               </tr>
             );
           })}
         </tbody>
       </table>
       {open !== null ? (
-        <div className="mt-3 border-l-2 border-rule-strong pl-4">
+        <div className="border-t border-rule px-4 py-3 md:px-5">
           <Events id={open} />
         </div>
       ) : null}
@@ -389,7 +297,6 @@ export function SignalsView() {
   const signals = useApi<SignalList>("signals?limit=200", 15_000);
   const live = useApi<LiveStrategiesResponse>("live/strategies", 30_000);
   const decisions = useApi<DecisionList>("decisions", 30_000);
-  const [old, setOld] = useState(false);
   const d = decisions.data;
   const engineOn = d?.enabled ?? false;
   const list = signals.data?.signals ?? [];
@@ -403,31 +310,32 @@ export function SignalsView() {
   const oldOpen = running(engine).length;
 
   return (
-    <div className="space-y-10">
-      <PageHeader title="Sinyal">{live.data ? <EngineStatus engine={live.data.engine} /> : null}</PageHeader>
+    <div className="space-y-5">
+      <PageHeader title="Sinyal" lead="Trade PAPER dari mode yang lolos uji histori. Sinyal artinya semua aturan terpenuhi di candle yang sudah tutup, bukan ramalan.">
+        <span className="text-xs">{live.data ? <EngineStatus engine={live.data.engine} /> : null}</span>
+      </PageHeader>
       <PaperModes />
       {d && !engineOn ? (
-        <p className="border-l-2 border-rule-strong py-1 pl-4 text-muted">
-          Mesin keputusan belum dinyalakan. Set <code>DECISION_ENGINE_ENABLED=true</code> di <code>.env</code> backend, lalu restart worker dan API.
-        </p>
+        <Notice>
+          <p>
+            Mesin keputusan belum dinyalakan. Set <code>DECISION_ENGINE_ENABLED=true</code> di <code>.env</code> backend, lalu restart worker dan API.
+          </p>
+        </Notice>
       ) : null}
       {decisions.error ? <ErrorNote message={decisions.error} /> : null}
       {signals.error ? <ErrorNote message={signals.error} /> : null}
 
       {watching.length || open.length || !engineOn ? (
-        <section aria-labelledby="open-heading" className="space-y-5">
-          <h2 id="open-heading" className="heading border-b border-rule pb-2">
-            Strategi yang kamu pantau {open.length ? <span className="text-muted">{open.length}</span> : null}
-          </h2>
+        <Panel title={`Strategi yang kamu pantau${open.length ? ` (${open.length})` : ""}`} rows={open.length > 0} aside={<Link href="/strategy-lab" className={`text-xs ${inlineLink}`}>Atur strategi</Link>}>
           {signals.loading && !signals.data ? <Loading /> : null}
           {signals.data && !open.length ? (
             <Empty>
               {watching.length ? (
-                <>Memantau {watching.map((s) => s.name).join(", ")} di setiap candle yang tutup. Belum ada yang memenuhi syarat.</>
+                <>Memantau {watching.map((s) => s.name).join(", ")}. Belum ada yang memenuhi syarat.</>
               ) : (
                 <>
                   Belum ada strategi yang dinyalakan.{" "}
-                  <Link href="/strategy-lab" className="text-paper underline decoration-faint underline-offset-4">
+                  <Link href="/strategy-lab" className={inlineLink}>
                     Pilih di Riset › Strategi
                   </Link>
                   .
@@ -435,70 +343,38 @@ export function SignalsView() {
               )}
             </Empty>
           ) : null}
-          <div className="space-y-8">
-            {open.map((s) => (
-              <OpenSignal key={s.id} s={s} />
-            ))}
-          </div>
-        </section>
+          {open.map((s) => (
+            <OpenSignal key={s.id} s={s} />
+          ))}
+        </Panel>
       ) : null}
       {ended(strategies).length ? (
-        <section aria-labelledby="history-heading" className="space-y-3">
-          <h2 id="history-heading" className="heading border-b border-rule pb-2">
-            Riwayat strategi yang kamu pantau
-          </h2>
+        <Panel title="Riwayat strategi yang kamu pantau" flush>
           <History list={ended(strategies)} />
-        </section>
+        </Panel>
       ) : null}
 
       {d && engineOn ? (
-        <section aria-labelledby="old-heading" className="border-t border-rule pt-4">
-          <h2 id="old-heading">
-            <button
-              type="button"
-              aria-expanded={old}
-              onClick={() => setOld((x) => !x)}
-              className="text-muted underline decoration-faint underline-offset-4 hover:text-paper"
-            >
-              {old ? "Sembunyikan mesin lama (v1.0)" : `Lihat mesin lama (v1.0)${oldOpen ? `, ${oldOpen} sinyal berjalan` : ""}`}
-            </button>
-          </h2>
-          {old ? (
-            <div className="mt-5 space-y-8">
-              <p className="max-w-prose text-muted">
-                Di uji histori mesin ini <span className="text-paper">belum untung setelah biaya</span>, jadi jangan diikuti. Sinyalnya masih dicatat untuk laporan di{" "}
-                <Link href="/performance?view=sinyal" className="text-paper underline decoration-faint underline-offset-4">
-                  Riset › Performa
-                </Link>{" "}
-                dan tidak dikirim ke Telegram.
-              </p>
-              <EngineNote d={d} />
-              {oldOpen ? (
-                <div className="space-y-8">
-                  {running(engine).map((s) => (
-                    <OpenSignal key={s.id} s={s} />
-                  ))}
-                </div>
-              ) : (
-                <Empty>Belum ada setup yang lolos semua syarat mesin ini.</Empty>
-              )}
-              <Pairs data={d} />
-              <section aria-labelledby="old-history-heading" className="space-y-3">
-                <h3 id="old-history-heading" className="heading border-b border-rule pb-2">
-                  Riwayat sinyal mesin lama
-                </h3>
-                <History list={ended(engine)} />
-              </section>
-            </div>
-          ) : null}
-        </section>
+        <More label={`Mesin lama v1.0${oldOpen ? ` (${oldOpen} sinyal berjalan)` : ""}`}>
+          <Notice>
+            <p>
+              Di uji histori mesin ini belum untung setelah biaya, jadi jangan diikuti. Sinyalnya cuma dicatat untuk laporan di{" "}
+              <Link href="/performance?view=sinyal" className={inlineLink}>
+                Riset › Performa
+              </Link>
+              .
+            </p>
+          </Notice>
+          <EngineNote d={d} />
+          <Panel title="Sinyal berjalan" rows={oldOpen > 0}>
+            {oldOpen ? running(engine).map((s) => <OpenSignal key={s.id} s={s} />) : <Empty>Belum ada setup yang lolos semua syarat mesin ini.</Empty>}
+          </Panel>
+          <Pairs data={d} />
+          <Panel title="Riwayat sinyal" flush={ended(engine).length > 0}>
+            <History list={ended(engine)} />
+          </Panel>
+        </More>
       ) : null}
-      <p className="max-w-prose text-xs text-faint">
-        Sinyal artinya semua aturan terpenuhi di candle yang sudah tutup, bukan ramalan. Valtrixo tidak memasang order: trade-nya kamu yang eksekusi di Binance.{" "}
-        <Link href="/strategy-lab" className="underline decoration-faint underline-offset-4 hover:text-paper">
-          Atur strategi yang dipantau
-        </Link>
-      </p>
     </div>
   );
 }

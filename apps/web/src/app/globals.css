@@ -2,32 +2,35 @@
 
 /*
   Valtrixo terminal tokens.
-  Graphite base, warm paper text, brass for attention (stale data, focus), teal/brick only where a
-  direction or a health state is being communicated.
+  Three surfaces: the desk (ground), the sheets on it (panel) and what stands out on a sheet (raised). What belongs
+  together lies on one sheet, so nothing has to be told apart by a hairline alone. Warm paper text, brass for
+  attention, teal and brick only for a direction or a state. Every text colour has at least 4.5:1 on all three.
 */
 @theme {
-  --color-ground: #15171a;
-  --color-panel: #1c1f23;
-  --color-raised: #23272c;
-  --color-rule: #2a2e34;
-  --color-rule-strong: #3a3f46;
-  --color-paper: #e6e3dc;
-  --color-muted: #8e9299;
-  --color-faint: #5f646b;
-  --color-brass: #c9a04a;
-  --color-up: #4dae8c;
-  --color-down: #d46a64;
+  --color-ground: #0f1114;
+  --color-panel: #191c21;
+  --color-raised: #23272e;
+  --color-rule: #333942;
+  --color-rule-strong: #4c545f;
+  --color-paper: #ecebe6;
+  --color-muted: #b0b6bf;
+  --color-faint: #8d949f;
+  --color-brass: #deb45c;
+  --color-up: #58c79f;
+  --color-down: #ee8a80;
 
   --font-sans: "Archivo Variable", "Archivo", ui-sans-serif, system-ui, sans-serif;
 
-  /* Type scale (1.2 minor third from 14px). */
-  --text-xs: 0.729rem;
-  --text-sm: 0.875rem;
-  --text-base: 0.875rem;
-  --text-md: 1.05rem;
-  --text-lg: 1.26rem;
-  --text-xl: 1.512rem;
-  --text-2xl: 1.814rem;
+  --text-xs: 0.8125rem;
+  --text-sm: 0.9375rem;
+  --text-base: 0.9375rem;
+  --text-md: 1.0625rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.5rem;
+  --text-2xl: 1.875rem;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
 }
 
 html {
@@ -37,38 +40,44 @@ html {
   color: var(--color-paper);
   font-family: var(--font-sans);
   font-size: 16px;
-  font-stretch: 96%;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 
 body {
   font-size: var(--text-sm);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 /* Page titles: wide setting carries the identity. */
 .title {
-  font-size: var(--text-2xl);
-  font-weight: 620;
-  font-stretch: 116%;
+  font-size: var(--text-xl);
+  font-weight: 640;
+  font-stretch: 114%;
   letter-spacing: -0.01em;
-  line-height: 1.1;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+@media (min-width: 48rem) {
+  .title {
+    font-size: var(--text-2xl);
+  }
 }
 
 .heading {
   font-size: var(--text-md);
-  font-weight: 600;
-  font-stretch: 108%;
+  font-weight: 620;
+  font-stretch: 106%;
+  line-height: 1.35;
 }
 
 .num {
   font-variant-numeric: tabular-nums lining-nums;
-  font-stretch: 86%;
+  font-stretch: 94%;
 }
 
 .dense {
-  font-stretch: 86%;
+  font-stretch: 92%;
 }
 
 :focus-visible {
@@ -80,7 +89,88 @@ body {
   background: color-mix(in srgb, var(--color-brass) 35%, transparent);
 }
 
-/* Data tables: hairlines, no zebra, right-aligned figures. */
+code {
+  border-radius: 3px;
+  background: var(--color-raised);
+  padding: 0.1em 0.35em;
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+
+/* A sheet: title strip on top, then its content. Sheets never lie on sheets. */
+.panel {
+  overflow: hidden;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-md);
+  background: var(--color-panel);
+}
+.panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  min-height: 3rem;
+  border-bottom: 1px solid var(--color-rule);
+  background: var(--color-raised);
+  padding: 0.5rem 1rem;
+}
+.panel-body {
+  padding: 1rem;
+}
+.panel-rows > * {
+  padding: 1rem;
+}
+.panel-rows > * + * {
+  border-top: 1px solid var(--color-rule);
+}
+@media (min-width: 48rem) {
+  .panel-head {
+    padding-inline: 1.25rem;
+  }
+  .panel-body,
+  .panel-rows > * {
+    padding: 1.25rem;
+  }
+}
+
+/* A sheet made for a table brings no padding of its own, so what stands in for the table does. */
+.panel > .state {
+  padding: 1rem;
+}
+.panel > .state-note {
+  margin: 1rem;
+}
+@media (min-width: 48rem) {
+  .panel > .state {
+    padding: 1.25rem;
+  }
+}
+
+/* Figures next to each other, each behind its own rule. */
+.figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+  gap: 1rem 1.25rem;
+}
+.figures > * {
+  border-left: 2px solid var(--color-rule);
+  padding-left: 0.75rem;
+}
+
+/* A label on the price line: a phone needs more room between them than a wide screen. */
+.rung {
+  left: var(--at);
+  transform: translateX(var(--shift));
+}
+@media (min-width: 40rem) {
+  .rung {
+    left: var(--at-wide);
+    transform: translateX(var(--shift-wide));
+  }
+}
+
+/* Data tables: a strip for the column names, one rule per row, right-aligned figures. */
 .grid-table {
   width: 100%;
   border-collapse: collapse;
@@ -88,23 +178,26 @@ body {
 
 .grid-table th {
   text-align: left;
-  font-weight: 500;
+  font-weight: 560;
   color: var(--color-muted);
   font-size: var(--text-xs);
-  font-stretch: 92%;
-  padding: 0.45rem 0.6rem;
+  padding: 0.55rem 0.75rem;
   border-bottom: 1px solid var(--color-rule-strong);
   white-space: nowrap;
   position: sticky;
   top: 0;
-  background: var(--color-ground);
+  background: var(--color-panel);
   z-index: 1;
 }
 
 .grid-table td {
-  padding: 0.38rem 0.6rem;
+  padding: 0.6rem 0.75rem;
   border-bottom: 1px solid var(--color-rule);
   white-space: nowrap;
+}
+
+.grid-table tbody tr:last-child td {
+  border-bottom: 0;
 }
 
 .grid-table th.r,
@@ -113,7 +206,26 @@ body {
 }
 
 .grid-table tbody tr:hover td {
-  background: var(--color-panel);
+  background: var(--color-raised);
+}
+
+.grid-table th:first-child,
+.grid-table td:first-child {
+  padding-left: 1rem;
+}
+.grid-table th:last-child,
+.grid-table td:last-child {
+  padding-right: 1rem;
+}
+@media (min-width: 48rem) {
+  .grid-table th:first-child,
+  .grid-table td:first-child {
+    padding-left: 1.25rem;
+  }
+  .grid-table th:last-child,
+  .grid-table td:last-child {
+    padding-right: 1.25rem;
+  }
 }
 
 .grid-table button.sort {
@@ -123,6 +235,81 @@ body {
 
 .grid-table button.sort[aria-pressed="true"] {
   color: var(--color-paper);
+}
+
+/* A long list stays a table on a phone, with only the columns that matter there. */
+@media (max-width: 39.99rem) {
+  .grid-table.slim .desk {
+    display: none;
+  }
+}
+
+/* On a phone a wide table becomes one block per row: the first cell is its title, the others stand in two columns,
+   each under its name. A cell with nothing to say (data-dash) or only wanted on a wide screen (desk) is
+   left out. */
+@media (max-width: 39.99rem) {
+  .grid-table.stack thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .grid-table.stack,
+  .grid-table.stack tbody {
+    display: block;
+  }
+  .grid-table.stack tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.6rem 1rem;
+    border-bottom: 1px solid var(--color-rule);
+    padding: 0.9rem 1rem;
+  }
+  .grid-table.stack tr:last-child {
+    border-bottom: 0;
+  }
+  .grid-table.stack td {
+    display: block;
+    min-width: 0;
+    max-width: none;
+    border: 0;
+    padding: 0;
+    text-align: left;
+    white-space: normal;
+  }
+  .grid-table.stack td::before {
+    display: block;
+    content: attr(data-label);
+    color: var(--color-faint);
+    font-size: var(--text-xs);
+    font-weight: 400;
+  }
+  .grid-table.stack td:first-child {
+    grid-column: 1 / -1;
+    font-size: var(--text-md);
+  }
+  .grid-table.stack th[scope="rowgroup"] {
+    grid-column: 1 / -1;
+    margin: -0.9rem -1rem;
+    border: 0;
+  }
+  .grid-table.stack td.desk {
+    display: none;
+  }
+  .grid-table.stack td[colspan],
+  .grid-table.stack td.wide {
+    grid-column: 1 / -1;
+  }
+  .grid-table.stack td:first-child::before,
+  .grid-table.stack td:not([data-label])::before,
+  .grid-table.stack td:empty,
+  .grid-table.stack td[data-dash="true"] {
+    display: none;
+  }
+  .grid-table.stack tbody tr:hover td {
+    background: transparent;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

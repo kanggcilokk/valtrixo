@@ -5,11 +5,13 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 
 import { CandleChart, toBar, type ChartBar } from "@/components/CandleChart";
+import { selectClass } from "@/components/Form";
 import { useLiveData } from "@/components/LiveData";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorNote, Loading } from "@/components/States";
+import { Figure, Figures, inlineLink, Panel, Segments } from "@/components/ui";
 import { HORIZON_LABEL, cone, halfWidth, signedPct } from "@/lib/forecast";
-import { bps, compactNumber, decimalsOf, direction, percent, price, utcTime } from "@/lib/format";
+import { bps, compactNumber, decimalsOf, direction, percent, price, when } from "@/lib/format";
 import {
   type Asset,
   type CandleRow,
@@ -35,14 +37,24 @@ const DIRECTION = { BULLISH: "naik", BEARISH: "turun", NEUTRAL: "netral" } as co
 function ForecastPanel({ symbol, forecasts, shown, onShow }: { symbol: string; forecasts: HorizonForecast[]; shown: boolean; onShow: (v: boolean) => void }) {
   const edge = forecasts.some((f) => f.edge && f.direction);
   return (
-    <div className="border-t border-rule pt-4">
-      <h2 className="heading pb-2">Forecast</h2>
-      <dl className="space-y-2">
+    <Panel
+      title="Rentang wajar"
+      flush
+      help={
+        <p>
+          Harga diperkirakan tetap di dalam rentang sekitar 8 dari 10 kali.{edge ? "" : " Arah naik atau turun belum terbukti, jadi tidak ditampilkan."}{" "}
+          <Link href={`/forecast?symbol=${symbol}`} className={inlineLink}>
+            Rincian
+          </Link>
+        </p>
+      }
+    >
+      <dl className="divide-y divide-rule">
         {forecasts.map((f) => (
-          <div key={f.horizon} className={`flex justify-between gap-3 ${f.expired ? "opacity-60" : ""}`}>
+          <div key={f.horizon} className={`flex justify-between gap-3 px-4 py-2 md:px-5 ${f.expired ? "opacity-60" : ""}`}>
             <dt className="text-muted">{HORIZON_LABEL[f.horizon]}</dt>
             <dd className="num text-right">
-              {halfWidth(f.lower_pct, f.upper_pct)}
+              <span className="font-medium">{halfWidth(f.lower_pct, f.upper_pct)}</span>
               <span className="block text-xs text-faint">{f.expired ? "kedaluwarsa" : `${price(f.lower_price)} – ${price(f.upper_price)}`}</span>
               {f.edge && f.direction ? (
                 <span className="block text-xs">
@@ -53,17 +65,11 @@ function ForecastPanel({ symbol, forecasts, shown, onShow }: { symbol: string; f
           </div>
         ))}
       </dl>
-      <label className="mt-3 flex items-center gap-2">
+      <label className="flex cursor-pointer items-center gap-2 border-t border-rule px-4 py-3 md:px-5">
         <input type="checkbox" checked={shown} onChange={(e) => onShow(e.target.checked)} />
         <span>Gambar di chart</span>
       </label>
-      <p className="mt-3 text-xs text-faint">
-        Harga diperkirakan tetap di dalam rentang sekitar 8 dari 10 kali.{edge ? "" : " Arah belum terbukti, jadi tidak ditampilkan."}{" "}
-        <Link href={`/forecast?symbol=${symbol}`} className="underline underline-offset-4 hover:text-paper">
-          Detail
-        </Link>
-      </p>
-    </div>
+    </Panel>
   );
 }
 
@@ -131,52 +137,48 @@ export function AnalysisView() {
   const dir = direction(ticker?.price_change_pct_24h);
 
   return (
-    <div>
+    <div className="space-y-5">
       <PageHeader title={symbol.replace(/USDT$/, "/USDT")}>
-        <span className={stream === "live" ? "text-up" : undefined}>{STREAM_TEXT[stream]}</span>
-      </PageHeader>
-
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-3 pb-4">
-        <label className="flex items-center gap-3">
-          <span className="text-muted">Koin</span>
-          <select
-            value={symbol}
-            onChange={(e) => select({ symbol: e.target.value })}
-            className="rounded-sm border border-rule-strong bg-panel px-2 py-1.5 text-paper"
-          >
-            {!asset ? <option value={symbol}>{symbol}</option> : null}
-            {(assets.data ?? []).map((a) => (
-              <option key={a.symbol} value={a.symbol}>
-                {a.symbol}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div role="radiogroup" aria-label="Timeframe" className="flex border border-rule-strong">
-          {timeframes.map((t) => (
-            <button
-              key={t}
-              type="button"
-              role="radio"
-              aria-checked={t === tf}
-              onClick={() => select({ tf: t })}
-              className={`num px-2.5 py-1.5 ${t === tf ? "bg-paper text-ground" : "text-muted hover:text-paper"}`}
-            >
-              {t}
-            </button>
+        <span className={`text-xs ${stream === "live" ? "text-up" : ""}`}>{STREAM_TEXT[stream]}</span>
+        <select aria-label="Koin" value={symbol} onChange={(e) => select({ symbol: e.target.value })} className={selectClass}>
+          {!asset ? <option value={symbol}>{symbol}</option> : null}
+          {(assets.data ?? []).map((a) => (
+            <option key={a.symbol} value={a.symbol}>
+              {a.symbol}
+            </option>
           ))}
-        </div>
-      </div>
+        </select>
+        <Segments label="Timeframe" options={timeframes.map((t) => [t, t] as const)} value={tf} onChange={(t) => select({ tf: t })} />
+      </PageHeader>
 
       {rest.error && !restData ? <ErrorNote message={rest.error} /> : null}
 
-      <div className="grid gap-8 xl:grid-cols-[1fr_17rem]">
-        <div className="min-w-0 self-start border border-rule">
+      <Panel>
+        <Figures>
+          <Figure name="Harga terakhir" value={<span className="text-lg">{price(ticker?.last_price)}</span>} />
+          <Figure name="Perubahan 24 jam" value={percent(ticker?.price_change_pct_24h)} tone={dir === "up" ? "text-up" : dir === "down" ? "text-down" : ""} />
+          <Figure
+            name="Rentang 24 jam"
+            value={
+              <>
+                {price(ticker?.low_24h)} – {price(ticker?.high_24h)}
+              </>
+            }
+          />
+          <Figure name="Volume 24 jam" value={`${compactNumber(ticker?.quote_volume_24h)} USDT`} />
+          <Figure name="Spread" value={bps(ticker?.spread_bps)} />
+        </Figures>
+      </Panel>
+
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_19rem]">
+        <div className="panel min-w-0">
           {restData || bars.length ? (
             bars.length ? (
               <CandleChart bars={bars} precision={precision} resetKey={`${key}|${restData ? 1 : 0}`} cone={ahead} />
             ) : (
-              <p className="p-6 text-muted">Belum ada candle {tf} yang tersimpan untuk {symbol}.</p>
+              <p className="p-6 text-muted">
+                Belum ada candle {tf} yang tersimpan untuk {symbol}.
+              </p>
             )
           ) : (
             <div className="p-6">
@@ -185,69 +187,28 @@ export function AnalysisView() {
           )}
         </div>
 
-        <aside className="space-y-8">
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-3 xl:grid-cols-1">
-            <div>
-              <dt className="text-muted">Harga terakhir</dt>
-              <dd className="num text-lg">{price(ticker?.last_price)}</dd>
-            </div>
-            <div>
-              <dt className="text-muted">Perubahan 24 jam</dt>
-              <dd className={`num ${dir === "up" ? "text-up" : dir === "down" ? "text-down" : ""}`}>
-                {percent(ticker?.price_change_pct_24h)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted">Rentang 24 jam</dt>
-              <dd className="num">
-                {price(ticker?.low_24h)} – {price(ticker?.high_24h)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted">Volume 24 jam</dt>
-              <dd className="num">{compactNumber(ticker?.quote_volume_24h)} USDT</dd>
-            </div>
-            <div>
-              <dt className="text-muted">Spread</dt>
-              <dd className="num">{bps(ticker?.spread_bps)}</dd>
-            </div>
-          </dl>
-
+        <div className="space-y-5">
           {ranges.length ? <ForecastPanel symbol={symbol} forecasts={ranges} shown={showCone} onShow={setShowCone} /> : null}
-
-          <div className="border-t border-rule pt-4">
-            <h2 className="heading pb-2">Data {tf}</h2>
+          <Panel title={`Data ${tf}`}>
             <dl className="space-y-2">
               <div className="flex justify-between gap-3">
                 <dt className="text-muted">Kesegaran</dt>
-                <dd className={restData?.data_status === "ok" ? "" : "text-brass"}>
-                  {restData ? (FRESH[restData.data_status] ?? restData.data_status) : "—"}
-                </dd>
+                <dd className={restData?.data_status === "ok" ? "" : "text-brass"}>{restData ? (FRESH[restData.data_status] ?? restData.data_status) : "—"}</dd>
               </div>
               <div className="flex justify-between gap-3">
-                <dt className="text-muted">Candle tutup terakhir</dt>
-                <dd className="num">{utcTime(lastCandle?.open_time)}</dd>
+                <dt className="text-muted">Candle terakhir</dt>
+                <dd className="num">{when(lastCandle?.open_time)}</dd>
               </div>
               <div className="flex justify-between gap-3">
                 <dt className="text-muted">Sumber</dt>
-                <dd>{lastCandle ? (lastCandle.source === "aggregated" ? "dari candle 1m, menunggu cek" : "kline Binance") : "—"}</dd>
+                <dd className="text-right">{lastCandle ? (lastCandle.source === "aggregated" ? "candle 1m, menunggu cek" : "kline Binance") : "—"}</dd>
               </div>
             </dl>
             {forming?.is_partial ? (
-              <p className="mt-3 text-xs text-brass">
-                Candle yang sedang berjalan kehilangan beberapa menit awal; ditampilkan pudar dan tidak pernah dipakai untuk sinyal.
-              </p>
+              <p className="text-xs text-brass">Candle yang sedang berjalan kehilangan beberapa menit awal. Ditampilkan pudar dan tidak pernah dipakai untuk sinyal.</p>
             ) : null}
-          </div>
-
-          <p className="border-t border-rule pt-4 text-muted">
-            Sinyal strategi untuk pair ini, lengkap dengan riwayatnya, ada di{" "}
-            <Link href="/signals" className="underline decoration-faint underline-offset-4 hover:decoration-paper">
-              Trading › Sinyal
-            </Link>
-            .
-          </p>
-        </aside>
+          </Panel>
+        </div>
       </div>
     </div>
   );

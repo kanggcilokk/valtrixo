@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 
-import { Message } from "@/components/Form";
+import { Message, Search } from "@/components/Form";
+import { Figure, Figures, Panel } from "@/components/ui";
 import { Empty, ErrorNote, Loading } from "@/components/States";
 import { ago, avgPrice, bps, compactNumber, direction, percent, secondsSince, when } from "@/lib/format";
 import type { CandleState, FuturesContract, FuturesUniverse } from "@/lib/types";
@@ -13,6 +14,8 @@ const CELL: Record<CandleState, string> = { ok: "bg-up/80", stale: "bg-brass", m
 const STATE_TEXT: Record<CandleState, string> = { ok: "terbaru", stale: "telat", missing: "belum ada" };
 
 type SortKey = "rank" | "symbol" | "change" | "volume" | "funding" | "basis" | "oi";
+/** The columns a phone has room for. */
+const ON_PHONE = new Set<SortKey>(["symbol", "change", "funding"]);
 
 function sortValue(c: FuturesContract, key: SortKey): number | string {
   switch (key) {
@@ -62,7 +65,7 @@ export function FuturesView() {
   }, [data.data, query, sort]);
 
   const header = (key: SortKey, label: string, right = false, title?: string) => (
-    <th className={right ? "r" : undefined} title={title} aria-sort={sort.key === key ? (sort.desc ? "descending" : "ascending") : "none"}>
+    <th className={`${right ? "r" : ""} ${ON_PHONE.has(key) ? "" : "desk"}`} title={title} aria-sort={sort.key === key ? (sort.desc ? "descending" : "ascending") : "none"}>
       <button
         type="button"
         className="sort hover:text-paper"
@@ -77,76 +80,57 @@ export function FuturesView() {
 
   const st = data.data?.status;
   return (
-    <div>
+    <>
       {data.error ? <ErrorNote message={data.error} /> : null}
       {data.loading && !data.data ? <Loading label="Memuat data futures" /> : null}
-      {st ? (
-        <div className="space-y-3 pb-5">
-          <p className="text-muted">
-            {st.universe_size ? (
-              <>
-                <span className={st.stale.length ? "text-brass" : "text-paper"}>
-                  {st.fresh} dari {st.universe_size} kontrak datanya terbaru
-                </span>
-                {" · metrik "}
-                {st.metrics_at ? ago(secondsSince(st.metrics_at, now)) : "belum ada"}
-                {" · universe diperbarui "}
-                {st.universe_updated_at ? ago(secondsSince(st.universe_updated_at, now)) : "belum pernah"}
-              </>
-            ) : (
-              "Universe futures belum ada."
-            )}
+      {st && !st.enabled ? <Message tone="warn">Data futures dimatikan (FUTURES_ENABLED=false). Sinyal futures menunggu sampai dinyalakan lagi.</Message> : null}
+      {st?.last_error ? (
+        <Message tone="warn">
+          Binance Futures: {st.last_error}
+          {st.paused_until ? ` Dicoba lagi ${when(st.paused_until)}.` : ""}
+        </Message>
+      ) : null}
+      {st?.universe_size ? (
+        <Panel title="Kondisi data futures">
+          <Figures>
+            <Figure name="Kontrak datanya terbaru" value={`${st.fresh} dari ${st.universe_size}`} tone={st.stale.length ? "text-brass" : ""} />
+            <Figure name="Funding dan open interest" value={st.metrics_at ? ago(secondsSince(st.metrics_at, now)) : "belum ada"} />
+            <Figure name="Daftar kontrak diperbarui" value={st.universe_updated_at ? ago(secondsSince(st.universe_updated_at, now)) : "belum pernah"} />
+            {st.pending_fetches > 0 ? <Figure name="Histori candle diunduh" value={`${st.pending_fetches} tersisa`} /> : null}
+          </Figures>
+        </Panel>
+      ) : null}
+      <Panel
+        title="Semua kontrak"
+        flush={rows.length > 0}
+        aside={<Search label="Cari kontrak" value={query} onChange={setQuery} />}
+        help={
+          <p>
+            Kontrak perpetual USDT-M, dipilih dari volume futures sendiri, terpisah dari Spot. Funding positif berarti long membayar short. Sinyal futures hanya memakai candle
+            dan metrik di sini.
           </p>
-          {!st.enabled ? (
-            <Message tone="warn">Data futures dimatikan (FUTURES_ENABLED=false). Sinyal futures menunggu sampai dinyalakan lagi.</Message>
-          ) : null}
-          {st.last_error ? (
-            <Message tone="warn">
-              Binance Futures: {st.last_error}
-              {st.paused_until ? ` Dicoba lagi ${when(st.paused_until)}.` : ""}
-            </Message>
-          ) : null}
-          {st.pending_fetches > 0 ? (
-            <p className="text-xs text-faint">Mengunduh histori candle: {st.pending_fetches} permintaan tersisa.</p>
-          ) : null}
-        </div>
-      ) : null}
-
-      <div className="flex flex-wrap items-center gap-4 pb-4">
-        <label className="flex items-center gap-3">
-          <span className="text-muted">Cari kontrak</span>
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="BTC, SOL…"
-            className="w-52 rounded-sm border border-rule-strong bg-panel px-2.5 py-1.5 text-paper placeholder:text-faint"
-          />
-        </label>
-      </div>
-
+        }
+      >
       {data.data && data.data.contracts.length === 0 ? (
-        <Empty>
-          Belum ada data futures. Setelah worker jalan, universe futures terisi dalam sekitar satu menit dan histori candle diunduh
-          bertahap.
-        </Empty>
+        <Empty>Belum ada data futures. Setelah worker jalan, daftar kontrak terisi dalam sekitar satu menit dan histori candle diunduh bertahap.</Empty>
       ) : null}
+      {data.data?.contracts.length && !rows.length ? <Empty>Tidak ada kontrak yang cocok dengan &quot;{query}&quot;.</Empty> : null}
 
       {rows.length > 0 ? (
         <div className="overflow-x-auto">
-          <table className="grid-table">
+          <table className="grid-table slim">
             <thead>
               <tr>
-                {header("rank", "#", true)}
                 {header("symbol", "Kontrak")}
+                {header("rank", "#", true)}
                 <th className="r">Mark</th>
                 {header("change", "24 jam", true)}
                 {header("volume", "Volume (USDT)", true)}
                 {header("funding", "Funding", true, "Funding terakhir per settlement; positif = long membayar")}
                 {header("basis", "Basis", true, "Selisih mark terhadap index (bps)")}
                 {header("oi", "Open interest", true, "Dalam USDT")}
-                <th className="r">Spread</th>
-                <th>Candle</th>
+                <th className="desk r">Spread</th>
+                <th className="desk">Candle</th>
               </tr>
             </thead>
             <tbody>
@@ -155,23 +139,24 @@ export function FuturesView() {
                 const f = funding(c.funding_rate);
                 return (
                   <tr key={c.symbol}>
-                    <td className="r num text-muted">{c.rank ?? "—"}</td>
                     <td>
-                      <span className="font-medium">{c.symbol.replace(/USDT$/, "")}</span>
-                      <span className="text-faint">/USDT perp</span>
+                      <span className="font-semibold">{c.symbol.replace(/USDT$/, "")}</span>
+                    </td>
+                    <td className="desk r num text-muted">
+                      {c.rank ?? "—"}
                     </td>
                     <td className="r num">{avgPrice(c.mark_price ?? c.last_price)}</td>
-                    <td className={`r num ${dir === "up" ? "text-up" : dir === "down" ? "text-down" : "text-muted"}`}>
+                    <td className={`r num font-medium ${dir === "up" ? "text-up" : dir === "down" ? "text-down" : "text-muted"}`}>
                       {percent(c.price_change_pct)}
                     </td>
-                    <td className="r num">{compactNumber(c.quote_volume_24h)}</td>
+                    <td className="desk r num">{compactNumber(c.quote_volume_24h)}</td>
                     <td className={`r num ${f.tone}`} title={f.title}>
                       {f.text}
                     </td>
-                    <td className="r num text-muted">{c.basis_bps != null ? `${Number(c.basis_bps).toFixed(1)} bps` : "—"}</td>
-                    <td className="r num">{compactNumber(c.open_interest_usdt)}</td>
-                    <td className="r num text-muted">{bps(c.spread_bps)}</td>
-                    <td>
+                    <td className="desk r num text-muted">{c.basis_bps != null ? `${Number(c.basis_bps).toFixed(1)} bps` : "—"}</td>
+                    <td className="desk r num">{compactNumber(c.open_interest_usdt)}</td>
+                    <td className="desk r num text-muted">{bps(c.spread_bps)}</td>
+                    <td className="desk">
                       <span className="flex gap-[3px]" aria-label={TFS.map((tf) => `${tf} ${STATE_TEXT[c.candles[tf] ?? "missing"]}`).join(", ")}>
                         {TFS.map((tf) => (
                           <span
@@ -189,10 +174,7 @@ export function FuturesView() {
           </table>
         </div>
       ) : null}
-      <p className="mt-3 text-xs text-faint">
-        Kontrak perpetual USDT-M, dipilih dari volume 24 jam futures sendiri, terpisah dari Spot. Sinyal futures hanya memakai candle dan metrik di
-        sini.
-      </p>
-    </div>
+      </Panel>
+    </>
   );
 }

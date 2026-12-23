@@ -3,17 +3,18 @@
 import { useState } from "react";
 
 import { Button, Field, Message } from "@/components/Form";
+import { Segments } from "@/components/ui";
 import { choices, signalLine } from "@/lib/follow";
 import { usdt } from "@/lib/format";
 import { apiSend } from "@/lib/send";
 import type { Linkable, PortfolioKind, PortfolioTransaction } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 
-const KINDS: { value: PortfolioKind; label: string; hint: string }[] = [
-  { value: "BUY", label: "BUY", hint: "Beli koin pakai USDT" },
-  { value: "SELL", label: "SELL", hint: "Jual koin ke USDT" },
-  { value: "DEPOSIT", label: "Deposit USDT", hint: "USDT masuk ke akun" },
-  { value: "WITHDRAW", label: "Withdraw USDT", hint: "USDT keluar dari akun" },
+const KINDS: readonly (readonly [PortfolioKind, string])[] = [
+  ["BUY", "BUY"],
+  ["SELL", "SELL"],
+  ["DEPOSIT", "Deposit"],
+  ["WITHDRAW", "Withdraw"],
 ];
 
 type FeeChoice = "USDT" | "COIN" | "BNB" | "OTHER";
@@ -162,29 +163,43 @@ export function TransactionForm({
 
   return (
     <form
-      className="border-b border-rule pb-8"
+      className="panel"
       onSubmit={(e) => {
         e.preventDefault();
         void save();
       }}
     >
-      <h2 className="heading pb-4">{editing ? `Edit transaksi #${editing.id}` : "Catat transaksi"}</h2>
-      <div role="radiogroup" aria-label="Jenis transaksi" className="mb-5 flex flex-wrap border border-rule-strong sm:w-fit">
-        {KINDS.map((k) => (
-          <button
-            key={k.value}
-            type="button"
-            role="radio"
-            aria-checked={d.kind === k.value}
-            title={k.hint}
-            onClick={() => setD((prev) => ({ ...prev, kind: k.value }))}
-            className={`flex-1 px-3 py-1.5 sm:flex-none ${d.kind === k.value ? "bg-paper text-ground" : "text-muted hover:text-paper"}`}
-          >
-            {k.label}
-          </button>
-        ))}
+      <div className="panel-head">
+        <h2 className="heading">{editing ? `Edit transaksi #${editing.id}` : "Catat transaksi"}</h2>
+        <Segments label="Jenis transaksi" options={KINDS} value={d.kind} onChange={(kind) => setD((prev) => ({ ...prev, kind }))} />
       </div>
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="panel-body">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        {signals.length || kept ? (
+          <label className="block col-span-2 lg:col-span-4">
+            <span className="block text-muted">{d.kind === "BUY" ? "Beli karena sinyal?" : "Jual posisi yang mana?"}</span>
+            <select
+              value={link === null ? "" : String(link)}
+              onChange={set("signal")}
+              className="mt-1 w-full rounded-sm border border-rule-strong bg-ground px-3 py-2 text-paper"
+            >
+              <option value="">{d.kind === "BUY" ? "Bukan dari sinyal" : "Otomatis: yang bukan dari sinyal dulu"}</option>
+              {kept ? <option value={String(same)}>Sinyal yang dicatat sebelumnya</option> : null}
+              {signals.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {signalLine(s)}
+                </option>
+              ))}
+            </select>
+            <span className="mt-1 block text-xs text-faint">
+              {d.kind === "SELL"
+                ? "Pilih sinyalnya kalau ini jual posisi yang kamu beli karena sinyal itu."
+                : link !== null
+                  ? "Saran jualnya ikut aturan sinyal ini, dihitung dari harga dan waktu belimu. Isi harga belimu yang sebenarnya, bukan harga sinyal."
+                  : "Kalau dibeli karena sinyal, pilih sinyalnya. Kalau tidak, saran HOLD/JUAL-nya pakai garis stop umum yang lebih longgar."}
+            </span>
+          </label>
+        ) : null}
         {trade ? (
           <Field
             label="Koin"
@@ -218,7 +233,7 @@ export function TransactionForm({
             hint={total !== null ? `Total ${usdt(String(total))} USDT` : "Harga eksekusi di Binance"}
           />
         ) : null}
-        <Field label="Waktu transaksi (jam lokal)" type="datetime-local" value={d.executedAt} onChange={set("executedAt")} />
+        <Field className="col-span-2 sm:col-span-1" label="Waktu transaksi (jam lokal)" type="datetime-local" value={d.executedAt} onChange={set("executedAt")} />
         <Field label="Fee" inputMode="decimal" value={d.fee} onChange={set("fee")} hint="0 kalau tidak ada fee" />
         {trade ? (
           <label className="block">
@@ -226,7 +241,7 @@ export function TransactionForm({
             <select
               value={d.feeChoice}
               onChange={set("feeChoice")}
-              className="mt-1 w-full rounded-sm border border-rule-strong bg-panel px-2 py-1.5 text-paper"
+              className="mt-1 w-full rounded-sm border border-rule-strong bg-ground px-3 py-2 text-paper"
             >
               <option value="USDT">USDT</option>
               <option value="COIN">{coin ? `${coin} (koin ini)` : "koin ini"}</option>
@@ -241,7 +256,7 @@ export function TransactionForm({
           <Field label="Kode koin fee" placeholder="mis. BNB" value={d.feeOther} onChange={set("feeOther")} />
         ) : null}
         {thirdCoin && Number(clean(d.fee) || "0") > 0 ? (
-          <div className="sm:col-span-2">
+          <div className="col-span-2">
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={d.manualFee} onChange={set("manualFee")} className="accent-[var(--color-paper)]" />
               <span>Isi nilai fee dalam USDT sendiri</span>
@@ -255,39 +270,14 @@ export function TransactionForm({
             )}
           </div>
         ) : null}
-        {signals.length || kept ? (
-          <label className="block sm:col-span-2 lg:col-span-4">
-            <span className="block text-muted">{d.kind === "BUY" ? "Beli karena sinyal?" : "Jual posisi yang mana?"}</span>
-            <select
-              value={link === null ? "" : String(link)}
-              onChange={set("signal")}
-              className="mt-1 w-full rounded-sm border border-rule-strong bg-panel px-2 py-1.5 text-paper"
-            >
-              <option value="">{d.kind === "BUY" ? "Bukan dari sinyal" : "Otomatis: yang bukan dari sinyal dulu"}</option>
-              {kept ? <option value={String(same)}>Sinyal yang dicatat sebelumnya</option> : null}
-              {signals.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {signalLine(s)}
-                </option>
-              ))}
-            </select>
-            <span className="mt-1 block text-xs text-faint">
-              {d.kind === "SELL"
-                ? "Pilih sinyalnya kalau ini jual posisi yang kamu beli karena sinyal itu."
-                : link !== null
-                  ? "Saran jualnya ikut aturan sinyal ini, dihitung dari harga dan waktu belimu. Isi harga belimu yang sebenarnya, bukan harga sinyal."
-                  : "Kalau dibeli karena sinyal, pilih sinyalnya. Kalau tidak, saran HOLD/JUAL-nya pakai garis stop umum yang lebih longgar."}
-            </span>
-          </label>
-        ) : null}
-        <label className="block sm:col-span-2 lg:col-span-4">
+        <label className="block col-span-2 lg:col-span-4">
           <span className="block text-muted">Catatan</span>
           <textarea
             value={d.note}
             onChange={set("note")}
             rows={2}
             maxLength={500}
-            className="mt-1 w-full rounded-sm border border-rule-strong bg-panel px-2.5 py-1.5 text-paper"
+            className="mt-1 w-full rounded-sm border border-rule-strong bg-ground px-3 py-2 text-paper"
           />
         </label>
       </div>
@@ -305,6 +295,7 @@ export function TransactionForm({
           Semua transaksi sesudahnya dihitung ulang. Nilai lama tetap tersimpan di riwayat perubahan.
         </p>
       ) : null}
+      </div>
     </form>
   );
 }

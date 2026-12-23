@@ -4,9 +4,10 @@ import { useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 
 import { EquityChart } from "@/components/EquityChart";
-import { Button, Field, Message } from "@/components/Form";
+import { Button, Field, Message, selectClass } from "@/components/Form";
 import { PageHeader } from "@/components/PageHeader";
 import { Empty, ErrorNote, Loading } from "@/components/States";
+import { Figure, Figures, Panel, Rows, Segments } from "@/components/ui";
 import { day, when } from "@/lib/format";
 import { apiSend } from "@/lib/send";
 import { byCategory } from "@/lib/strategies";
@@ -62,6 +63,10 @@ const EXIT_LABELS: Record<string, string> = {
   tp2: "TP2",
   tp3: "TP3",
 };
+
+/** A candle report looks at every pattern, so it has no strategy of its own. */
+const runName = (r: { mode: string; strategy: string }, names: Record<string, string>) =>
+  r.mode === "pattern_report" ? "Semua pola candle" : (names[r.strategy] ?? r.strategy);
 
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 const num = (v: string) => Number(v.trim().replace(",", "."));
@@ -336,15 +341,16 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
     }
   };
 
-  const select = "mt-1 w-full rounded-sm border border-rule-strong bg-panel px-2 py-1.5";
+  const select = `mt-1 w-full ${selectClass}`;
   return (
     <form
-      className="space-y-5"
+      className="divide-y divide-rule [&>*]:px-4 [&>*]:py-4 md:[&>*]:px-5"
       onSubmit={(e) => {
         e.preventDefault();
         void submit();
       }}
     >
+      <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2">
         <label className={`block ${d.mode === "pattern_report" ? "opacity-50" : ""}`}>
           <span className="block text-muted">Strategi</span>
@@ -394,7 +400,7 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
         {assets.data?.length ? (
           <button
             type="button"
-            className="mt-1 text-xs text-muted underline decoration-faint underline-offset-4 hover:text-paper"
+            className="mt-1.5 text-left text-xs text-muted underline decoration-faint underline-offset-4 hover:text-paper"
             onClick={() => setD((x) => ({ ...x, symbols: (assets.data ?? []).map((a) => a.symbol).join(", ") }))}
           >
             Pakai {assets.data.length} pair dari scanner (koin yang lagi ramai hari ini: hasilnya kelihatan lebih bagus dari kenyataan)
@@ -405,10 +411,11 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
         <Field label="Dari" type="date" value={d.start} onChange={set("start")} />
         <Field label="Sampai" type="date" value={d.end} onChange={set("end")} />
       </div>
+      </div>
 
       {d.mode === "pattern_report" ? (
-        <fieldset className="space-y-3">
-          <legend className="font-semibold">Yang dihitung menang</legend>
+        <fieldset className="space-y-4 [&>legend+*]:clear-both">
+          <legend className="float-left w-full pb-1 font-semibold">Yang dihitung menang</legend>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Naik atau turun" suffix="%" value={d.barrier} onChange={set("barrier")} hint="Mana yang duluan." />
             <Field label="Dalam" suffix="jam" value={d.horizon} onChange={set("horizon")} />
@@ -416,8 +423,8 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
           <p className="text-xs text-faint">Fee, slippage dan spread di bawah dipotong dari setiap hasil.</p>
         </fieldset>
       ) : (
-        <fieldset className="space-y-3">
-          <legend className="font-semibold">{d.mode === "historical" ? "Exit plan" : "Exit plan kalau tidak ada kombinasi yang lolos"}</legend>
+        <fieldset className="space-y-4 [&>legend+*]:clear-both">
+          <legend className="float-left w-full pb-1 font-semibold">{d.mode === "historical" ? "Exit plan" : "Exit plan kalau tidak ada kombinasi yang lolos"}</legend>
           <div className="flex flex-wrap gap-2">
             {["default", ...Object.keys(meta.presets), "custom"].map((k) => (
               <button
@@ -425,7 +432,7 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
                 type="button"
                 aria-pressed={d.preset === k}
                 onClick={() => choosePreset(k)}
-                className={`rounded-sm border px-2.5 py-1 capitalize ${d.preset === k ? "border-paper text-paper" : "border-rule-strong text-muted hover:text-paper"}`}
+                className={`min-h-8 rounded-sm border px-3 py-1 font-medium capitalize ${d.preset === k ? "border-paper bg-paper text-ground" : "border-rule-strong text-muted hover:text-paper"}`}
               >
                 {k === "default" ? "Bawaan strategi" : k === "atr" ? "ATR" : k}
               </button>
@@ -486,17 +493,15 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
             <Field label="Tahan maksimal" suffix="jam" value={d.hold} onChange={set("hold")} disabled={d.preset !== "custom"} />
           </div>
           <p className="text-xs text-faint">
-            ATR adalah rata-rata range candle di timeframe strategi, jadi stop ATR melebar saat pasar liar. 1R adalah
-            jarak entry ke stop. Setelah TP1 kena, stop pindah ke harga entry. Tanpa target, trailing stop mengikuti
-            harga terbaik dan menentukan exit, jadi trade yang menang bisa jalan jauh. Ubah angkanya lewat preset
-            Custom.
+            1R adalah jarak entry ke stop, ATR rata-rata range candle. Setelah TP1 kena, stop pindah ke harga entry. Ubah
+            angkanya lewat preset Custom.
           </p>
         </fieldset>
       )}
 
       {d.mode !== "historical" && d.mode !== "pattern_report" ? (
-        <fieldset className="space-y-3">
-          <legend className="font-semibold">Kombinasi yang dicoba</legend>
+        <fieldset className="space-y-4 [&>legend+*]:clear-both">
+          <legend className="float-left w-full pb-1 font-semibold">Kombinasi yang dicoba</legend>
           <label className="block">
             <span className="block text-muted">Posisi stop</span>
             <select
@@ -558,8 +563,8 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
         </fieldset>
       ) : null}
 
-      <fieldset className="space-y-3">
-        <legend className="font-semibold">Akun</legend>
+      <fieldset className="space-y-4 [&>legend+*]:clear-both">
+        <legend className="float-left w-full pb-1 font-semibold">Akun</legend>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <Field
             label="Saldo awal"
@@ -579,7 +584,7 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
             Biaya: {d.market === "futures" ? `taker ${d.fee}%, maker ${d.makerFee}%` : `fee ${d.fee}%`}, slippage{" "}
             {d.slippage} bps, spread {d.spread} bps
           </summary>
-          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
             <Field
               label={d.market === "futures" ? "Taker fee" : "Fee per sisi"}
               suffix="%"
@@ -595,14 +600,16 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
           </div>
         </details>
       </fieldset>
-      <Button type="submit" disabled={busy}>
-        {busy ? "Memulai…" : "Jalankan backtest"}
-      </Button>
-      {error ? <Message tone="error">{error}</Message> : null}
-      <p className="text-xs text-faint">
-        Data historis diunduh worker dari arsip publik Binance dan dicek dengan checksum resminya. Tiap tes juga memuat{" "}
-        {meta.warmup_days} hari sebelum tanggal mulai supaya indikator siap.
-      </p>
+      <div className="space-y-3">
+        <Button type="submit" disabled={busy}>
+          {busy ? "Memulai…" : "Jalankan backtest"}
+        </Button>
+        {error ? <Message tone="error">{error}</Message> : null}
+        <p className="text-xs text-faint">
+          Data historis diunduh dari arsip publik Binance dan dicek dengan checksum resminya, plus {meta.warmup_days} hari
+          sebelum tanggal mulai supaya indikator siap.
+        </p>
+      </div>
     </form>
   );
 }
@@ -610,36 +617,26 @@ function NewRun({ meta, onQueued }: { meta: StrategiesResponse; onQueued: (id: n
 /* ------------------------------------------------------------------------------------------ results */
 function Headline({ m }: { m: BacktestMetrics }) {
   const ret = signed(m.total_return_pct);
-  const items: [string, string, string?][] = [
-    ["Hasil bersih", ret.text, ret.cls],
-    ["Trade", String(m.trades)],
-    ["Win rate", fmt(m.win_rate_pct, "%", 1)],
-    ["Profit factor", fmt(m.profit_factor)],
-    ["Rata-rata R", fmt(m.expectancy_r)],
-    ["Rata-rata per trade", signed(m.expectancy_pct).text, signed(m.expectancy_pct).cls],
-    ["Max drawdown", fmt(m.max_drawdown_pct, "%", 1), "text-down"],
-    ["Rata-rata lama tahan", fmt(m.avg_hold_hours, " jam", 1)],
-    ["Rata-rata menang / kalah", `${signed(m.avg_win_pct).text} / ${signed(m.avg_loss_pct).text}`],
-    ["Kalah beruntun terpanjang", String(m.max_consecutive_losses)],
-    ["Rata-rata R sebelum biaya", fmt(m.expectancy_r_gross), signed(m.expectancy_r_gross, "").cls],
-    ["Biaya per trade", m.cost_per_trade_r != null ? `${fmt(m.cost_per_trade_r)} R` : "—"],
-    ...(m.market === "futures"
-      ? ([["Funding dibayar", `${fmt(m.total_funding ?? 0)} USDT`, signed(-(m.total_funding ?? 0), "").cls]] as [
-          string,
-          string,
-          string,
-        ][])
-      : []),
-  ];
+  const avg = signed(m.expectancy_pct);
   return (
-    <dl className="grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-4">
-      {items.map(([k, v, cls]) => (
-        <div key={k}>
-          <dt className="text-muted">{k}</dt>
-          <dd className={`num mt-0.5 text-md ${cls ?? ""}`}>{v}</dd>
-        </div>
-      ))}
-    </dl>
+    <Figures>
+      <Figure name="Hasil bersih" value={ret.text} tone={ret.cls} />
+      <Figure name="Max drawdown" value={fmt(m.max_drawdown_pct, "%", 1)} />
+      <Figure name="Trade" value={m.trades} />
+      <Figure name="Win rate" value={fmt(m.win_rate_pct, "%", 1)} />
+      <Figure name="Profit factor" value={fmt(m.profit_factor)} />
+      <Figure name="Rata-rata per trade" value={avg.text} tone={avg.cls} note={`${fmt(m.expectancy_r)} R`} />
+      <Figure
+        name="Sebelum biaya"
+        value={`${fmt(m.expectancy_r_gross)} R`}
+        tone={signed(m.expectancy_r_gross, "").cls}
+        note={m.cost_per_trade_r != null ? `biaya ${fmt(m.cost_per_trade_r)} R per trade` : undefined}
+      />
+      <Figure name="Rata-rata menang" value={signed(m.avg_win_pct).text} note={`kalah ${signed(m.avg_loss_pct).text}`} />
+      <Figure name="Rata-rata lama tahan" value={fmt(m.avg_hold_hours, " jam", 1)} />
+      <Figure name="Kalah beruntun terpanjang" value={m.max_consecutive_losses} />
+      {m.market === "futures" ? <Figure name="Funding dibayar" value={`${fmt(m.total_funding ?? 0)} USDT`} tone={signed(-(m.total_funding ?? 0), "").cls} /> : null}
+    </Figures>
   );
 }
 
@@ -648,39 +645,28 @@ function Holdout({ h }: { h: NonNullable<BacktestReport["holdout"]> }) {
   const ret = signed(m.total_return_pct);
   const avg = signed(m.expectancy_r, "");
   return (
-    <div className="border-l-2 border-brass pl-4">
-      <h4 className="font-semibold">Holdout: periode terakhir yang tidak pernah dipakai untuk memilih</h4>
-      <p className="mt-1 text-muted">
-        {day(h.start_ms)} – {day(h.end_ms - 1)} · {h.plan_label}
-      </p>
-      <dl className="num mt-3 grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-5">
-        <div>
-          <dt className="text-muted">Trade</dt>
-          <dd className="text-md">{m.trades ?? "—"}</dd>
-        </div>
-        <div>
-          <dt className="text-muted">Win rate</dt>
-          <dd className="text-md">{fmt(m.win_rate_pct, "%", 1)}</dd>
-        </div>
-        <div>
-          <dt className="text-muted">Rata-rata R</dt>
-          <dd className={`text-md ${avg.cls}`}>{fmt(m.expectancy_r)}</dd>
-        </div>
-        <div>
-          <dt className="text-muted">Sebelum biaya</dt>
-          <dd className="text-md">{fmt(m.expectancy_r_gross)}</dd>
-        </div>
-        <div>
-          <dt className="text-muted">Hasil</dt>
-          <dd className={`text-md ${ret.cls}`}>{ret.text}</dd>
-        </div>
-      </dl>
+    <Panel
+      title="Holdout: periode yang tidak pernah dipakai memilih"
+      aside={
+        <span className="num text-xs text-muted">
+          {day(h.start_ms)} – {day(h.end_ms - 1)}
+        </span>
+      }
+    >
+      <p className="max-w-3xl text-muted">{h.plan_label}</p>
+      <Figures>
+        <Figure name="Hasil" value={ret.text} tone={ret.cls} />
+        <Figure name="Trade" value={m.trades ?? "—"} />
+        <Figure name="Win rate" value={fmt(m.win_rate_pct, "%", 1)} />
+        <Figure name="Rata-rata R" value={fmt(m.expectancy_r)} tone={avg.cls} />
+        <Figure name="Sebelum biaya" value={fmt(m.expectancy_r_gross)} />
+      </Figures>
       {(m.warnings ?? []).map((w) => (
-        <p key={w} className="mt-2 text-brass">
+        <p key={w} className="max-w-3xl text-brass">
           {w}
         </p>
       ))}
-    </div>
+    </Panel>
   );
 }
 
@@ -718,20 +704,31 @@ function Benchmarks({ b, risk }: { b: BacktestBenchmarks; risk?: number }) {
         : `Entry strategi cuma menang dari masuk acak di ${rnd.beaten} dari ${rnd.runs} kali, jadi sinyalnya hampir tidak menambah apa-apa: hasilnya datang dari gerak pasar atau exit plan.`
       : "Trade terlalu sedikit untuk dibandingkan dengan masuk acak.";
   return (
-    <div>
-      <h4 className="font-semibold">Dibandingkan dengan</h4>
-      <p className="mt-1 text-muted">
-        {day(b.start_ms)} – {day(b.end_ms - 1)}. {edge}
-      </p>
-      <div className="mt-2 overflow-x-auto">
-        <table className="grid-table">
+    <Panel
+      title="Dibandingkan dengan"
+      flush
+      aside={
+        <span className="num text-xs text-muted">
+          {day(b.start_ms)} – {day(b.end_ms - 1)}
+        </span>
+      }
+      help={
+        <p>
+          Masuk acak memakai pair, arah, exit plan, biaya dan risiko yang sama, di candle acak tempat strategi bisa mengambil keputusan. Beli-tahan memasukkan semua uang dari hari
+          pertama{risk ? `, sedangkan strategi cuma merisikokan ${risk}% per trade` : ""}, jadi bandingkan juga turun terdalamnya. Beli-tahan sudah termasuk fee, tanpa funding.
+        </p>
+      }
+    >
+      <p className="max-w-3xl px-4 pt-4 md:px-5">{edge}</p>
+      <div className="mt-3 overflow-x-auto">
+        <table className="grid-table stack">
           <thead>
             <tr>
-              <th></th>
-              <th>Trade</th>
-              <th>Rata-rata R</th>
-              <th>Hasil</th>
-              <th>Turun terdalam</th>
+              <th>Cara</th>
+              <th className="r">Hasil</th>
+              <th className="r">Turun terdalam</th>
+              <th className="r">Trade</th>
+              <th className="r">Rata-rata R</th>
             </tr>
           </thead>
           <tbody className="num">
@@ -739,23 +736,26 @@ function Benchmarks({ b, risk }: { b: BacktestBenchmarks; risk?: number }) {
               const res = signed(r.result);
               return (
                 <tr key={r.name}>
-                  <td className="font-sans">{r.name}</td>
-                  <td>{r.trades}</td>
-                  <td className={signed(r.avgR, "").cls}>{fmt(r.avgR)}</td>
-                  <td className={res.cls}>{res.text}</td>
-                  <td>{r.drop === null ? "—" : fmt(r.drop, "%", 1)}</td>
+                  <td>{r.name}</td>
+                  <td data-label="Hasil" className={`r ${res.cls}`}>
+                    {res.text}
+                  </td>
+                  <td data-label="Turun terdalam" className="r">
+                    {r.drop === null ? "—" : fmt(r.drop, "%", 1)}
+                  </td>
+                  <td data-label="Trade" className="r">
+                    {r.trades}
+                  </td>
+                  <td data-label="Rata-rata R" className={`r ${signed(r.avgR, "").cls}`}>
+                    {fmt(r.avgR)}
+                  </td>
                 </tr>
               );
             })}
           </tbody>
         </table>
       </div>
-      <p className="mt-2 text-xs text-faint">
-        Masuk acak memakai pair, arah, exit plan, biaya dan risiko yang sama, di candle acak tempat strategi bisa mengambil
-        keputusan. Beli-tahan memasukkan semua uang dari hari pertama{risk ? `, sedangkan strategi cuma merisikokan ${risk}% per trade` : ""},
-        jadi bandingkan juga turun terdalamnya, bukan cuma hasilnya. Beli-tahan sudah termasuk fee, tanpa funding.
-      </p>
-    </div>
+    </Panel>
   );
 }
 
@@ -763,27 +763,35 @@ function PatternReport({ r }: { r: NonNullable<BacktestReport["pattern_report"]>
   const [context, setContext] = useState<"all" | "uptrend">("all");
   const rows: PatternRow[] = r.rows.filter((x) => x.context === context);
   return (
-    <div className="space-y-3">
-      <p className="max-w-prose">{r.how_to_read}</p>
-      <p className="text-muted">
-        Menang = +{r.barrier_pct}% sebelum −{r.barrier_pct}% dalam {r.horizon_hours} jam. Biaya yang dipotong dari tiap hasil:{" "}
-        {r.round_trip_cost_pct}% per buka-tutup. {r.patterns_found} pola ditemukan.
+    <Panel
+      title="Pola candle"
+      flush
+      aside={
+        <Segments
+          label="Kondisi pasar"
+          options={[
+            ["all", "Semua kondisi"],
+            ["uptrend", "Saat uptrend"],
+          ]}
+          value={context}
+          onChange={setContext}
+        />
+      }
+      help={
+        <>
+          <p>{r.how_to_read}</p>
+          <p>
+            Di bawah sekitar 100 kemunculan terlalu sedikit untuk dinilai. Unggul beberapa poin dari &ldquo;jam sembarang&rdquo; masih bisa rugi setelah biaya; kolom
+            &ldquo;rata-rata setelah biaya&rdquo; yang menentukan untung. Uptrend dilihat di 1D dan 4H.
+          </p>
+        </>
+      }
+    >
+      <p className="max-w-3xl px-4 py-3 text-muted md:px-5">
+        Menang = +{r.barrier_pct}% sebelum −{r.barrier_pct}% dalam {r.horizon_hours} jam. Biaya {r.round_trip_cost_pct}% per buka-tutup sudah dipotong. {r.patterns_found} pola ditemukan.
       </p>
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Kondisi pasar">
-        {(["all", "uptrend"] as const).map((c) => (
-          <button
-            key={c}
-            type="button"
-            aria-pressed={context === c}
-            onClick={() => setContext(c)}
-            className={`rounded-sm border px-2.5 py-1 ${context === c ? "border-paper text-paper" : "border-rule-strong text-muted hover:text-paper"}`}
-          >
-            {c === "all" ? "Semua kondisi" : "Hanya saat uptrend (1D dan 4H)"}
-          </button>
-        ))}
-      </div>
       <div className="overflow-x-auto">
-        <table className="grid-table">
+        <table className="grid-table stack">
           <thead>
             <tr>
               <th>Pola</th>
@@ -804,51 +812,39 @@ function PatternReport({ r }: { r: NonNullable<BacktestReport["pattern_report"]>
               return (
                 <tr key={`${x.pattern}-${x.context}`} className={baseline ? "text-muted" : ""}>
                   <td>{x.pattern}</td>
-                  <td className="r">{x.count}</td>
-                  <td className="r">{fmt(x.up_first_pct, "%", 1)}</td>
-                  <td className="r">{fmt(x.down_first_pct, "%", 1)}</td>
-                  <td className="r">{fmt(x.timeout_pct, "%", 1)}</td>
-                  <td className={`r ${baseline ? "" : edge.cls}`}>{baseline ? "—" : edge.text}</td>
-                  <td className={`r ${net.cls}`}>{net.text}</td>
-                  <td className="r">{signed(x.avg_24h_move_pct).text}</td>
+                  <td data-label="Muncul" className="r">{x.count}</td>
+                  <td data-label="Naik duluan" className="r">{fmt(x.up_first_pct, "%", 1)}</td>
+                  <td data-label="Turun duluan" className="r">{fmt(x.down_first_pct, "%", 1)}</td>
+                  <td data-label="Tidak keduanya" className="r">{fmt(x.timeout_pct, "%", 1)}</td>
+                  <td data-label="vs jam sembarang" className={`r ${baseline ? "" : edge.cls}`}>{baseline ? "—" : edge.text}</td>
+                  <td data-label="Rata-rata setelah biaya" className={`r ${net.cls}`}>{net.text}</td>
+                  <td data-label="Rata-rata gerak 24 jam" className="r">{signed(x.avg_24h_move_pct).text}</td>
                 </tr>
               );
             })}
           </tbody>
         </table>
       </div>
-      <p className="text-xs text-faint">
-        Di bawah sekitar 100 kemunculan terlalu sedikit untuk dinilai. Unggul beberapa poin dari &ldquo;jam sembarang&rdquo;
-        masih bisa rugi setelah biaya; kolom &ldquo;rata-rata setelah biaya&rdquo; yang menentukan untung.
-      </p>
-    </div>
+    </Panel>
   );
 }
 
 function SettingsUsed({ c }: { c: NonNullable<BacktestDetail["report"]>["config"] }) {
   if (!c) return null;
   return (
-    <dl className="grid grid-cols-1 gap-x-8 gap-y-1 sm:grid-cols-[9rem_1fr]">
-      <dt className="text-muted">Exit plan</dt>
-      <dd>{planLabel(c.exit_plan)}</dd>
-      <dt className="text-muted">Akun</dt>
-      <dd className="num">
-        {c.initial_equity.toLocaleString("en-US")} USDT, risiko {c.risk_per_trade_pct}% per trade, maks {c.max_open_positions} posisi
-      </dd>
-      <dt className="text-muted">Market</dt>
-      <dd>
-        {c.market === "futures"
-          ? `Futures USDT-M, leverage maks ${c.max_leverage ?? 3}x, termasuk funding`
-          : "Spot"}
-      </dd>
-      <dt className="text-muted">Biaya</dt>
-      <dd className="num">
-        {c.market === "futures"
-          ? `taker ${c.fee_rate_pct}%, maker ${c.maker_fee_pct ?? c.fee_rate_pct}%`
-          : `fee ${c.fee_rate_pct}% per sisi`}
-        , slippage {c.slippage_bps} bps, spread {c.spread_bps} bps; order minimal {c.min_notional} USDT
-      </dd>
-    </dl>
+    <Panel title="Setelan yang dipakai" flush>
+      <Rows
+        items={[
+          ["Exit plan", planLabel(c.exit_plan)],
+          ["Akun", `${c.initial_equity.toLocaleString("en-US")} USDT, risiko ${c.risk_per_trade_pct}% per trade, maks ${c.max_open_positions} posisi`],
+          ["Market", c.market === "futures" ? `Futures USDT-M, leverage maks ${c.max_leverage ?? 3}x, termasuk funding` : "Spot"],
+          [
+            "Biaya",
+            `${c.market === "futures" ? `taker ${c.fee_rate_pct}%, maker ${c.maker_fee_pct ?? c.fee_rate_pct}%` : `fee ${c.fee_rate_pct}% per sisi`}, slippage ${c.slippage_bps} bps, spread ${c.spread_bps} bps, order minimal ${c.min_notional} USDT`,
+          ],
+        ]}
+      />
+    </Panel>
   );
 }
 
@@ -856,9 +852,8 @@ function Signals({ m }: { m: BacktestMetrics }) {
   const skipped = Object.entries(m.skipped_signals ?? {});
   if (m.signals_found === undefined && !skipped.length) return null;
   return (
-    <div className="min-w-0 overflow-x-auto">
-      <h4 className="font-semibold">Sinyal</h4>
-      <table className="grid-table mt-2">
+    <Panel title="Sinyal" flush>
+      <table className="grid-table">
         <tbody className="num">
           <tr>
             <td>Sinyal entry ditemukan</td>
@@ -870,7 +865,7 @@ function Signals({ m }: { m: BacktestMetrics }) {
           </tr>
           {skipped.map(([k, v]) => (
             <tr key={k}>
-              <td className="text-muted" style={{ whiteSpace: "normal" }}>
+              <td className="!whitespace-normal text-muted">
                 Dilewati: {k}
               </td>
               <td className="r">{v}</td>
@@ -878,11 +873,11 @@ function Signals({ m }: { m: BacktestMetrics }) {
           ))}
         </tbody>
       </table>
-    </div>
+    </Panel>
   );
 }
 
-function Detail({ id }: { id: number }) {
+function Detail({ id, names }: { id: number; names: Record<string, string> }) {
   const res = useApi<BacktestDetail>(`backtest/results/${id}?trades_limit=500`);
   const [allTrades, setAllTrades] = useState(false);
   if (res.loading && !res.data) return <Loading />;
@@ -898,30 +893,27 @@ function Detail({ id }: { id: number }) {
   const warnings = m.warnings ?? []; // a pattern report has no trade metrics
 
   return (
-    <div className="space-y-8">
-      <div>
-        <h3 className="heading">
-          {r.strategy} v{r.strategy_version} · {MODES[r.mode]?.label ?? r.mode}
-        </h3>
-        <p className="mt-1 text-muted">
-          {r.symbols.join(", ")} · {day(r.period_start)} – {day(new Date(r.period_end).getTime() - 1)}
-          {rep.chosen_label ? ` · dipilih: ${rep.chosen_label}` : ""}
+    <div className="space-y-5">
+      <div className="pt-2">
+        <h2 className="text-lg font-semibold">
+          {runName(r, names)} {r.mode === "pattern_report" ? null : `v${r.strategy_version}`}
+        </h2>
+        <p className="mt-1 max-w-3xl text-muted">
+          {MODES[r.mode]?.label ?? r.mode}, {day(r.period_start)} – {day(new Date(r.period_end).getTime() - 1)}
         </p>
+        <p className="max-w-3xl text-muted">{r.symbols.join(", ")}</p>
+        {rep.chosen_label ? <p className="max-w-3xl">Dipilih: {rep.chosen_label}</p> : null}
       </div>
-      {[...warnings, ...(rep.notes ?? [])].length ? (
-        <div className="space-y-1">
-          {warnings.map((w) => (
-            <Message key={w} tone="warn">
-              {w}
-            </Message>
-          ))}
-          {(rep.notes ?? []).map((n) => (
-            <p key={n} className="text-muted">
-              {n}
-            </p>
-          ))}
-        </div>
-      ) : null}
+      {warnings.map((w) => (
+        <Message key={w} tone="warn">
+          {w}
+        </Message>
+      ))}
+      {(rep.notes ?? []).map((n) => (
+        <p key={n} className="max-w-3xl text-muted">
+          {n}
+        </p>
+      ))}
       {rep.pattern_report ? <PatternReport r={rep.pattern_report} /> : null}
       {r.mode !== "pattern_report" ? (
         <TradeResults
@@ -933,8 +925,8 @@ function Detail({ id }: { id: number }) {
           onToggle={() => setAllTrades((x) => !x)}
         />
       ) : null}
-      <p className="text-xs text-faint">
-        Sidik data {r.data_fingerprint?.slice(0, 16)}… · order terisi di open 15m berikutnya dengan slippage dan setengah
+      <p className="max-w-3xl text-xs text-faint">
+        Sidik data {r.data_fingerprint?.slice(0, 16)}. Order terisi di open 15m berikutnya dengan slippage dan setengah
         spread; kalau satu candle menyentuh stop dan target sekaligus, stop dianggap kena duluan.
       </p>
     </div>
@@ -952,17 +944,22 @@ function TradeResults({ r, m, equity, trades, allTrades, onToggle }: {
   const rep = r.report ?? {};
   return (
     <>
+      <Panel title="Hasil" rows>
+        <Headline m={m} />
+        {m.trades > 0 && r.equity_curve.length ? (
+          <figure>
+            <figcaption className="pb-2 font-medium">Saldo (USDT)</figcaption>
+            <EquityChart points={r.equity_curve} start={equity} />
+          </figure>
+        ) : null}
+      </Panel>
       {rep.holdout ? <Holdout h={rep.holdout} /> : null}
       {rep.benchmarks ? <Benchmarks b={rep.benchmarks} risk={rep.config?.risk_per_trade_pct} /> : null}
-      <SettingsUsed c={rep.config} />
-      <Headline m={m} />
-      {m.trades > 0 && r.equity_curve.length ? <EquityChart points={r.equity_curve} start={equity} /> : null}
 
-      <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
         <Signals m={m} />
-        <div className="min-w-0 overflow-x-auto">
-          <h4 className="font-semibold">Cara trade berakhir</h4>
-          <table className="grid-table mt-2">
+        <Panel title="Cara trade berakhir" flush>
+          <table className="grid-table">
             <tbody className="num">
               {Object.entries(m.exit_reasons).map(([k, v]) => (
                 <tr key={k}>
@@ -981,10 +978,10 @@ function TradeResults({ r, m, equity, trades, allTrades, onToggle }: {
               ))}
             </tbody>
           </table>
-        </div>
-        <div className="min-w-0 overflow-x-auto">
-          <h4 className="font-semibold">Per pair</h4>
-          <table className="grid-table mt-2">
+        </Panel>
+        <Panel title="Per pair" flush>
+          <div className="overflow-x-auto">
+          <table className="grid-table">
             <thead>
               <tr>
                 <th>Pair</th>
@@ -1004,13 +1001,14 @@ function TradeResults({ r, m, equity, trades, allTrades, onToggle }: {
               ))}
             </tbody>
           </table>
-        </div>
+          </div>
+        </Panel>
+        <SettingsUsed c={rep.config} />
       </div>
 
       {rep.grid?.length ? (
-        <div>
-          <h4 className="font-semibold">Semua kombinasi yang dicoba (terbaik di atas)</h4>
-          <div className="mt-2 max-h-80 overflow-auto">
+        <Panel title="Semua kombinasi yang dicoba" flush aside={<span className="text-xs text-muted">terbaik di atas</span>}>
+          <div className="max-h-96 overflow-auto">
             <table className="grid-table">
               <thead>
                 <tr>
@@ -1036,14 +1034,13 @@ function TradeResults({ r, m, equity, trades, allTrades, onToggle }: {
               </tbody>
             </table>
           </div>
-        </div>
+        </Panel>
       ) : null}
 
       {rep.folds?.length ? (
-        <div>
-          <h4 className="font-semibold">Potongan walk-forward</h4>
-          <div className="mt-2 overflow-x-auto">
-          <table className="grid-table">
+        <Panel title="Potongan walk-forward" flush>
+          <div className="overflow-x-auto">
+          <table className="grid-table stack">
             <thead>
               <tr>
                 <th>Potongan</th>
@@ -1058,34 +1055,39 @@ function TradeResults({ r, m, equity, trades, allTrades, onToggle }: {
               {rep.folds.map((f) => (
                 <tr key={f.fold}>
                   <td>{f.fold}</td>
-                  <td>
+                  <td data-label="Periode trading">
                     {day(f.test_start_ms)} – {day(f.test_end_ms - 1)}
                   </td>
-                  <td className={f.ranked ? "" : "text-brass"}>{f.chosen_label}</td>
-                  <td className="r">{f.test.trades}</td>
-                  <td className="r">{fmt(f.test.expectancy_r)}</td>
-                  <td className={`r ${signed(f.test.total_return_pct).cls}`}>{signed(f.test.total_return_pct).text}</td>
+                  <td data-label="Dipilih dari potongan sebelumnya" className={f.ranked ? "" : "text-brass"}>{f.chosen_label}</td>
+                  <td data-label="Trade" className="r">{f.test.trades}</td>
+                  <td data-label="Rata-rata R" className="r">{fmt(f.test.expectancy_r)}</td>
+                  <td data-label="Hasil" className={`r ${signed(f.test.total_return_pct).cls}`}>{signed(f.test.total_return_pct).text}</td>
                 </tr>
               ))}
             </tbody>
           </table>
           </div>
-        </div>
+        </Panel>
       ) : null}
 
-      <div>
-        <div className="flex items-baseline justify-between">
-          <h4 className="font-semibold">
-            Trade {allTrades ? `(${r.trades.length} pertama dari ${r.trades_total})` : `(${trades.length} terakhir dari ${r.trades_total})`}
-          </h4>
-          {r.trades.length > 50 ? (
-            <button type="button" className="text-muted underline underline-offset-4 hover:text-paper" onClick={onToggle}>
-              {allTrades ? "Tampilkan 50 terakhir" : "Tampilkan lebih banyak"}
-            </button>
-          ) : null}
-        </div>
-        <div className="mt-2 max-h-[28rem] overflow-auto">
-          <table className="grid-table">
+      <Panel
+        title="Trade"
+        flush
+        aside={
+          <>
+            <span className="num text-xs text-muted">
+              {allTrades ? `${r.trades.length} pertama` : `${trades.length} terakhir`} dari {r.trades_total}
+            </span>
+            {r.trades.length > 50 ? (
+              <button type="button" className="text-xs text-muted underline underline-offset-4 hover:text-paper" onClick={onToggle}>
+                {allTrades ? "50 terakhir" : "Lebih banyak"}
+              </button>
+            ) : null}
+          </>
+        }
+      >
+        <div className="max-h-[32rem] overflow-auto">
+          <table className="grid-table stack">
             <thead>
               <tr>
                 <th>Pair</th>
@@ -1105,30 +1107,31 @@ function TradeResults({ r, m, equity, trades, allTrades, onToggle }: {
                 return (
                   <tr key={`${t.symbol}-${t.entry_time}`} title={t.details.reasons.join("\n")}>
                     <td>{t.symbol}</td>
-                    <td>{when(t.entry_time)}</td>
-                    <td className="r">{px(t.entry_price)}</td>
-                    <td>{when(t.exit_time)}</td>
-                    <td className="r">{px(t.exit_price)}</td>
-                    <td>
+                    <td data-label="Entry">{when(t.entry_time)}</td>
+                    <td data-label="Harga entry" className="r">{px(t.entry_price)}</td>
+                    <td data-label="Exit">{when(t.exit_time)}</td>
+                    <td data-label="Rata-rata exit" className="r">{px(t.exit_price)}</td>
+                    <td data-label="Berakhir karena">
                       {EXIT_LABELS[t.exit_reason ?? ""] ?? t.exit_reason}
-                      {t.details.targets_hit.length ? <span className="text-muted"> · {t.details.targets_hit.join(", ").toUpperCase()}</span> : null}
+                      {t.details.targets_hit.length ? <span className="text-muted">, {t.details.targets_hit.join(", ").toUpperCase()}</span> : null}
                     </td>
-                    <td className={`r ${s.cls}`}>{s.text}</td>
-                    <td className="r">{Number(t.r_multiple).toFixed(2)}</td>
-                    <td className="r">{t.details.hold_hours.toFixed(1)} jam</td>
+                    <td data-label="Hasil" className={`r ${s.cls}`}>{s.text}</td>
+                    <td data-label="R" className="r">{Number(t.r_multiple).toFixed(2)}</td>
+                    <td data-label="Lama" className="r">{t.details.hold_hours.toFixed(1)} jam</td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
         </div>
-      </div>
+      </Panel>
     </>
   );
 }
 
-function Runs({ runs, selected, onSelect, onDeleted }: {
+function Runs({ runs, names, selected, onSelect, onDeleted }: {
   runs: BacktestRunSummary[];
+  names: Record<string, string>;
   selected: number | null;
   onSelect: (id: number) => void;
   onDeleted: () => void;
@@ -1144,11 +1147,10 @@ function Runs({ runs, selected, onSelect, onDeleted }: {
     }
   };
   return (
-    <div className="max-h-96 overflow-auto">
-      <table className="grid-table">
+    <div className="max-h-[28rem] overflow-auto">
+      <table className="grid-table stack">
         <thead>
           <tr>
-            <th>#</th>
             <th>Strategi</th>
             <th className="r">Hasil</th>
             <th className="r">Rata-rata R</th>
@@ -1163,18 +1165,30 @@ function Runs({ runs, selected, onSelect, onDeleted }: {
           {runs.map((r) => {
             const ret = signed(r.headline?.total_return_pct);
             return (
-              <tr key={r.id} aria-selected={selected === r.id} className={`cursor-pointer ${selected === r.id ? "bg-panel" : ""}`} onClick={() => onSelect(r.id)}>
-                <td>{r.id}</td>
+              <tr key={r.id} aria-selected={selected === r.id} className={`cursor-pointer ${selected === r.id ? "bg-raised" : ""}`} onClick={() => onSelect(r.id)}>
                 <td>
-                  {r.strategy}
-                  {r.market === "futures" ? <span className="block text-xs text-faint">futures</span> : null}
+                  <button
+                    type="button"
+                    aria-pressed={selected === r.id}
+                    className={selected === r.id ? "font-semibold" : "underline decoration-faint underline-offset-4 hover:decoration-paper"}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelect(r.id);
+                    }}
+                  >
+                    {runName(r, names)}
+                  </button>
+                  <span className="block text-xs text-faint">
+                    #{r.id}
+                    {r.market === "futures" ? ", futures" : ""}
+                  </span>
                 </td>
-                <td className={`r ${ret.cls}`}>{ret.text}</td>
-                <td className={`r ${signed(r.headline?.expectancy_r, "").cls}`}>{fmt(r.headline?.expectancy_r)}</td>
-                <td className="r">{r.mode === "pattern_report" ? "—" : (r.headline?.trades ?? "—")}</td>
-                <td className="text-muted">{MODES[r.mode]?.label ?? r.mode}</td>
-                <td>{r.symbols.length > 3 ? `${r.symbols.slice(0, 3).join(", ")} +${r.symbols.length - 3}` : r.symbols.join(", ")}</td>
-                <td className={r.status === "failed" ? "text-down" : r.status === "completed" ? "" : "text-brass"}>
+                <td data-label="Hasil" className={`r ${ret.cls}`}>{ret.text}</td>
+                <td data-label="Rata-rata R" className={`r ${signed(r.headline?.expectancy_r, "").cls}`}>{fmt(r.headline?.expectancy_r)}</td>
+                <td data-label="Trade" className="r">{r.mode === "pattern_report" ? "—" : (r.headline?.trades ?? "—")}</td>
+                <td data-label="Metode" className="desk text-muted">{MODES[r.mode]?.label ?? r.mode}</td>
+                <td data-label="Pair" className="desk">{r.symbols.length > 3 ? `${r.symbols.slice(0, 3).join(", ")} +${r.symbols.length - 3}` : r.symbols.join(", ")}</td>
+                <td data-label="Status" className={r.status === "failed" ? "text-down" : r.status === "completed" ? "" : "text-brass"}>
                   {r.status === "running" ? r.progress ?? "Berjalan" : (RUN_STATUS[r.status] ?? r.status)}
                 </td>
                 <td className="r">
@@ -1210,35 +1224,28 @@ export function BacktestingView() {
   const firstDone = useMemo(() => runs.data?.runs.find((r) => r.status === "completed")?.id ?? null, [runs.data]);
   const selected = picked ?? firstDone;
   const selectedRun = runs.data?.runs.find((r) => r.id === selected);
+  const names = useMemo(
+    () => Object.fromEntries((meta.data?.strategies ?? []).map((s) => [s.key, s.name])),
+    [meta.data],
+  );
   const tab = chosenTab ?? (runs.data && runs.data.runs.length === 0 ? "new" : "results");
 
   return (
-    <div className="max-w-6xl space-y-8">
-      <PageHeader title="Backtest">
-        <span>Uji strategi di data historis asli, lengkap dengan biaya, sebelum dipercaya pakai uang.</span>
-      </PageHeader>
-      {meta.error ? <ErrorNote message={meta.error} /> : null}
-      <div role="tablist" aria-label="Backtest" className="flex gap-2">
-        {(
-          [
+    <div className="space-y-5">
+      <PageHeader title="Backtest" lead="Uji strategi di data historis asli, lengkap dengan biaya, sebelum dipercaya pakai uang.">
+        <Segments
+          label="Backtest"
+          options={[
             ["results", `Hasil${runs.data ? ` (${runs.data.runs.length})` : ""}`],
             ["new", "Tes baru"],
-          ] as const
-        ).map(([k, label]) => (
-          <button
-            key={k}
-            type="button"
-            role="tab"
-            aria-selected={tab === k}
-            onClick={() => setTab(k)}
-            className={`rounded-sm border px-3 py-1.5 ${tab === k ? "border-paper bg-paper text-ground" : "border-rule-strong text-muted hover:text-paper"}`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+          ]}
+          value={tab}
+          onChange={setTab}
+        />
+      </PageHeader>
+      {meta.error ? <ErrorNote message={meta.error} /> : null}
       {tab === "new" ? (
-        <section aria-label="Tes baru" className="max-w-2xl">
+        <Panel title="Tes baru" flush className="max-w-3xl">
           {meta.data ? (
             <NewRun
               meta={meta.data}
@@ -1251,29 +1258,28 @@ export function BacktestingView() {
           ) : (
             <Loading />
           )}
-        </section>
+        </Panel>
       ) : (
-        <section aria-label="Hasil" className="min-w-0 space-y-8">
+        <>
           {runs.error ? <ErrorNote message={runs.error} /> : null}
-          {runs.data ? (
-            <Runs
-              runs={runs.data.runs}
-              selected={selected}
-              onSelect={setSelected}
-              onDeleted={() => {
-                setSelected(null);
-                runs.reload();
-              }}
-            />
-          ) : (
-            <Loading />
-          )}
-          {selected !== null ? (
-            <div className="border-t border-rule pt-6">
-              <Detail key={`${selected}-${selectedRun?.status}`} id={selected} />
-            </div>
-          ) : null}
-        </section>
+          <Panel title="Semua tes" flush={Boolean(runs.data?.runs.length)}>
+            {runs.data ? (
+              <Runs
+                runs={runs.data.runs}
+                names={names}
+                selected={selected}
+                onSelect={setSelected}
+                onDeleted={() => {
+                  setSelected(null);
+                  runs.reload();
+                }}
+              />
+            ) : (
+              <Loading />
+            )}
+          </Panel>
+          {selected !== null ? <Detail key={`${selected}-${selectedRun?.status}`} id={selected} names={names} /> : null}
+        </>
       )}
     </div>
   );

@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Button, Field, Message } from "@/components/Form";
 import { useLiveData } from "@/components/LiveData";
 import { PageHeader } from "@/components/PageHeader";
+import { Chip, Notice, Panel } from "@/components/ui";
 import { ErrorNote, Loading } from "@/components/States";
 import { apiSend } from "@/lib/send";
 import type { AIProvider, AISettings } from "@/lib/types";
@@ -58,6 +59,8 @@ function ProviderCard({ p, encryptionReady, onSaved }: {
     if (!window.confirm(`Hapus key ${AI_NAMES[p.provider]} yang tersimpan di server?`)) return;
     try {
       await apiSend("DELETE", `ai/keys/${p.provider}`);
+      setModel(p.suggested_models[0] ?? "");
+      setMsg({ tone: "ok", text: "Key dihapus." });
       onSaved();
     } catch (err) {
       setMsg({ tone: "error", text: err instanceof Error ? err.message : "Gagal menghapus." });
@@ -65,19 +68,14 @@ function ProviderCard({ p, encryptionReady, onSaved }: {
   };
 
   return (
+    <Panel title={AI_NAMES[p.provider]} aside={<Chip tone={p.configured ? "up" : "plain"}>{p.configured ? `Key ••••${p.key_hint}` : "Belum ada key"}</Chip>}>
     <form
-      className="space-y-3"
+      className="space-y-4"
       onSubmit={(e) => {
         e.preventDefault();
         void save();
       }}
     >
-      <div className="flex items-baseline justify-between gap-3 border-b border-rule pb-2">
-        <h2 className="heading">{AI_NAMES[p.provider]}</h2>
-        <span className={p.configured ? "text-up" : "text-muted"}>
-          {p.configured ? `Key ••••${p.key_hint}` : "Belum ada key"}
-        </span>
-      </div>
       <Field
         label={p.configured ? "Ganti API key (kosongkan kalau tetap)" : "API key"}
         type="password"
@@ -94,7 +92,7 @@ function ProviderCard({ p, encryptionReady, onSaved }: {
           list={`models-${p.provider}`}
           value={model}
           onChange={(e) => setModel(e.target.value)}
-          className="mt-1 w-full rounded-sm border border-rule-strong bg-panel px-2.5 py-1.5 outline-none focus:border-paper"
+          className="mt-1 w-full rounded-sm border border-rule-strong bg-ground px-3 py-2 outline-none focus:border-paper"
           placeholder={p.provider === "openai" ? "Cek key untuk melihat daftar model" : "claude-sonnet-5-5"}
         />
         <datalist id={`models-${p.provider}`}>
@@ -120,11 +118,13 @@ function ProviderCard({ p, encryptionReady, onSaved }: {
       </div>
       {msg ? <Message tone={msg.tone}>{msg.text}</Message> : null}
     </form>
+    </Panel>
   );
 }
 
 function Preferences({ s, onSaved }: { s: AISettings; onSaved: () => void }) {
-  const [active, setActive] = useState<AIProvider | "">(s.active_provider ?? "");
+  const [picked, setActive] = useState<AIProvider | "" | null>(null);
+  const active = picked ?? s.active_provider ?? ""; // the first key saved above chooses it on the server
   const [language, setLanguage] = useState(s.language);
   const [limit, setLimit] = useState(String(s.daily_request_limit));
   const [tokens, setTokens] = useState(String(s.max_output_tokens));
@@ -147,16 +147,16 @@ function Preferences({ s, onSaved }: { s: AISettings; onSaved: () => void }) {
     }
   };
 
-  const select = "mt-1 w-full rounded-sm border border-rule-strong bg-panel px-2 py-1.5";
+  const select = "mt-1 w-full rounded-sm border border-rule-strong bg-ground px-3 py-2";
   return (
+    <Panel title="Preferensi">
     <form
-      className="space-y-3"
+      className="space-y-4"
       onSubmit={(e) => {
         e.preventDefault();
         void save();
       }}
     >
-      <h2 className="heading border-b border-rule pb-2">Preferensi</h2>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block">
           <span className="block text-muted">AI utama</span>
@@ -195,6 +195,7 @@ function Preferences({ s, onSaved }: { s: AISettings; onSaved: () => void }) {
       <Button type="submit">Simpan preferensi</Button>
       {msg ? <Message tone={msg.tone}>{msg.text}</Message> : null}
     </form>
+    </Panel>
   );
 }
 
@@ -202,36 +203,35 @@ export function AISettingsView() {
   const settings = useLiveData().ai; // shared, so the Jelaskan buttons appear as soon as a key is saved
   const s = settings.data;
   return (
-    <div className="max-w-3xl space-y-10">
-      <PageHeader title="Koneksi AI">
-        <span>Key OpenAI atau Claude milikmu sendiri, untuk tombol Jelaskan, AI analyst dan pendapat AI di sinyal.</span>
-      </PageHeader>
+    <div className="max-w-5xl space-y-5">
+      <PageHeader title="Koneksi AI" lead="Key OpenAI atau Claude milikmu sendiri, untuk tombol Jelaskan, AI analyst dan pendapat AI di sinyal." />
       {settings.error ? <ErrorNote message={settings.error} /> : null}
       {settings.loading && !s ? <Loading /> : null}
       {s ? (
         <>
           {!s.encryption_ready ? (
             <Message tone="warn">
-              Isi <code>AI_KEY_ENCRYPTION_SECRET</code> (32+ karakter acak) di environment API lalu restart. Key
-              disimpan terenkripsi dengan itu.
+              Isi <code>AI_KEY_ENCRYPTION_SECRET</code> (32+ karakter acak) di environment API lalu restart. Key disimpan terenkripsi dengan itu.
             </Message>
           ) : (
-            <p className="text-muted">
-              Key dienkripsi di server kamu dan tidak pernah dikirim balik ke browser. Biaya pemakaian ditagih ke akun
-              AI kamu; batas harian di bawah membatasinya. Tombol Jelaskan cuma mengirim saran mesin, harga dan
-              persentase. Jumlah koin dan saldomu tidak ikut dikirim.
-            </p>
+            <Notice tone="plain">
+              <p className="text-muted">
+                Key dienkripsi di servermu dan tidak pernah dikirim balik ke browser. Biayanya ditagih ke akun AI kamu. Tombol Jelaskan cuma mengirim saran mesin, harga
+                dan persentase; jumlah koin dan saldomu tidak ikut.
+              </p>
+            </Notice>
           )}
+          <div className="grid items-start gap-5 lg:grid-cols-2">
           {s.providers.map((p) => (
             <ProviderCard
-              key={`${p.provider}-${p.updated_at ?? "none"}`}
+              key={p.provider}
               p={p}
               encryptionReady={s.encryption_ready}
               onSaved={settings.reload}
             />
           ))}
+          </div>
           <Preferences
-            key={`${s.active_provider}-${s.language}-${s.daily_request_limit}-${s.max_output_tokens}`}
             s={s}
             onSaved={settings.reload}
           />
