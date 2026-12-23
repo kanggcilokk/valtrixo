@@ -219,6 +219,16 @@ different months since 2019, whose averages are +4.4% with t = 2.6), and 2022–
 +4.5% with 16 trades, too few to judge. The server's test, with every futures coin and real funding, decides; the days since
 24 December 2026 are shown apart.
 
+**On the server the daily version did not pass** (23 December 2026; 350 futures coins, 39 delisted, December 2023 to
+December 2026): 144 trades, +25%, deepest fall 6%, five of the six conditions met, but better than only 68% of random
+shorts in the same coins, whose middle result was +21%. Holding all coins equally lost 90% in that time, so nearly any
+short in them earned, and the signal added little to that. The wide data gives a different picture for almost the same
+months (random shorts in the same coins +17% in the middle, the signal +70% and better than 97% of them), and a random
+short over all of 2019 to 2026 earned nothing there. A gain that comes from the coins falling anyway turns into a loss
+when they rise, so the condition stays as it is. The hourly version is judged by the same test without changing the rule.
+Should it fail too, the thresholds are not tried again on these three years, because one would pass by luck sooner or
+later; the next test is on futures candles from before December 2023, which no choice has been based on.
+
 ### A published model as a check
 
 Zarattini, Pagani and Barbon (2025, Swiss Finance Institute 25-80) combine breakouts of 5 to 360 days on the 20 most

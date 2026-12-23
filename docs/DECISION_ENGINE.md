@@ -150,6 +150,12 @@ can). A failed send is retried up to six times over half an hour; a new signal o
 | Entry, targets, exit, signal cancelled or expired | Entry, target tercapai, exit dan sinyal batal |
 | SELL or CLOSE advice, at most once a day per decision (HOLD is sent only when it replaces such advice); a proven forecast turning on an open signal, at most every four hours; one health warning per six hours when most pairs had no new data for two hours | Aset dan posisimu |
 
+Since step 4h the first two rows, and the forecast that turns on an open signal, are written to the log but not sent:
+the history test of engine v1.0 lost money, and next to the signals of the trading modes
+([TRADING_MODES.md](TRADING_MODES.md)) they only confused. The signals themselves go on, for the paper report.
+`OLD_ENGINE_MESSAGES_ENABLED=true` in the backend `.env` and a restart of the worker sends them again. Advice on held
+coins and futures positions, health warnings and the modes' messages are not affected.
+
 There are no quiet hours. A worker that stopped cannot report itself; the dashboard shows it, and an outside check is
 part of step 6.
 

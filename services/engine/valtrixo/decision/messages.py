@@ -28,6 +28,7 @@ from valtrixo.signals.exits import ExitPlan
 log = logging.getLogger("valtrixo.decision.messages")
 LABEL = "PAPER"
 LATE = timedelta(hours=1)  # a signal message this old is not sent any more
+OLD_ENGINE = ("signal:", "forecast:")  # fingerprints of messages about signals of engine v1.0
 
 DECISION_WORDS = {
     "BUY": "BUY",
@@ -170,6 +171,8 @@ class Messenger:
     async def _send(self, m: NotificationLog, cfg: AlertSettings | None, now: int) -> tuple[str, str | None]:
         if cfg is None or not cfg.enabled or not cfg.telegram_token_encrypted or not cfg.telegram_chat_id:
             return "muted", "Telegram belum dinyalakan"
+        if not self.settings.old_engine_messages_enabled and m.fingerprint.startswith(OLD_ENGINE):
+            return "muted", "notif mesin lama dimatikan"
         if not self._wanted(cfg, m.kind):
             return "muted", "jenis pesan ini dimatikan"
         if m.kind == "signal" and ms_to_datetime(now) - m.created_at > LATE:
