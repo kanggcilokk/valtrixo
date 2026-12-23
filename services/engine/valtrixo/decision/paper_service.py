@@ -4,8 +4,12 @@ Runs in the signal engine's transaction for every closed 15m candle, after the d
 it: other tables, other messages, no influence on its signals. Per mode:
 
 1. follow the running trades on the newest candles (``decision.paper``);
-2. once a day, when the daily candles have closed (00:00 UTC, 07:00 WIB), decide on new ones by the rules of
-   the history test: the same coins, the same market filter, the same limits of the account.
+2. when its candles have closed, decide on new ones by the rules of the history test: the same coins, the
+   same market filter, the same limits of the account. The short-term modes do so every hour, the long-term
+   mode once a day (00:00 UTC, 07:00 WIB).
+
+Each short-term mode has a daily version as a spare. Of the two, the first that passed its test opens trades;
+the other only follows the ones it still has.
 
 It never places an order and never touches the portfolio or the journal. Spot modes read Spot candles, the
 futures mode the contracts' own. An error in one mode undoes that mode's step only and is tried again with
@@ -16,7 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import Container, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
@@ -50,22 +54,48 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("valtrixo.decision.paper")
 BAR_MS = rec.M15
-# in this order: a futures signal refers to the Spot signal of the same coin
-PAPER_MODES = ("spot_days", "futures_days_long", "spot_weeks", "futures_days_fade")
+# Each line: a mode, then its spare. Spot comes first: a futures signal refers to the Spot trade of that coin
+PAPER_GROUPS = (
+    ("spot_hours", "spot_days"),
+    ("futures_hours_long", "futures_days_long"),
+    ("spot_weeks",),
+    ("futures_hours_fade", "futures_days_fade"),
+)
+PAPER_MODES = tuple(k for group in PAPER_GROUPS for k in group)
 NAMES = {
-    "spot_days": "Spot jangka pendek",
-    "futures_days_long": "Futures LONG jangka pendek",
-    "spot_weeks": "Spot jangka panjang",
-    "futures_days_fade": "Futures SHORT jangka pendek",
+    "spot_hours": "Spot jangka pendek (dicek tiap jam)",
+    "spot_days": "Spot jangka pendek (dicek tiap hari)",
+    "futures_hours_long": "Futures LONG (dicek tiap jam)",
+    "futures_days_long": "Futures LONG (dicek tiap hari)",
+    "spot_weeks": "Spot jangka panjang (dicek tiap hari)",
+    "futures_hours_fade": "Futures SHORT (dicek tiap jam)",
+    "futures_days_fade": "Futures SHORT (dicek tiap hari)",
 }
-# how long after the daily close a decision still makes sense; later, the next day decides
-LATE_MS = {"days": 3 * HOUR_MS, "weeks": HOUR_MS}
 DAILY_BARS = 300
+RECENT = {Timeframe.M15: 24, Timeframe.H1: 60, Timeframe.H4: 60}  # what the modes' rules need of a coin
+
+
+def late_limit(m: mo.Mode) -> int:
+    """How long after its candles closed a decision still makes sense; later, the next close decides."""
+    if m.every < DAY_MS:
+        return HOUR_MS // 2
+    return 3 * HOUR_MS if m.term == "days" else HOUR_MS
 
 
 def selected() -> list[mo.Mode]:
     by_key = {m.key: m for m in mo.MODES}
     return [by_key[k] for k in PAPER_MODES]
+
+
+def active(passed: Container[str]) -> list[str]:
+    """Of every group the first mode that passed its history test (record keys in ``passed``)."""
+    by_key = {m.key: m for m in mo.MODES}
+    found = (next((k for k in g if mo.row_key(by_key[k]) in passed), None) for g in PAPER_GROUPS)
+    return [k for k in found if k is not None]
+
+
+def siblings(key: str) -> tuple[str, ...]:
+    return next(g for g in PAPER_GROUPS if key in g)
 
 
 def _ms(at: Any) -> int:
@@ -84,10 +114,12 @@ class ModesPaper:
     def __init__(self, settings: Settings, engine: SignalEngine) -> None:
         self.settings = settings
         self.engine = engine
+        self._days_of: dict[tuple[str, str], Bars] = {}  # daily candles read in this step
 
     async def run(self, session: AsyncSession, run: _Run) -> None:
         summary: dict[str, Any] = {}
         run.summary["modes"] = summary
+        self._days_of.clear()
         reports = await mrepo.passed_reports(session, mo.MODES_VERSION)
         states = await mrepo.states(session)
         for m in selected():
@@ -112,58 +144,60 @@ class ModesPaper:
         for t in await mrepo.running(session, m.key):
             await self._follow(session, run, m, t, costs)
         report = reports.get(mo.row_key(m))
-        if report is None:
-            return {"waiting": "belum lolos uji histori"}
+        chosen = self._chosen(reports)
+        if report is None or m.key not in chosen:
+            return {"waiting": "belum lolos uji histori" if report is None else "diganti versi per jam"}
         now = run.bar + BAR_MS
-        day = now // DAY_MS * DAY_MS
+        at = now // m.every * m.every  # the close it decides on
+        day = at // DAY_MS * DAY_MS
         state = states.get(m.key)
-        if state is not None and state.version == mo.MODES_VERSION and _ms(state.day) >= day:
-            return {"day": day, "strong": state.strong}
-        late = now - day
+        if state is not None and state.version == mo.MODES_VERSION and _ms(state.day) >= at:
+            return {"at": at, "strong": state.strong}
+        late = now - at
         btc = await self._daily(session, m.market, BTC, DAILY_BARS)
         known = len(btc) and int(btc.open_time[-1]) == day - DAY_MS
         market = mo.market_now(btc) if known else None
-        if market is None and (late <= LATE_MS[m.term] or state is None):
+        if market is None and (late <= late_limit(m) or state is None):
             return {"waiting": "candle harian BTC belum lengkap"}
         fresh = state is None or state.version != mo.MODES_VERSION
         before = None if fresh or state is None else state.strong
         if state is None:
-            state = ModeState(mode=m.key, version=mo.MODES_VERSION, day=ms_to_datetime(day))
+            state = ModeState(mode=m.key, version=mo.MODES_VERSION, day=ms_to_datetime(at))
             session.add(state)
         if fresh:
             state.version, state.started_at = mo.MODES_VERSION, ms_to_datetime(now)
-        state.day, state.note = ms_to_datetime(day), None
+        state.day, state.note = ms_to_datetime(at), None
         if market is None:
-            state.note = "Data harian telat, hari ini dilewati."
-            return {"day": day, "skipped": state.note}
+            state.note = "Data harian telat, pengecekan ini dilewati."
+            return {"at": at, "skipped": state.note}
         state.strong, state.distance_pct = market["strong"], market["distance_pct"]
         state.since = ms_to_datetime(market["since"])
         await session.flush()
-        if m.key == self._passed(reports)[0].key:  # once, not per mode
-            await self._market_message(session, day, before, fresh, market, reports)
-        elif fresh and any(s.version == mo.MODES_VERSION for k, s in states.items() if k != m.key):
-            await drepo.queue_message(  # it passed its test after the others had started
-                session, f"modes:start:{mo.MODES_VERSION}:{m.key}", "decision", text.joined_text(NAMES[m.key])
-            )
+        started = [k for k, s in states.items() if s.version == mo.MODES_VERSION and k != m.key]
+        if fresh and started:  # it passed its test after the others had started
+            replaces = any(k in started for k in siblings(m.key))
+            body = text.joined_text(NAMES[m.key], replaces)
+            await drepo.queue_message(session, f"modes:start:{mo.MODES_VERSION}:{m.key}", "decision", body)
+        elif m.key == chosen[0]:  # once, not per mode
+            await self._market_message(session, day, before, fresh, market, chosen)
         new = 0
-        if late > LATE_MS[m.term]:
+        if late > late_limit(m):
             state.note = (
-                "Mulai dihitung dari candle harian berikutnya."
+                "Mulai dihitung dari candle berikutnya."
                 if fresh
-                else "Worker telat jalan, hari ini dilewati."
+                else "Worker telat jalan, pengecekan ini dilewati."
             )
         elif not m.market_filter or market["strong"] == (m.regime > 0):
-            new = await self._decide(session, run, m, state, btc, day, now, report, costs)
+            new = await self._decide(session, run, m, state, at, now, report, costs)
         run.summary["new_signals"] += new
-        log.info("modes.decided", extra=ctx(mode=m.key, day=day, strong=state.strong, new=new))
-        return {"day": day, "strong": state.strong, "new": new}
+        if new or m.every == DAY_MS:
+            log.info("modes.decided", extra=ctx(mode=m.key, at=at, strong=state.strong, new=new))
+        return {"at": at, "strong": state.strong, "new": new}
 
-    def _passed(self, reports: dict[str, SetupRecord]) -> list[mo.Mode]:
-        return [
-            m
-            for m in selected()
-            if mo.row_key(m) in reports and (m.market == "spot" or self.settings.futures_enabled)
-        ]
+    def _chosen(self, reports: dict[str, SetupRecord]) -> list[str]:
+        """The modes that may open trades now."""
+        by_key = {m.key: m for m in selected()}
+        return [k for k in active(reports) if by_key[k].market == "spot" or self.settings.futures_enabled]
 
     async def _market_message(
         self,
@@ -172,12 +206,11 @@ class ModesPaper:
         before: bool | None,
         fresh: bool,
         market: dict[str, Any],
-        reports: dict[str, SetupRecord],
+        chosen: Sequence[str],
     ) -> None:
         strong, distance = market["strong"], market["distance_pct"]
         if fresh:
-            names = [NAMES[m.key] for m in self._passed(reports)]
-            body = text.start_text(names, strong, distance)
+            body = text.start_text([NAMES[k] for k in chosen], strong, distance)
             await drepo.queue_message(session, f"modes:start:{mo.MODES_VERSION}", "decision", body)
         elif before is not None and before != strong:
             await drepo.queue_message(
@@ -291,7 +324,7 @@ class ModesPaper:
             await tell(label, text.target_text(t, m.term, label))
 
     # --------------------------------------------------------------------------------------- new trades
-    async def _coins(self, session: AsyncSession, m: mo.Mode, day: int) -> dict[str, Bars]:
+    async def _coins(self, session: AsyncSession, m: mo.Mode, when: int) -> dict[str, Bars]:
         """Daily candles of the coins that count this month: the most traded ones by the 30 days before it."""
         s = self.settings
         spot = m.market == "spot"
@@ -300,20 +333,23 @@ class ModesPaper:
         )
         if BTC not in symbols:
             symbols.append(BTC)
-        daily = {x: await self._daily(session, m.market, x, DAILY_BARS) for x in symbols}
+        for x in symbols:
+            if (m.market, x) not in self._days_of:
+                self._days_of[m.market, x] = await self._daily(session, m.market, x, DAILY_BARS)
+        daily = {x: self._days_of[m.market, x] for x in symbols}
         excluded = {f"{b.upper()}USDT" for b in s.universe_excluded_base_assets}
         daily = {x: b for x, b in daily.items() if len(b) and x not in excluded}
         size = s.universe_size if spot else s.futures_universe_size
         found = places(
             daily,
-            month_starts(day, day + 1)[0],
-            day + 1,
+            month_starts(when, when + 1)[0],
+            when + 1,
             size=size,
             min_volume=s.universe_min_quote_volume if spot else s.futures_min_quote_volume,
             min_days=s.universe_min_history_days if spot else s.futures_min_history_days,
         )
         chosen = largest(found, m.coins or size)
-        at = np.array([day], dtype=np.int64)
+        at = np.array([when], dtype=np.int64)
         return {x: daily[x] for x, spans in chosen.items() if in_spans(at, spans)[0]}
 
     async def _decide(
@@ -322,27 +358,27 @@ class ModesPaper:
         run: _Run,
         m: mo.Mode,
         state: ModeState,
-        btc_d1: Bars,
-        day: int,
+        at: int,
         now: int,
         report: SetupRecord,
         costs: ExecutionRules,
     ) -> int:
-        coins = await self._coins(session, m, day)
-        busy = {t.symbol for t in await mrepo.running(session, m.key)}
+        day = at // DAY_MS * DAY_MS
+        coins = await self._coins(session, m, at)
+        busy = {t.symbol for k in siblings(m.key) for t in await mrepo.running(session, k)}
         late = [x for x, b in coins.items() if int(b.open_time[-1]) != day - DAY_MS]
         ready = {x: b for x, b in coins.items() if x not in busy and x not in late}
-        found = self._weeks(ready) if m.term == "weeks" else await self._days(session, m, ready, day)
+        found = self._weeks(ready) if m.term == "weeks" else await self._days(session, m, ready, at)
         if late:
             state.note = f"{len(late)} koin dilewati karena candle hariannya telat."
         mine = [t for t in await mrepo.trades(session, mo.MODES_VERSION, [m.key]) if t.state != "missed"]
         held = [pp.Held(t.value, t.result or 0.0, t.state != "closed") for t in mine if t.taken]
-        spot_today = await self._spot_today(session, m, day)
-        until = ms_to_datetime(day + dr.ENTRY_BARS * BAR_MS) if m.term == "days" else None
+        on_spot = await self._on_spot(session, m)
+        until = ms_to_datetime(at + dr.ENTRY_BARS * BAR_MS) if m.term == "days" else None
         close_by = until + timedelta(hours=dr.TREND_PLAN.max_hold_hours) if until is not None else None
         new = 0
         for c in sorted(found, key=lambda c: (-c.volume, c.symbol)):
-            first = self._levels(m, c, day, now, costs)
+            first = self._levels(m, c, at, now, costs)
             if first.state == "missed" or first.stop is None or first.stop_distance is None:
                 continue
             value, worth = pp.position_value(held, first.stop_distance)
@@ -354,7 +390,7 @@ class ModesPaper:
                 side="long" if m.side > 0 else "short",
                 state="waiting",
                 taken=value > 0,
-                signal_at=ms_to_datetime(day),
+                signal_at=ms_to_datetime(at),
                 first_at=ms_to_datetime(now),
                 price=c.price,
                 atr=c.atr,
@@ -375,7 +411,7 @@ class ModesPaper:
             new += 1
             body = (
                 text.same_text(row, m.term)
-                if c.symbol in spot_today
+                if c.symbol in on_spot
                 else text.signal_text(row, m.term, until=until, close_by=close_by)
             )
             await drepo.queue_message(
@@ -383,18 +419,18 @@ class ModesPaper:
             )
         return new
 
-    async def _spot_today(self, session: AsyncSession, m: mo.Mode, day: int) -> set[str]:
+    async def _on_spot(self, session: AsyncSession, m: mo.Mode) -> set[str]:
+        """Coins whose short-term Spot trade is running: a futures long on them is the same trade again."""
         if m.market != "futures" or m.side < 0:
             return set()
-        rows = await mrepo.trades(session, mo.MODES_VERSION, ["spot_days"])
-        return {t.symbol for t in rows if t.taken and _ms(t.signal_at) == day}
+        return {t.symbol for k in PAPER_GROUPS[0] for t in await mrepo.running(session, k) if t.taken}
 
     @staticmethod
-    def _levels(m: mo.Mode, c: _Candidate, day: int, now: int, costs: ExecutionRules) -> pp.Trade:
+    def _levels(m: mo.Mode, c: _Candidate, at: int, now: int, costs: ExecutionRules) -> pp.Trade:
         """Stop and targets at the signal's price."""
         if m.term == "days":
             nothing = rec.quarter_hours(Bars.from_candles(Timeframe.H1, []))
-            return pp.follow_days(nothing, m.strategies[0], day, now, c.price, c.atr, costs, m.side)
+            return pp.follow_days(nothing, m.strategies[0], at, now, c.price, c.atr, costs, m.side)
         stop = c.price - mo.WEEKS_STOP_ATR * c.atr
         distance = 1 - stop / c.price
         ok = mo.MIN_STOP < distance < mo.MAX_STOP
@@ -411,17 +447,22 @@ class ModesPaper:
         return out
 
     async def _days(
-        self, session: AsyncSession, m: mo.Mode, coins: dict[str, Bars], day: int
+        self, session: AsyncSession, m: mo.Mode, coins: dict[str, Bars], at: int
     ) -> list[_Candidate]:
         load = self.engine._futures_frames if m.market == "futures" else self.engine._frames
         btc = await load(session, BTC)
         out = []
         for symbol, b in coins.items():
-            frames = btc if symbol == BTC else await load(session, symbol)
-            at = np.flatnonzero(frames[Timeframe.M15].open_time == day - BAR_MS)
-            if not len(at):
+            frames = btc
+            if symbol != BTC:
+                frames = {Timeframe.D1: b}
+                for tf, limit in RECENT.items():
+                    frames[tf] = await self._bars(session, m.market, symbol, tf, limit, None, None)
+            hit = np.flatnonzero(frames[Timeframe.M15].open_time == at - BAR_MS)
+            newest = frames[Timeframe.H1].close_time
+            if not len(hit) or not len(newest) or int(newest[-1]) < at - 1:
                 continue
-            i = int(at[0])
+            i = int(hit[0])
             found = await asyncio.to_thread(self._setup, m.strategies, frames, btc, i)
             if found is not None:
                 price, atr = found

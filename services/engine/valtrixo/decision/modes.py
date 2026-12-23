@@ -21,8 +21,11 @@ its result; the daily breakout alone trades half as often and earns about three 
 docs/TRADING_MODES.md has how both were found and everything that was tried.
 
 Shorting breakdowns earned no more than shorting at random. The short mode now does the opposite: it shorts
-weak coins while they bounce, in a market that is healthy as a whole. It has a new key, so the other modes and
-their PAPER trades go on as they were.
+weak coins while they bounce, in a market that is healthy as a whole.
+
+Waiting for the daily close cost part of the move, so the short-term modes now look every hour, with the
+levels and stops of the daily rules. The daily versions stay as spares: PAPER uses them when the hourly ones
+fail. Changed rules get new keys, so the other modes and their PAPER trades go on as they were.
 """
 
 from __future__ import annotations
@@ -36,7 +39,7 @@ from typing import Any
 import numpy as np
 
 from valtrixo.backtest.positions import ExecutionRules
-from valtrixo.core.timeframes import DAY_MS, Timeframe
+from valtrixo.core.timeframes import DAY_MS, HOUR_MS, Timeframe
 from valtrixo.decision import records as rec
 from valtrixo.forecast.features import Funding
 from valtrixo.forecast.history import Span, in_spans, month_starts
@@ -70,9 +73,9 @@ MIN_PAST = 30  # finished trades before their results may be used to say what is
 WIN_TOLERANCE = 0.10
 RANGE_SHARE = (0.35, 0.65)  # of winners inside a range that should hold half of them
 BEST = 5
-# one-sided 95% when nine candidates have been tested (Bonferroni): four modes, two of them in three versions,
-# one in two
-Z_STRICT = 2.54
+# one-sided 95% when twelve candidates have been tested (Bonferroni): Spot and futures buys in four versions
+# each, shorts in three, the weeks mode in one
+Z_STRICT = 2.64
 
 # --- the same coins and exits, bought at random moments: what the signal itself adds
 RANDOM_DRAWS = 6  # random moments per real trade
@@ -92,60 +95,72 @@ class Mode:
     coins: int | None = None  # only the most traded so many of the month; None: every coin that counts
     needs: int = 0  # the market the filter wants: +1 healthy, -1 weak, 0 the one that suits the side
     of: str | None = None  # a comparison for this mode, not a candidate
+    every: int = DAY_MS  # how often it decides
+    spare: bool = False  # a comparison that is tested in full: PAPER uses it when the mode itself fails
 
     @property
     def regime(self) -> int:
         return self.needs or self.side
 
+    @property
+    def full(self) -> bool:
+        """Whether it is compared with random entries: only then can it pass."""
+        return self.term == "days" and (self.of is None or self.spare)
 
-DAILY_TREND, LONG_TREND = ("trend_1d",), ("trend_4h", "trend_1d")
-SHORT_TREND = ("trend_4h_short", "trend_1d_short")
-FADE = ("fade_1d_short",)
+
+HOURLY_TREND, DAILY_TREND = ("trend_1d_hourly",), ("trend_1d",)
+HOURLY_FADE, FADE = ("fade_hourly_short",), ("fade_1d_short",)
+BREAKDOWN = ("trend_4h_short", "trend_1d_short")
+
+
+def _hours(key: str, market: str, side: int, strategies: tuple[str, ...], **kw: Any) -> Mode:
+    """A short-term mode that looks every hour, in a healthy market."""
+    return Mode(key, market, side, "days", strategies, needs=1, every=HOUR_MS, **kw)
+
+
 MODES: tuple[Mode, ...] = (
-    Mode("spot_days", "spot", 1, "days", DAILY_TREND, coins=LARGEST),
-    Mode("spot_days_any", "spot", 1, "days", DAILY_TREND, market_filter=False, coins=LARGEST, of="spot_days"),
-    Mode("spot_days_10", "spot", 1, "days", DAILY_TREND, coins=10, of="spot_days"),
-    Mode("spot_days_20", "spot", 1, "days", DAILY_TREND, coins=20, of="spot_days"),
-    Mode("spot_days_all", "spot", 1, "days", DAILY_TREND, of="spot_days"),
-    Mode("spot_days_4h", "spot", 1, "days", LONG_TREND, coins=LARGEST, of="spot_days"),
+    _hours("spot_hours", "spot", 1, HOURLY_TREND, coins=LARGEST),
+    _hours("spot_hours_any", "spot", 1, HOURLY_TREND, coins=LARGEST, market_filter=False, of="spot_hours"),
+    _hours("spot_hours_10", "spot", 1, HOURLY_TREND, coins=10, of="spot_hours"),
+    _hours("spot_hours_20", "spot", 1, HOURLY_TREND, coins=20, of="spot_hours"),
+    _hours("spot_hours_all", "spot", 1, HOURLY_TREND, of="spot_hours"),
+    Mode("spot_days", "spot", 1, "days", DAILY_TREND, coins=LARGEST, of="spot_hours", spare=True),
     Mode("spot_weeks", "spot", 1, "weeks"),
     Mode("spot_weeks_any", "spot", 1, "weeks", market_filter=False, of="spot_weeks"),
     Mode("spot_weeks_late", "spot", 1, "weeks", late_days=1, of="spot_weeks"),
-    Mode("futures_days_long", "futures", 1, "days", DAILY_TREND, coins=LARGEST),
+    _hours("futures_hours_long", "futures", 1, HOURLY_TREND, coins=LARGEST),
+    _hours(
+        "futures_hours_long_any",
+        "futures",
+        1,
+        HOURLY_TREND,
+        coins=LARGEST,
+        market_filter=False,
+        of="futures_hours_long",
+    ),
+    _hours("futures_hours_long_10", "futures", 1, HOURLY_TREND, coins=10, of="futures_hours_long"),
+    _hours("futures_hours_long_20", "futures", 1, HOURLY_TREND, coins=20, of="futures_hours_long"),
+    _hours("futures_hours_long_all", "futures", 1, HOURLY_TREND, of="futures_hours_long"),
     Mode(
-        "futures_days_long_any",
+        "futures_days_long",
         "futures",
         1,
         "days",
         DAILY_TREND,
-        market_filter=False,
         coins=LARGEST,
-        of="futures_days_long",
+        of="futures_hours_long",
+        spare=True,
     ),
-    Mode("futures_days_long_10", "futures", 1, "days", DAILY_TREND, coins=10, of="futures_days_long"),
-    Mode("futures_days_long_20", "futures", 1, "days", DAILY_TREND, coins=20, of="futures_days_long"),
-    Mode("futures_days_long_all", "futures", 1, "days", DAILY_TREND, of="futures_days_long"),
-    Mode("futures_days_long_4h", "futures", 1, "days", LONG_TREND, coins=LARGEST, of="futures_days_long"),
-    Mode("futures_days_fade", "futures", -1, "days", FADE, needs=1),
-    Mode(
-        "futures_days_fade_any",
-        "futures",
-        -1,
-        "days",
-        FADE,
-        market_filter=False,
-        needs=1,
-        of="futures_days_fade",
+    _hours("futures_hours_fade", "futures", -1, HOURLY_FADE),
+    _hours(
+        "futures_hours_fade_any", "futures", -1, HOURLY_FADE, market_filter=False, of="futures_hours_fade"
     ),
-    Mode("futures_days_fade_15", "futures", -1, "days", FADE, coins=LARGEST, needs=1, of="futures_days_fade"),
+    _hours("futures_hours_fade_15", "futures", -1, HOURLY_FADE, coins=LARGEST, of="futures_hours_fade"),
+    _hours("futures_hours_fade_20", "futures", -1, ("fade20_hourly_short",), of="futures_hours_fade"),
+    _hours("futures_hours_fade_30", "futures", -1, ("fade30_hourly_short",), of="futures_hours_fade"),
+    Mode("futures_days_fade", "futures", -1, "days", FADE, needs=1, of="futures_hours_fade", spare=True),
     Mode(
-        "futures_days_fade_20", "futures", -1, "days", ("fade20_1d_short",), needs=1, of="futures_days_fade"
-    ),
-    Mode(
-        "futures_days_fade_30", "futures", -1, "days", ("fade30_1d_short",), needs=1, of="futures_days_fade"
-    ),
-    Mode(
-        "futures_days_short", "futures", -1, "days", SHORT_TREND, market_filter=False, of="futures_days_fade"
+        "futures_days_short", "futures", -1, "days", BREAKDOWN, market_filter=False, of="futures_hours_fade"
     ),
 )
 

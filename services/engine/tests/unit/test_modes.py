@@ -14,6 +14,7 @@ from valtrixo.core.timeframes import DAY_MS, HOUR_MS, Timeframe
 from valtrixo.decision import modes as mo
 from valtrixo.decision import records as rec
 from valtrixo.decision import rules as dr
+from valtrixo.signals import indicators as ind
 from valtrixo.signals.bars import Bars, aggregate
 from valtrixo.signals.strategies import STRATEGIES, any_strategy
 
@@ -356,13 +357,13 @@ def test_days_the_choice_of_coins_never_saw_are_shown_apart() -> None:
     first = (start - T0) / DAY_MS
     rows = [trade(first + d, 0.1 if d < 400 else -0.1) for d in range(0, 500, 10)]
     btc = daily(np.linspace(100, 101, 900), start=start - 300 * DAY_MS)
-    mode = next(m for m in mo.MODES if m.key == "spot_days")
+    mode = next(m for m in mo.MODES if m.key == "spot_hours")
     r = mo.report(mode, rows, start, start + 520 * DAY_MS, btc, COSTS, pool=[[t] for t in rows])
     assert r["unseen"]["from"] == mo.UNSEEN_FROM and r["unseen"]["taken"] == 10
     assert r["unseen"]["return_pct"] < 0 < r["account"]["return_pct"] and r["largest"] == mo.LARGEST
     assert r["random"]["beaten"] == 0.0  # the random trades are the same ones here, so nothing is beaten
     assert next(c["passed"] for c in r["checks"] if c["code"] == "better_than_random") is False
-    comparison = next(m for m in mo.MODES if m.key == "spot_days_all")
+    comparison = next(m for m in mo.MODES if m.key == "spot_hours_all")
     plain = mo.report(comparison, rows, start, start + 520 * DAY_MS, btc, COSTS)
     assert plain["unseen"] is None and plain["random"] is None
 
@@ -378,12 +379,77 @@ def test_the_page_can_say_whether_the_market_is_healthy_now() -> None:
     assert mo.market_now(daily(up[:150])) is None
 
 
-def test_short_term_buys_follow_daily_candles_only() -> None:
+def test_hourly_modes_have_the_daily_rule_as_their_spare() -> None:
     by_key = {m.key: m for m in mo.MODES}
-    for key in ("spot_days", "futures_days_long"):
-        assert by_key[key].strategies == ("trend_1d",) and by_key[key].coins == mo.LARGEST
-        old = by_key[f"{key}_4h"]  # version 3 stays next to it
-        assert old.strategies == ("trend_4h", "trend_1d") and old.coins == mo.LARGEST and old.of == key
+    for key, spare in (
+        ("spot_hours", "spot_days"),
+        ("futures_hours_long", "futures_days_long"),
+        ("futures_hours_fade", "futures_days_fade"),
+    ):
+        new, old = by_key[key], by_key[spare]
+        assert new.every == HOUR_MS and old.every == DAY_MS and old.of == key and old.spare
+        assert (new.side, new.coins, new.market) == (old.side, old.coins, old.market)
+        assert new.regime == old.regime == 1
+
+
+def test_the_hourly_breakout_fires_once_in_the_hour_the_daily_level_breaks() -> None:
+    n = 130
+    closes = np.concatenate([np.linspace(80, 100, 100), np.full(30, 99.0)])
+    d1 = daily(closes)
+    top = float(d1.high[105:125].max())  # the level on day 125
+    hours = np.full(n * 24, 99.0)
+    at = 125 * 24
+    hours[at + 9 : at + 14] = top * 1.01  # breaks out at 10:00 and falls back at 14:00
+    hours[at + 17 : at + 24] = top * 1.02  # and again at 18:00, now until midnight
+    t = T0 + np.arange(n * 24, dtype=np.int64) * HOUR_MS
+    h1 = Bars(Timeframe.H1, t, hours, hours, hours, hours, np.ones(n * 24))
+    frames = rec.frames_from(h1, d1)
+    rule = any_strategy("trend_1d_hourly")
+    s = rule.evaluate(frames, None)
+    fired = [(int(x) - T0 + rec.M15) // HOUR_MS - at for x in s.open_time[s.entry]]
+    assert fired == [10, 18]  # the close of the first hour above the level, not the hours after it
+    i = int(np.flatnonzero(s.entry)[0])
+    atr = ind.atr(d1.high, d1.low, d1.close, 14)
+    assert s.features["atr"][i] == pytest.approx(atr[124]) and s.features["breakout_level"][i] == top
+
+    # nothing of the running day or later is used
+    known = np.searchsorted(d1.open_time, T0 + 125 * DAY_MS)
+    cut_day = rule.evaluate(rec.frames_from(cut(h1, at + 10), cut(d1, known)), None)
+    assert bool(cut_day.entry[-1]) and cut_day.features["atr"][-1] == s.features["atr"][i]
+
+
+def test_at_midnight_the_day_just_over_is_not_its_own_level() -> None:
+    n = 120
+    d1 = daily(np.concatenate([np.linspace(80, 100, 100), np.full(20, 99.0)]))
+    top = float(d1.high[90:110].max())
+    hours = np.full(n * 24, 99.0)
+    hours[111 * 24 - 1] = top * 1.01  # breaks out in the last hour of day 110
+    d1.high[110], d1.close[110] = top * 1.03, top * 1.01  # of which the daily candle has the high already
+    t = T0 + np.arange(n * 24, dtype=np.int64) * HOUR_MS
+    h1 = Bars(Timeframe.H1, t, hours, hours, hours, hours, np.ones(n * 24))
+    s = any_strategy("trend_1d_hourly").evaluate(rec.frames_from(h1, d1), None)
+    assert [(int(x) - T0 + rec.M15) // DAY_MS for x in s.open_time[s.entry]] == [111]
+
+
+def test_the_hourly_fade_compares_with_the_same_days_as_the_daily_one() -> None:
+    n = 100
+    closes = np.full(n, 100.0)
+    closes[60:75] = np.linspace(98, 60, 15)
+    closes[75:] = 60.0
+    d1 = daily(closes)
+    hours = np.repeat(closes, 24)
+    hours[84 * 24 + 5 :][:30] = 64.0  # +6.7% on a week ago, from the sixth hour of day 84
+    t = T0 + np.arange(n * 24, dtype=np.int64) * HOUR_MS
+    h1 = Bars(Timeframe.H1, t, hours, hours, hours, hours, np.ones(n * 24))
+    frames = rec.frames_from(h1, d1)
+    s = any_strategy("fade_hourly_short").evaluate(frames, None)
+    fired = (s.open_time[s.entry] - T0 + rec.M15) // HOUR_MS
+    assert fired.tolist() == [84 * 24 + 6] and s.side == -1
+    i = int(np.flatnonzero(s.entry)[0])
+    assert s.features["change_30d"][i] == pytest.approx(64 / closes[54] - 1)
+    assert s.features["change_7d"][i] == pytest.approx(64 / closes[77] - 1)
+    at_close = int(np.searchsorted(s.open_time, T0 + 85 * DAY_MS)) - 1  # as the daily rule at that close
+    assert s.features["change_30d"][at_close] == pytest.approx(64 / closes[54] - 1)
 
 
 def test_modes_have_unique_keys_and_every_comparison_belongs_to_a_mode() -> None:
@@ -391,9 +457,17 @@ def test_modes_have_unique_keys_and_every_comparison_belongs_to_a_mode() -> None
     assert len(set(keys)) == len(keys) and all(len(mo.row_key(m)) <= 40 for m in mo.MODES)
     assert all(m.of is None or m.of in keys for m in mo.MODES)
     assert [m.key for m in mo.MODES if m.of is None] == [
-        "spot_days",
+        "spot_hours",
         "spot_weeks",
+        "futures_hours_long",
+        "futures_hours_fade",
+    ]
+    assert [m.key for m in mo.MODES if m.full] == [
+        "spot_hours",
+        "spot_days",
+        "futures_hours_long",
         "futures_days_long",
+        "futures_hours_fade",
         "futures_days_fade",
     ]
 
@@ -427,4 +501,4 @@ def test_the_short_mode_sells_the_bounce_of_a_weak_coin_in_a_healthy_market() ->
         mo.MARKET_DAYS = old
     by_key = {m.key: m for m in mo.MODES}
     assert by_key["futures_days_fade"].regime == 1 and by_key["futures_days_short"].regime == -1
-    assert by_key["futures_days_long"].regime == by_key["spot_weeks"].regime == 1
+    assert by_key["futures_hours_long"].regime == by_key["spot_weeks"].regime == 1

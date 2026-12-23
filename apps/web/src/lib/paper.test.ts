@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { between, days, paperMarket, percent0, waitingNote } from "./paper.ts";
+import { between, cadence, days, paperMarket, percent0, waitingNote } from "./paper.ts";
 import type { PaperMode } from "./types.ts";
 
 const mode = (x: Partial<PaperMode>): PaperMode => ({
@@ -9,6 +9,8 @@ const mode = (x: Partial<PaperMode>): PaperMode => ({
   market: "spot",
   term: "days",
   passed: true,
+  every_hours: 1,
+  active: true,
   started_at: null,
   checked: null,
   strong: null,
@@ -28,6 +30,8 @@ test("a range of potential reads as one figure when both ends round to the same"
   assert.equal(percent0(-0.2), "0%");
   assert.equal(days([0.4, 1.2]), "1 hari");
   assert.equal(days([2.6, 7]), "3 sampai 7 hari");
+  assert.equal(cadence({ every_hours: 1 }), "dicek tiap jam");
+  assert.match(cadence({ every_hours: 24 }), /sekali sehari/);
 });
 
 test("the page says why nothing is bought, or what is still missing", () => {

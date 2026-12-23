@@ -10,7 +10,10 @@ no edge: −0.08R per trade on Spot and 0.00R on futures. The owner wants two ki
 saying how much it usually makes and until when. Before such signals exist, both ways of trading have to show that they
 work.
 
-**Version 4 (this one)** takes the 4H breakout out of the short-term buys; they follow daily candles only. Version 3 had
+**Hourly versions (step 4g)** are the main short-term modes now: the same levels and stops, looked at every hour instead
+of at the daily close. The daily versions stay as spares.
+
+**Version 4** takes the 4H breakout out of the short-term buys; they follow daily candles only. Version 3 had
 limited them to the largest coins and added a comparison with random entries for every short-term mode. The long-term mode
 and the short mode keep their rules.
 
@@ -20,7 +23,7 @@ and the short mode keep their rules.
 | --- | --- | --- |
 | Market | Spot long; futures long and short | Spot long |
 | Coins | longs: the 15 most traded of the month; shorts: the 50 most traded | the 50 most traded of the month |
-| Enter | longs: the existing trend breakout on 1D; shorts: a coin that fell more than 25% in 30 days and rose more than 5% in the last 7 | the daily close is above the closes of 10, 20, 40 and 80 days ago |
+| Enter | in the first hour that closes with: longs, the price above the high of the last 20 days; shorts, a coin down more than 25% in 30 days and up more than 5% in 7 | the daily close is above the closes of 10, 20, 40 and 80 days ago |
 | Only when | BTC's daily close is above its 200-day average, for longs and shorts | the same |
 | Sell | stop 2 ATR, targets at 2R and 4R, trailing stop, a week at most | at most two of the four horizons are still up, BTC falls below its average, or a stop 3 daily ATR below the entry |
 | Tested on | three years, hourly candles | from January 2019, daily candles |
@@ -50,7 +53,8 @@ Written down on 23 December 2026, before the test ran on the server.
 - **failed** (tidak lolos): one or more conditions missed. No signals.
 - **paper** (lolos, belum terbukti): all met. It may go on to PAPER signals in a next step.
 - **proven** (lolos, buktinya kuat): all met, and the lower bound of the average monthly result is above zero at a
-  level that allows for the nine candidates tested so far: four modes, two of them in three versions and one in two.
+  level that allows for the twelve candidates tested so far: Spot and futures buys in four versions each, shorts in
+  three, the weeks mode in one.
 
 Neither is permission to use real money; that comes after paper trading that resembles the test.
 
@@ -143,6 +147,34 @@ expected. Only days from 24 December 2026 are new to the rule. The page shows th
 With 10, 15 and 20 coins the Spot buys made +56, +48 and +66%, the futures buys +36, +55 and +49%; with all 50 coins +5
 and +8%. Both follow the same daily breakout, so they are one piece of evidence, not two.
 
+### Looking every hour instead of once a day
+
+A breakout at ten in the morning was reported the next morning at seven. On the ten large coins with real hourly candles
+(September 2022 to December 2026, while among the 15 most traded, Spot costs), with the same level, stop and exits:
+
+| Looked at | Trades | Result | Deepest fall | Double cost | Halves |
+| --- | --- | --- | --- | --- | --- |
+| at the daily close | 238 | +95% | 20% | +79% | +29 / +54% |
+| every 12 hours | 256 | +99% | 20% | +80% | +32 / +54% |
+| every 4 hours | 274 | +109% | 18% | +89% | +38 / +53% |
+| **every hour** | 286 | +125% | 16% | +103% | +43 / +60% |
+
+The hourly look costs false alarms: of the breakouts during a day 38% were below the level again at its close. The others
+were already 2.4% higher by then on average, which is worth more. It was better for the 15, 20, 30, 40 and 55-day high (as
+good for the 10-day one), for the 5, 10, 15 and 50 most traded coins, and in no year worse. It beat all of 60 sets of
+random entries.
+
+This is not the 4H breakout that failed: that one used the high of five days and a stop from the 4H range. Here the level
+and the stop are those of the daily chart; only the moment differs.
+
+**It has to be acted on.** Entered an hour after the signal the result falls to +88%, the same as the daily version an hour
+late (+87%). The advantage is only there for who is quick.
+
+Shorting the bounce every hour went the same way on these coins (25 trades and +6.2% per trade, against 17 and +4.5%),
+which is too few to mean much.
+
+If an hourly version fails the test on the server and its daily version passes, PAPER uses the daily one.
+
 ### Shorts: breakdowns have no edge
 
 Short versions of the breakdown and of trend following were tested on the wide daily data from 2019 to May 2026: the breakdown rule on 50 coins, only older or
@@ -213,11 +245,14 @@ counts.
 
 ## PAPER trades
 
-Since step 4e the modes that passed (`PAPER_MODES` in `decision/paper_service.py`: Spot days, futures days long, Spot
-weeks, and the new short mode as soon as it passes) are followed on live prices. Nothing is bought or sold and no order is sent.
+Since step 4e the modes that passed are followed on live prices. Nothing is bought or sold and no order is sent.
 
-- **When.** Once a day, when the daily candles close at 00:00 UTC (07:00 WIB). A worker that starts later still decides
-  within three hours (days) or one hour (weeks); after that the next day decides.
+- **Which version.** `PAPER_GROUPS` in `decision/paper_service.py` lists each short-term mode with its daily spare. The
+  first of the two that passed opens trades. When the hourly one passes later it takes over; the daily one finishes the
+  trades it has.
+- **When.** The hourly modes at every full hour, the others when the daily candles close at 00:00 UTC (07:00 WIB). A
+  worker that comes late still decides within half an hour (hourly), three hours (daily) or one hour (weeks); after that
+  the next close decides.
 - **Which coins.** The most traded of the month by the 30 days before it, as in the test, but among the pairs whose
   candles the worker stores (the live universe). A coin that traded a lot last month and has left the universe is missed.
 - **The account.** Every mode has its own PAPER account with the limits of the test: 1% risk, 10 positions, 20% per coin,
@@ -234,7 +269,7 @@ A mode that passed once with this version keeps going, also when a later weekly 
 spoil the comparison. A new `MODES_VERSION` starts a new comparison.
 
 **Checked against the test.** Replaying the live engine over real 15-minute candles of ten coins (5 May to 20 June 2025)
-gave the same 12 short-term and 15 long-term Spot trades as the test on the same candles; the short-term account ended at
+gave the same 12 short-term (daily version) and 15 long-term Spot trades as the test on the same candles; the short-term account ended at
 +4.19% in both. Unit tests repeat this on made-up prices, with funding.
 
 **When is it enough?** After two to three months in which the modes could buy, compare the table on the Sinyal page with

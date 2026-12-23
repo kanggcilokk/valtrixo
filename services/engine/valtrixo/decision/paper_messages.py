@@ -72,7 +72,7 @@ def signal_text(t: ModeTrade, term: str, *, until: datetime | None, close_by: da
         zone = dr.entry_zone(t.price, t.atr, 1 if t.side == "long" else -1)
         lines.append(
             f"Entry: {price_text(zone.low)} - {price_text(zone.high)}, sampai {_clock(until)}; "
-            "lewat itu jangan dikejar"
+            "lewat itu jangan dikejar. Makin cepat makin bagus."
         )
     else:
         lines.append(f"Beli di harga pasar, sekitar {price_text(t.price)}")
@@ -102,7 +102,7 @@ def same_text(t: ModeTrade, term: str) -> str:
     stop = f", stop {price_text(t.stop)}" if t.stop is not None else ""
     return (
         f"{_title(t, term)}\n"
-        f"Sinyalnya sama dengan BUY Spot barusan: harga {price_text(t.price)}{stop}.\n"
+        f"Sinyalnya sama dengan BUY Spot yang sedang jalan: harga {price_text(t.price)}{stop}.\n"
         "Pilih salah satu, Spot atau Futures. Ambil dua-duanya berarti risikonya dobel di koin yang sama."
     )
 
@@ -156,13 +156,14 @@ def market_text(strong: bool, distance_pct: float) -> str:
     )
 
 
-def joined_text(name: str) -> str:
-    return f"<b>{LABEL} · {name}</b> lolos uji histori dan ikut uji coba mulai hari ini."
+def joined_text(name: str, replaces: bool) -> str:
+    more = " Versi hariannya tidak membuka trade baru lagi." if replaces else ""
+    return f"<b>{LABEL} · {name}</b> lolos uji histori dan ikut uji coba mulai sekarang.{more}"
 
 
 def start_text(names: Sequence[str], strong: bool, distance_pct: float) -> str:
     now = (
-        "Sinyal datang kalau ada setup, paling cepat setelah candle harian tutup jam 07:00 WIB."
+        "Sinyal datang kalau ada setup."
         if strong
         else "Selama itu tidak ada sinyal baru. Kamu dikabari begitu pasarnya sehat lagi."
     )

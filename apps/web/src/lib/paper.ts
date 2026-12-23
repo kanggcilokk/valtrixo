@@ -3,10 +3,13 @@
 import type { PaperMode, PaperTrade } from "./types";
 
 export const MODE_NAMES: Record<string, string> = {
+  spot_hours: "Spot jangka pendek",
   spot_days: "Spot jangka pendek",
-  futures_days_long: "Futures LONG jangka pendek",
+  futures_hours_long: "Futures LONG",
+  futures_days_long: "Futures LONG",
   spot_weeks: "Spot jangka panjang",
-  futures_days_fade: "Futures SHORT jangka pendek",
+  futures_hours_fade: "Futures SHORT",
+  futures_days_fade: "Futures SHORT",
 };
 
 export const EXIT_WORDS: Record<string, string> = {
@@ -41,6 +44,11 @@ export function waitingNote(t: Pick<PaperTrade, "state" | "until" | "hits">, ter
   if (t.state === "open") return t.hits.length ? `${t.hits.at(-1)?.toUpperCase()} tercapai` : "Posisi berjalan";
   if (term === "weeks" || !t.until) return "Dibeli di candle berikutnya";
   return `Menunggu harga di zona entry, sampai ${clock(t.until)}`;
+}
+
+/** How often a mode looks for new trades: "dicek tiap jam". */
+export function cadence(m: Pick<PaperMode, "every_hours">): string {
+  return m.every_hours === 1 ? "dicek tiap jam" : "dicek sekali sehari, 07:00 WIB";
 }
 
 /** What the market filter says now, and what follows from it. */
