@@ -39,6 +39,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: apps/web/package.json # it pins the pnpm version; there is none in the root
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
