@@ -17,6 +17,7 @@ from valtrixo.db.models import (
     PortfolioTransactionAudit,
 )
 from valtrixo.portfolio.ledger import QUOTE, Kind, Tx, replay
+from valtrixo.portfolio.lots import Coin, split
 
 WRITE_LOCK = 7_300_001  # transaction-scoped advisory lock: one portfolio write at a time
 SNAPSHOT_FIELDS = (
@@ -33,6 +34,7 @@ SNAPSHOT_FIELDS = (
     "status",
     "reversed_at",
     "reverse_reason",
+    "mode_trade_id",
 )
 
 
@@ -149,6 +151,12 @@ async def latest_closes(session: AsyncSession, symbols: list[str]) -> dict[str, 
         .join(newest, (newest.c.asset_id == MarketCandle.asset_id) & (newest.c.t == MarketCandle.close_time))
     )
     return {sym: (close, at) for sym, close, at in (await session.execute(q)).all()}
+
+
+async def coins(session: AsyncSession) -> dict[str, Coin]:
+    """Every coin's free part and what is left of each signal the owner followed."""
+    rows = await active_transactions(session)
+    return split(((to_tx(r), r.mode_trade_id) for r in rows), strict=False)
 
 
 async def held_symbols(session: AsyncSession) -> list[str]:

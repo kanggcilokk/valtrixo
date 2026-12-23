@@ -420,6 +420,8 @@ class TradingJournal(Base):
     asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id", ondelete="RESTRICT"), nullable=False)
     signal_id: Mapped[int | None] = mapped_column(ForeignKey("signals.id", ondelete="SET NULL"))
     strategy_id: Mapped[int | None] = mapped_column(ForeignKey("strategies.id", ondelete="SET NULL"))
+    # the PAPER trade of a trading mode that this real trade follows; set by the owner only
+    mode_trade_id: Mapped[int | None] = mapped_column(ForeignKey("mode_trades.id", ondelete="RESTRICT"))
     is_paper: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     market: Mapped[str] = mapped_column(String(8), nullable=False, server_default=text("'spot'"))
     side: Mapped[str] = mapped_column(String(5), nullable=False, server_default=text("'long'"))
@@ -458,6 +460,12 @@ class TradingJournal(Base):
             "leverage IS NULL OR (market = 'futures' AND leverage BETWEEN 1 AND 125)", name="leverage"
         ),
         CheckConstraint("fees >= 0", name="fees"),
+        CheckConstraint("mode_trade_id IS NULL OR NOT is_paper", name="mode_trade"),
+        Index(
+            "ix_trading_journal_mode_trade",
+            "mode_trade_id",
+            postgresql_where=text("mode_trade_id IS NOT NULL"),
+        ),
         Index("ix_trading_journal_entry_time", text("entry_time DESC")),
         Index("ix_trading_journal_asset", "asset_id"),
         Index("ix_trading_journal_exit_time", "exit_time"),
@@ -787,6 +795,8 @@ class PortfolioTransaction(Base):
     status: Mapped[str] = mapped_column(String(10), nullable=False, server_default=text("'active'"))
     reversed_at: Mapped[datetime | None] = _ts()
     reverse_reason: Mapped[str | None] = mapped_column(Text)
+    # the PAPER trade a BUY follows, or the one whose position a SELL closes; set by the owner only
+    mode_trade_id: Mapped[int | None] = mapped_column(ForeignKey("mode_trades.id", ondelete="RESTRICT"))
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
@@ -810,6 +820,12 @@ class PortfolioTransaction(Base):
         ),
         CheckConstraint("status IN ('active','reversed')", name="status"),
         CheckConstraint("(status = 'reversed') = (reversed_at IS NOT NULL)", name="reversed_complete"),
+        CheckConstraint("mode_trade_id IS NULL OR kind IN ('BUY','SELL')", name="mode_trade"),
+        Index(
+            "ix_portfolio_transactions_mode_trade",
+            "mode_trade_id",
+            postgresql_where=text("mode_trade_id IS NOT NULL"),
+        ),
         Index("ix_portfolio_transactions_asset_time", "asset", "executed_at"),
         Index("ix_portfolio_transactions_time", "executed_at"),
     )

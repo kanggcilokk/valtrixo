@@ -30,6 +30,8 @@ class TransactionIn(BaseModel):
     fee_usdt: NonNegative | None = None
     executed_at: AwareDatetime
     note: Annotated[str | None, Field(max_length=500)] = None
+    # the PAPER trade this BUY follows, or whose position this SELL closes; null: no signal
+    mode_trade_id: Annotated[int | None, Field(ge=1)] = None
 
     @field_validator("asset", "fee_asset")
     @classmethod
@@ -45,6 +47,8 @@ class TransactionIn(BaseModel):
                 raise ValueError("DEPOSIT dan WITHDRAW tidak memakai harga")
             if self.fee > 0 and (self.fee_asset or "USDT") != "USDT":
                 raise ValueError("fee DEPOSIT atau WITHDRAW harus dalam USDT")
+            if self.mode_trade_id is not None:
+                raise ValueError("DEPOSIT dan WITHDRAW tidak mengikuti sinyal")
         else:
             if self.asset == "USDT":
                 raise ValueError("BUY dan SELL untuk koin lawan USDT, misalnya BTC")
@@ -101,6 +105,8 @@ class TransactionOut(BaseModel):
     status: Literal["active", "reversed"]
     reversed_at: datetime | None
     reverse_reason: str | None
+    mode_trade_id: int | None = None
+    follows: str | None = None  # the mode of that signal, e.g. "spot_hours"
     created_at: datetime
     updated_at: datetime
     audit: list[AuditOut] = []

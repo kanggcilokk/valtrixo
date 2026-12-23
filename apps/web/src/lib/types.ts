@@ -240,6 +240,8 @@ export interface JournalEntry {
   status: "open" | "closed";
   is_paper: boolean;
   signal_id?: number | null;
+  mode_trade_id?: number | null;
+  follows?: string | null;
   market: Market;
   side: Side;
   leverage: number | null;
@@ -806,6 +808,11 @@ export interface Decision {
     entry?: number;
     leverage?: number | null;
     result_pct?: number;
+    /** Set when the advice follows a signal: its mode, and the levels worked out from the owner's entry. */
+    mode?: string;
+    term?: "days" | "weeks";
+    stage?: string;
+    stop?: number | null;
     best?: { strategy: string; strategy_name: string; side: "long" | "short"; score: ScoreCard; record: string };
   };
 }
@@ -980,6 +987,22 @@ export interface GuardState {
   backup: { at: string | null; bytes: number | null; copies: boolean; copy_at: string | null; copy_error: string | null };
 }
 
+/** A signal that a real trade can say it follows. */
+export interface Linkable {
+  id: number;
+  mode: string;
+  term: "days" | "weeks";
+  market: "spot" | "futures";
+  symbol: string;
+  side: "long" | "short";
+  state: "waiting" | "open" | "closed" | "missed";
+  signal_at: string;
+  price: number;
+  stop: number | null;
+  /** What the owner holds because of it now. */
+  held: number;
+}
+
 /** A PAPER trade of a trading mode. Nothing was bought. */
 export interface PaperTrade {
   id: number;
@@ -1001,6 +1024,8 @@ export interface PaperTrade {
   exit_price: number | null;
   exit_reason: string | null;
   result_pct: number | null;
+  /** The owner recorded a position of their own that follows it. */
+  followed: boolean;
 }
 
 export interface PaperMode {
@@ -1103,6 +1128,9 @@ export interface PortfolioTransaction {
   status: "active" | "reversed";
   reversed_at: string | null;
   reverse_reason: string | null;
+  mode_trade_id: number | null;
+  /** The mode of the signal it follows. */
+  follows: string | null;
   created_at: string;
   updated_at: string;
   audit: PortfolioAudit[];

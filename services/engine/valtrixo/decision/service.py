@@ -28,25 +28,32 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from valtrixo.backtest.positions import entry_price
 from valtrixo.core.config import Settings
 from valtrixo.core.logging import ctx
-from valtrixo.core.timeframes import HOUR_MS, Timeframe, ms_to_datetime
+from valtrixo.core.timeframes import DAY_MS, HOUR_MS, Timeframe, ms_to_datetime
 from valtrixo.db import backtest_repo as brepo
 from valtrixo.db import decision_repo as drepo
 from valtrixo.db import forecast_repo as fcrepo
 from valtrixo.db import futures_repo as frepo
+from valtrixo.db import mode_repo as mrepo
 from valtrixo.db import portfolio_repo as prepo
+from valtrixo.db import repositories as repo
 from valtrixo.db import trading_repo as trepo
 from valtrixo.db.models import (
     Asset,
     AssetDecision,
     MarketSnapshot,
+    ModeTrade,
     SetupRecord,
     Signal,
     TradingJournal,
 )
 from valtrixo.decision import holdings as dh
+from valtrixo.decision import linked as lk
+from valtrixo.decision import modes as mo
+from valtrixo.decision import paper as pp
 from valtrixo.decision import rules as dr
-from valtrixo.decision.messages import decision_text, forecast_text, signal_text
+from valtrixo.decision.messages import decision_text, forecast_text, pair, signal_text
 from valtrixo.portfolio.ledger import QUOTE, Kind, replay
+from valtrixo.portfolio.lots import DUST, Coin, split
 from valtrixo.risk.futures import liquidation_price
 from valtrixo.risk.sizing import PortfolioState
 from valtrixo.signals.bars import Bars
@@ -60,6 +67,7 @@ BAR_MS = Timeframe.M15.milliseconds
 RECORD_MAX_AGE = timedelta(days=30)
 REGIME_SYMBOL = "BTCUSDT"
 SETUP_KEY = "engine"  # first part of an engine signal's setup key
+LEFTOVER = Decimal("0.005")  # a free part this small next to followed ones is rounding, not a holding
 FORECAST_HORIZONS = ("24H", "3D", "7D")  # those that matter for a trade of days
 Frames = dict[Timeframe, Bars]
 
@@ -594,23 +602,49 @@ class DecisionService:
     async def _holdings(self, session: AsyncSession, run: _Run, summary: dict[str, Any]) -> None:
         now = ms_to_datetime(run.bar + BAR_MS)
         before = await drepo.current(session, "spot", "holding")
-        txs = [prepo.to_tx(r) for r in await prepo.active_transactions(session)]
+        rows = await prepo.active_transactions(session)
+        txs = [prepo.to_tx(r) for r in rows]
         state = replay(txs, strict=False)
+        parts = split(((prepo.to_tx(r), r.mode_trade_id) for r in rows), strict=False)
+        signals = await mrepo.by_id(session, {x.trade_id for c in parts.values() for x in c.open_lots})
         tracked = await prepo.assets(session)
         late: list[str] = []
-        kept: set[str] = set()
+        kept: set[tuple[str, int]] = set()
         forecasts = await self._forecasts(session, "spot") if state.holdings else {}
         for coin, h in sorted(state.holdings.items()):
             info = tracked.get(coin)
             if h.quantity <= 0 or h.avg_cost is None or (info is not None and not info.tracked):
                 continue
             symbol = f"{coin}{QUOTE}"
-            kept.add(symbol)
+            part = parts.get(coin, Coin())
+            own = float(info.invalidation_price) if info and info.invalidation_price else None
+            for lot in part.open_lots:
+                kept.add((symbol, lot.trade_id))
+                position = lk.Linked(
+                    term=mo.term_of(signals[lot.trade_id].mode),
+                    side=1,
+                    futures=False,
+                    entry=float(lot.entry),
+                    entry_ms=int(lot.first_at.timestamp() * 1000),
+                    bought=float(lot.bought),
+                    left=float(lot.left),
+                    own_stop=own,
+                )
+                if not await self._linked(session, run, before, "spot", signals[lot.trade_id], position):
+                    late.append(symbol)
+            quantity = h.quantity
+            if part.open_lots:  # the general advice is only for what follows no signal
+                quantity = part.free
+                if quantity <= max(DUST, h.quantity * LEFTOVER):
+                    continue
+            kept.add((symbol, 0))
             buys = [t for t in txs if t.kind is Kind.BUY and t.asset == coin and t.price is not None]
             sells = [t for t in txs if t.kind is Kind.SELL and t.asset == coin]
             if not buys:
                 continue
             last = max(buys, key=lambda t: t.executed_at)
+            if part.open_lots and part.last_free_buy is not None:
+                last = part.last_free_buy
             frames = await self._frames(session, "spot", symbol)
             if not self.engine._fresh(frames, run):
                 late.append(symbol)
@@ -621,7 +655,7 @@ class DecisionService:
                 last_buy_ms=int(last.executed_at.timestamp() * 1000),
                 last_buy_price=float(last.price or 0),
                 last_sell_ms=max((int(t.executed_at.timestamp() * 1000) for t in sells), default=None),
-                invalidation=float(info.invalidation_price) if info and info.invalidation_price else None,
+                invalidation=own,
             )
             row = before.get((symbol, 0))
             try:
@@ -648,12 +682,98 @@ class DecisionService:
                 advice,
                 price,
                 now,
-                {"quantity": format(h.quantity.normalize(), "f")},
+                {"quantity": format(quantity.normalize(), "f")},
             )
-        for (symbol, _ref), row in before.items():
-            if symbol not in kept:
-                await drepo.retire(session, row, now, "Koin sudah habis terjual atau tracking dimatikan.")
+        for key, row in before.items():
+            if key not in kept:
+                why = "Koin sudah habis terjual atau tracking dimatikan."
+                if key[1]:
+                    why = "Posisi dari sinyal ini sudah habis terjual atau tracking dimatikan."
+                await drepo.retire(session, row, now, why)
         summary["holdings"] = {"count": len(kept), "stale": late}
+
+    async def _linked(
+        self,
+        session: AsyncSession,
+        run: _Run,
+        before: dict[tuple[str, int], AssetDecision],
+        market: str,
+        signal: ModeTrade,
+        p: lk.Linked,
+        journal: TradingJournal | None = None,
+    ) -> bool:
+        """Advice on something the owner bought because of ``signal``, by that signal's own exits. False when
+        its candles are late."""
+        symbol, bar = signal.symbol, run.bar
+        load = repo.get_closed_candles if market == "spot" else frepo.closed_candles
+
+        async def bars(name: str, tf: Timeframe, limit: int) -> Bars:
+            return Bars.from_candles(tf, await load(session, name, tf, limit=limit, end_ms=bar))
+
+        m15 = await bars(symbol, Timeframe.M15, 1000)
+        if not len(m15) or int(m15.open_time[-1]) != bar:
+            return False
+        costs = run.spot if market == "spot" else run.fut
+        t: pp.Trade | None
+        if p.term == "days":
+            key = mo.strategy_of(signal.mode)
+            t = pp.follow_own(m15, key, p.entry_ms, p.entry, signal.atr, costs, p.side)
+        else:
+            days = max((bar - p.entry_ms) // DAY_MS, 0) + mo.HORIZONS[-1] + 5
+            d1 = await bars(symbol, Timeframe.D1, days)
+            btc = await bars(REGIME_SYMBOL, Timeframe.D1, days + mo.MARKET_DAYS)
+            if not len(btc):
+                return False
+            d1 = d1.until(int(btc.close_time[-1]))
+            healthy = mo.Market.of(btc)
+            t = pp.follow_own_weeks(d1, m15, p.entry_ms, p.entry, signal.atr, healthy, costs)
+        if t is None:  # no stop fits this price: leave it to what the owner set
+            t = pp.Trade("open", p.entry_ms, p.entry)
+        price = float(m15.close[-1])
+        ref = journal.id if journal is not None else signal.id
+        kind = "position" if journal is not None else "holding"
+        row = before.get((symbol, ref))
+        was = row.details if row is not None else {}
+        got = lk.judge(p, t, price, was)
+        now = ms_to_datetime(bar + BAR_MS)
+        details = got.facts | {
+            "stage": got.stage,
+            "mode": signal.mode,
+            "term": p.term,
+            "signal_at": signal.signal_at.isoformat(),
+            "quantity": format(Decimal(repr(p.left)).normalize(), "f"),
+            "sell_pct": got.sell / p.left if got.sell > 0 and p.left > 0 else None,
+            "side": signal.side,
+            "leverage": journal.leverage if journal is not None else None,
+        }
+        await drepo.decide(
+            session,
+            row,
+            {
+                "market": market,
+                "symbol": symbol,
+                "kind": kind,
+                "ref_id": ref,
+                "decision": got.advice.decision,
+                "price": _dec(price),
+                "reasons": got.advice.reasons,
+                "risks": got.advice.risks,
+                "details": details,
+                "engine_version": dr.ENGINE_VERSION,
+                "data_as_of": now,
+            },
+            now,
+        )
+        if was.get("stage") != got.stage:
+            await drepo.queue_message(
+                session,
+                f"own:{market}:{symbol}:{ref}:{got.stage}:{now:%Y-%m-%d}",
+                "decision",
+                lk.message(p, t, got, pair(symbol), price, first=row is None),
+                market=market,
+                symbol=symbol,
+            )
+        return True
 
     async def _positions(self, session: AsyncSession, run: _Run, summary: dict[str, Any]) -> None:
         now = ms_to_datetime(run.bar + BAR_MS)
@@ -670,18 +790,13 @@ class DecisionService:
         )
         rows = (await session.execute(q)).all()
         forecasts = await self._forecasts(session, "futures") if rows else {}
+        signals = await mrepo.by_id(session, {t.mode_trade_id for t, _s in rows if t.mode_trade_id})
         margin = run.risk.maintenance_margin_pct / 100
         late: list[str] = []
         kept: set[tuple[str, int]] = set()
         for trade, symbol in rows:
             kept.add((symbol, trade.id))
-            frames = await self._frames(session, "futures", symbol)
-            if not self.engine._fresh(frames, run):
-                late.append(symbol)
-                continue
             side = 1 if trade.side == "long" else -1
-            price = float(frames[Timeframe.M15].close[-1])
-            premium = run.premium.get(symbol)
             position = dh.OpenPosition(
                 side=side,
                 entry=float(trade.entry_price),
@@ -692,6 +807,30 @@ class DecisionService:
                 if trade.leverage and trade.leverage > 1
                 else None,
             )
+            if trade.mode_trade_id in signals:
+                followed = lk.Linked(
+                    term=mo.term_of(signals[trade.mode_trade_id].mode),
+                    side=side,
+                    futures=True,
+                    entry=position.entry,
+                    entry_ms=position.entry_ms,
+                    bought=float(trade.quantity),
+                    left=float(trade.quantity),
+                    own_stop=position.stop,
+                    own_target=position.target,
+                    liquidation=position.liquidation,
+                )
+                if not await self._linked(
+                    session, run, before, "futures", signals[trade.mode_trade_id], followed, trade
+                ):
+                    late.append(symbol)
+                continue
+            frames = await self._frames(session, "futures", symbol)
+            if not self.engine._fresh(frames, run):
+                late.append(symbol)
+                continue
+            price = float(frames[Timeframe.M15].close[-1])
+            premium = run.premium.get(symbol)
             row = before.get((symbol, trade.id))
             try:
                 advice = dh.decide_position(

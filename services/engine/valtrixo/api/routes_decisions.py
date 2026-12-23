@@ -3,7 +3,7 @@ engine's test on history, paper results and the message log; the modes' test and
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Container, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
@@ -32,6 +32,7 @@ Market = Literal["spot", "futures"]
 MIN_RESULTS = 30  # fewer finished trades than this say nothing about the engine
 PAPER_DAYS = 14
 FINISHED_SHOWN = 20
+LINKABLE_FOR = timedelta(days=14)
 
 
 class DecisionOut(BaseModel):
@@ -40,7 +41,7 @@ class DecisionOut(BaseModel):
     market: Market
     symbol: str
     kind: Literal["pair", "holding", "position"]
-    ref_id: int  # the journal entry of a position
+    ref_id: int  # the journal entry of a position; the signal a part of a held coin follows, or 0
     decision: str
     since: datetime
     data_as_of: datetime
@@ -136,6 +137,23 @@ class PaperTradeOut(BaseModel):
     exit_price: float | None
     exit_reason: str | None
     result_pct: float | None  # after costs; so far for an open trade
+    followed: bool = False  # the owner recorded a position of their own that follows it
+
+
+class LinkableOut(BaseModel):
+    """A signal that a real trade can say it follows."""
+
+    id: int
+    mode: str
+    term: Literal["days", "weeks"]
+    market: Market
+    symbol: str
+    side: Literal["long", "short"]
+    state: Literal["waiting", "open", "closed", "missed"]
+    signal_at: datetime
+    price: float  # at the signal
+    stop: float | None
+    held: float  # what the owner holds because of it now
 
 
 class PaperResultsOut(BaseModel):
@@ -318,7 +336,7 @@ def _shown(details: dict[str, Any]) -> dict[str, Any]:
     return details | {"random": {k: v for k, v in random.items() if k != "totals_pct"}}
 
 
-def _paper_trade(t: ModeTrade, term: str) -> PaperTradeOut:
+def _paper_trade(t: ModeTrade, term: str, followed: Container[int] = ()) -> PaperTradeOut:
     entry_ends = t.signal_at + timedelta(milliseconds=dr.ENTRY_BARS * rec.M15)
     until = None
     if term == "days" and t.state == "waiting":
@@ -345,6 +363,7 @@ def _paper_trade(t: ModeTrade, term: str) -> PaperTradeOut:
             "exit_price": t.exit_price,
             "exit_reason": t.exit_reason,
             "result_pct": t.result * 100 if t.result is not None else None,
+            "followed": t.id in followed,
         }
     )
 
@@ -383,6 +402,7 @@ async def paper(session: SessionDep, settings: SettingsDep, _: ReadRole) -> Pape
     reports = await mrepo.passed_reports(session, mo.MODES_VERSION)
     states = await mrepo.states(session)
     rows = await mrepo.trades(session, mo.MODES_VERSION, PAPER_MODES)
+    followed = await mrepo.followed(session)
     now = datetime.now(UTC)
     out = []
     chosen = active(reports)
@@ -432,13 +452,38 @@ async def paper(session: SessionDep, settings: SettingsDep, _: ReadRole) -> Pape
                     "note": state.note if state else None,
                     "results": _paper_results(mine, state.started_at if state else None, now),
                     "expected": expected or None,
-                    "running": [_paper_trade(t, m.term) for t in shown if t.state in mrepo.RUNNING],
+                    "running": [_paper_trade(t, m.term, followed) for t in shown if t.state in mrepo.RUNNING],
                     "finished": [_paper_trade(t, m.term) for t in ended[:FINISHED_SHOWN]],
                 }
             )
         )
     enabled = settings.decision_engine_enabled and settings.modes_paper_enabled
     return PaperOut(enabled=enabled, version=mo.MODES_VERSION, modes=out)
+
+
+@router.get("/api/decisions/linkable", response_model=list[LinkableOut])
+async def linkable(session: SessionDep, _: ReadRole, market: Annotated[Market, Query()]) -> list[LinkableOut]:
+    """Signals of the last two weeks, and older ones the owner still holds something of. Newest first."""
+    since = datetime.now(UTC) - LINKABLE_FOR
+    held = await mrepo.followed(session)
+    found = {t.id: t for t in await mrepo.recent(session, mo.MODES_VERSION, market, since)}
+    found |= {k: t for k, t in (await mrepo.by_id(session, set(held))).items() if t.market == market}
+    return [
+        LinkableOut(
+            id=t.id,
+            mode=t.mode,
+            term="weeks" if mo.term_of(t.mode) == "weeks" else "days",
+            market=market,
+            symbol=t.symbol,
+            side="short" if t.side == "short" else "long",
+            state=t.state,
+            signal_at=t.signal_at,
+            price=t.price,
+            stop=t.stop,
+            held=held.get(t.id, 0.0),
+        )
+        for t in sorted(found.values(), key=lambda t: t.signal_at, reverse=True)
+    ]
 
 
 @router.get("/api/decisions/{symbol}/history", response_model=list[DecisionEventOut])

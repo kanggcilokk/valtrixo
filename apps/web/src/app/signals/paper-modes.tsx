@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 
 import { Empty, ErrorNote } from "@/components/States";
@@ -64,6 +65,15 @@ function Running({ t, term }: { t: PaperTrade; term: PaperMode["term"] }) {
           seperti ini untung.
         </p>
       ) : null}
+      <p className="mt-3">
+        {t.followed ? <span className="text-muted">Kamu punya posisi yang ikut sinyal ini. Sarannya ada di &quot;Aset dan posisimu&quot;. </span> : null}
+        <Link
+          href={t.market === "futures" ? `/journal?sinyal=${t.id}` : `/portfolio?catat=${t.id}`}
+          className="underline decoration-faint underline-offset-4 hover:decoration-paper"
+        >
+          {t.followed ? (t.market === "futures" ? "Catat posisi lagi" : "Catat pembelian lagi") : t.market === "futures" ? "Sudah buka posisi ini? Catat di Jurnal" : "Sudah beli karena sinyal ini? Catat di Portfolio"}
+        </Link>
+      </p>
     </article>
   );
 }

@@ -3,9 +3,11 @@
 import { useState } from "react";
 
 import { Button, Field, Message } from "@/components/Form";
+import { choices, signalLine } from "@/lib/follow";
 import { usdt } from "@/lib/format";
 import { apiSend } from "@/lib/send";
-import type { PortfolioKind, PortfolioTransaction } from "@/lib/types";
+import type { Linkable, PortfolioKind, PortfolioTransaction } from "@/lib/types";
+import { useApi } from "@/lib/useApi";
 
 const KINDS: { value: PortfolioKind; label: string; hint: string }[] = [
   { value: "BUY", label: "BUY", hint: "Beli koin pakai USDT" },
@@ -28,6 +30,7 @@ interface Draft {
   feeUsdt: string;
   executedAt: string;
   note: string;
+  signal: string; // id of the signal it follows, or ""
 }
 
 /** datetime-local value (browser local time) for an ISO time, or for now. */
@@ -58,10 +61,11 @@ function fromTransaction(t: PortfolioTransaction): Draft {
     feeUsdt: t.fee_usdt_source === "manual" ? (t.fee_usdt ?? "") : "",
     executedAt: toLocalInput(t.executed_at),
     note: t.note ?? "",
+    signal: t.mode_trade_id ? String(t.mode_trade_id) : "",
   };
 }
 
-function empty(asset?: string): Draft {
+function empty(asset?: string, signal?: number): Draft {
   return {
     kind: "BUY",
     asset: asset ?? "",
@@ -74,21 +78,24 @@ function empty(asset?: string): Draft {
     feeUsdt: "",
     executedAt: toLocalInput(),
     note: "",
+    signal: signal ? String(signal) : "",
   };
 }
 
 export function TransactionForm({
   editing,
   presetAsset,
+  presetSignal,
   knownAssets,
   onDone,
 }: {
   editing: PortfolioTransaction | null;
   presetAsset?: string;
+  presetSignal?: number;
   knownAssets: string[];
   onDone: (saved: boolean) => void;
 }) {
-  const [d, setD] = useState<Draft>(() => (editing ? fromTransaction(editing) : empty(presetAsset)));
+  const [d, setD] = useState<Draft>(() => (editing ? fromTransaction(editing) : empty(presetAsset, presetSignal)));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const trade = d.kind === "BUY" || d.kind === "SELL";
@@ -103,6 +110,13 @@ export function TransactionForm({
           : d.feeOther.trim().toUpperCase();
   const thirdCoin = trade && feeAsset !== "USDT" && feeAsset !== coin;
   const total = trade && isNumber(d.quantity) && isNumber(d.price) ? Number(clean(d.quantity)) * Number(clean(d.price)) : null;
+  const linkable = useApi<Linkable[]>(trade ? "decisions/linkable?market=spot" : null);
+  const same = editing?.mode_trade_id && editing.asset === coin && editing.kind === d.kind ? editing.mode_trade_id : null;
+  const signals = trade ? choices(linkable.data ?? [], { symbol: `${coin}USDT`, side: "long", selling: d.kind === "SELL" }, same) : [];
+  const chosen = signals.find((s) => String(s.id) === d.signal);
+  // a signal that is no longer offered (too old, or the list did not load) stays unless something else is chosen
+  const kept = !chosen && same !== null && d.signal === String(same);
+  const link = chosen ? chosen.id : kept ? same : null;
   const set =
     (k: keyof Draft) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
       setD((prev) => ({
@@ -132,6 +146,7 @@ export function TransactionForm({
       fee_usdt: feePaid && thirdCoin && d.manualFee ? clean(d.feeUsdt) : null,
       executed_at: new Date(d.executedAt).toISOString(),
       note: d.note.trim() || null,
+      mode_trade_id: trade ? link : null,
     };
     setSaving(true);
     try {
@@ -239,6 +254,31 @@ export function TransactionForm({
               </p>
             )}
           </div>
+        ) : null}
+        {signals.length || kept ? (
+          <label className="block sm:col-span-2 lg:col-span-4">
+            <span className="block text-muted">{d.kind === "BUY" ? "Beli karena sinyal?" : "Jual posisi yang mana?"}</span>
+            <select
+              value={link === null ? "" : String(link)}
+              onChange={set("signal")}
+              className="mt-1 w-full rounded-sm border border-rule-strong bg-panel px-2 py-1.5 text-paper"
+            >
+              <option value="">{d.kind === "BUY" ? "Bukan dari sinyal" : "Otomatis: yang bukan dari sinyal dulu"}</option>
+              {kept ? <option value={String(same)}>Sinyal yang dicatat sebelumnya</option> : null}
+              {signals.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {signalLine(s)}
+                </option>
+              ))}
+            </select>
+            <span className="mt-1 block text-xs text-faint">
+              {d.kind === "SELL"
+                ? "Pilih sinyalnya kalau ini jual posisi yang kamu beli karena sinyal itu."
+                : link !== null
+                  ? "Saran jualnya ikut aturan sinyal ini, dihitung dari harga dan waktu belimu. Isi harga belimu yang sebenarnya, bukan harga sinyal."
+                  : "Kalau dibeli karena sinyal, pilih sinyalnya. Kalau tidak, saran HOLD/JUAL-nya pakai garis stop umum yang lebih longgar."}
+            </span>
+          </label>
         ) : null}
         <label className="block sm:col-span-2 lg:col-span-4">
           <span className="block text-muted">Catatan</span>

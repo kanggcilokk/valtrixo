@@ -305,6 +305,9 @@ Since step 4e the modes that passed are followed on live prices. Nothing is boug
 - **Messages.** One per new trade (entry, stop, targets, how much such trades usually made or lost, how long that took,
   when it is closed at the latest), one per target, one at the end. One when BTC crosses its 200-day average. A futures
   signal for a coin that got a Spot signal the same day is a short note to pick one of the two.
+- **Your own position.** A trade recorded as following a signal gets advice of its own from its own entry, and the PAPER
+  messages after the first one are left out for it (DECISION_ENGINE.md, "Positions that follow a signal"). The PAPER
+  result is not touched by what you do.
 - **Which figures.** "How much" is the middle half of the winners and losers in the test, scaled to this coin's stop.
 
 A mode that passed once with this version keeps going, also when a later weekly test just misses: stopping halfway would

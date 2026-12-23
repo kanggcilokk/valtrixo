@@ -32,7 +32,7 @@ Conventions:
 | `signal_events` | Every state transition with a full signal snapshot | `id`; FK `signal_id` | **Append-only**: triggers reject `UPDATE`, `DELETE` and `TRUNCATE` |
 | `backtest_runs` | One backtest job: strategy, mode (historical / grid / out_of_sample / walk_forward), symbols, period, request parameters, cost model, data fingerprint, metrics, report (grid rows, folds, notes, data quality), equity curve, progress, error, created/started/finished times | `id` | status `queued/running/completed/failed`; `period_end > period_start`; index `(status, created_at)` for the worker's queue |
 | `backtest_trades` | One row per simulated position, with the symbol, average exit, P/L, R, fees, slippage, exit reason and every fill in `details` | `id`; FK run (cascade); optional FK asset (set null) | `side IN ('LONG')` (Spot: no shorts); `quantity > 0` |
-| `trading_journal` | Your trades (live or paper) and the signal engine's paper trades (tag `auto-paper`), with a free `setup` label and optional links to signal and strategy | `id` | positive quantity and price; stop below entry (long only); exit price and time together; exit not before entry; fees ≥ 0; indexes on `entry_time`, `exit_time`, `asset_id` |
+| `trading_journal` | Your trades (live or paper) and the signal engine's paper trades (tag `auto-paper`), with a free `setup` label and optional links to signal, strategy and the PAPER signal of a mode it follows (`mode_trade_id`) | `id` | positive quantity and price; stop below entry (long only); exit price and time together; exit not before entry; fees ≥ 0; indexes on `entry_time`, `exit_time`, `asset_id` |
 | `risk_settings` | Risk profiles | `id`; unique `profile` | range checks on every limit; at most one active profile. Migration seeds `default` with the brief's test defaults (1% risk, 3 positions, 3% daily loss, 1:2 R:R, 50% exposure, warning after 3 losses; 0.1% fee and 5 bps slippage as configurable starting assumptions) |
 
 ### Live signals and alerts (phase 4)
@@ -51,7 +51,7 @@ Conventions:
 | Table | Purpose | Key | Notable constraints |
 | --- | --- | --- | --- |
 | `portfolio_assets` | Coins in the Spot portfolio: tracked or not (off stops personal HOLD/SELL advice; transactions stay), the owner's note and optional invalidation price | PK `asset` | code `^[A-Z0-9]{1,20}$`; invalidation > 0 |
-| `portfolio_transactions` | BUY, SELL, DEPOSIT and WITHDRAW the owner recorded: quantity, USDT price, fee, fee coin, the fee's USDT value and where it came from (`usdt`, `coin`, `auto` from Binance at the trade's minute, `manual`), time, note, status | `id` | cash moves are USDT only; price for BUY/SELL only; quantity > 0; fee >= 0 with its coin; `status IN ('active','reversed')` with `reversed_at`; indexes `(asset, executed_at)` and `executed_at` |
+| `portfolio_transactions` | BUY, SELL, DEPOSIT and WITHDRAW the owner recorded: quantity, USDT price, fee, fee coin, the fee's USDT value and where it came from (`usdt`, `coin`, `auto` from Binance at the trade's minute, `manual`), time, note, status | `id` | cash moves are USDT only; price for BUY/SELL only; quantity > 0; fee >= 0 with its coin; `status IN ('active','reversed')` with `reversed_at`; indexes `(asset, executed_at)` and `executed_at`; optional FK `mode_trade_id`, the signal it follows (restrict, BUY and SELL only) |
 | `portfolio_transaction_audit` | Every create, edit and reversal with the row before and after, and the reason | `id`; FK transaction (restrict) | `action IN ('create','edit','reverse')`; append-only (trigger) |
 
 Holdings, average cost, P/L and the USDT balance are not stored: they are replayed from the active
@@ -69,7 +69,7 @@ transactions on every read (docs/PORTFOLIO.md).
 | Table | Purpose | Key | Notable constraints |
 | --- | --- | --- | --- |
 | `setup_records` | How each strategy's setups did in history by the engine's rules, per market and engine version; `strategy_key = 'engine'` holds the walk-forward test (`details`), `mode:…` the test of a trading mode (TRADING_MODES.md). A row per evaluation, the newest counts | `id` | tier `proven`, `trial`, `losing`, `unmeasured` or `report`; index (market, strategy_key, id desc) |
-| `asset_decisions` | The current decision per subject: a pair, a held coin or a journal position (`ref_id` = journal id), with reasons, risks, score and the data's time | `id`; unique (market, symbol, kind, ref_id) | decision and kind lists; FK signal (set null) |
+| `asset_decisions` | The current decision per subject: a pair, a held coin (`ref_id` = the signal a part of it follows, 0 for the rest) or a journal position (`ref_id` = journal id), with reasons, risks, score and the data's time | `id`; unique (market, symbol, kind, ref_id) | decision and kind lists; FK signal (set null) |
 | `decision_events` | Every change of a decision; `to_decision` is null when the subject is gone | `id` | append-only (trigger) |
 | `mode_trades` | PAPER trades of the trading modes (TRADING_MODES.md), also those their account had no room for (`taken` false) | `id`; unique (`mode`, `symbol`, `signal_at`) | state `waiting`, `open`, `closed` or `missed`; worked out again from the candles at every step |
 | `mode_state` | Per mode: the newest day decided on and BTC against its 200-day average | `mode` | `version` changes start a new comparison |
@@ -144,7 +144,7 @@ alembic downgrade -1          # roll back one revision
 alembic check                 # fail if models and migrations differ
 alembic revision --autogenerate -m "describe change"   # then review the generated file by hand
 ```
-Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0011`
+Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0012`
 (`0002` journal checks, `0003` backtest jobs, `0004` AI analyst, `0005` live signals and alerts, `0006` futures:
 market and side on signals, live strategies and journal trades; leverage and funding on journal trades; futures
 risk settings; `futures_symbols`; short backtest trades; `0007` Spot portfolio: three new tables, nothing else
@@ -153,7 +153,9 @@ universe columns on `futures_symbols`, nothing else changed; its downgrade drops
 downloaded again; `0009` forecasts: `forecast_models` and `forecasts`, nothing else changed; `0010` decision engine: four new tables,
 five columns and two states on `signals`, one switch on `alert_settings`; its downgrade drops them, and signals that
 were waiting or cancelled before an entry become EXPIRED; `0011` PAPER trades of the modes: `mode_trades` and
-`mode_state`, nothing else changed; its downgrade drops them with the PAPER results).
+`mode_state`, nothing else changed; its downgrade drops them with the PAPER results; `0012` the signal a trade
+follows: `mode_trade_id` on `portfolio_transactions` (BUY and SELL only) and `trading_journal`, both empty for existing
+rows; its downgrade drops the columns, so only the links are lost).
 
 On the VPS, migrations run only through `deploy/vps/migrate.sh` (backup and confirmation first; see
 DEPLOYMENT_GUIDE.md).

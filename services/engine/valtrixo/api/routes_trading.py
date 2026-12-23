@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from valtrixo.api.deps import ReadRole, SessionDep, WriteRole
+from valtrixo.api.links import check_link
 from valtrixo.api.schemas import (
     JournalEntryIn,
     JournalEntryOut,
@@ -26,8 +27,9 @@ from valtrixo.api.schemas import (
     TargetOut,
 )
 from valtrixo.db import futures_repo as frepo
+from valtrixo.db import mode_repo as mrepo
 from valtrixo.db import trading_repo as trepo
-from valtrixo.db.models import Asset, FuturesSymbol, RiskSettings, Signal, TradingJournal
+from valtrixo.db.models import Asset, FuturesSymbol, ModeTrade, RiskSettings, Signal, TradingJournal
 from valtrixo.risk.futures import plan_futures_position
 from valtrixo.risk.journal import compute_stats, initial_risk, r_multiple, realized_pnl
 from valtrixo.risk.sizing import CostModel, PortfolioState, SymbolRules, plan_long_position
@@ -303,9 +305,10 @@ async def _futures_calculation(
 
 
 # ------------------------------------------------------------------------------------------- journal
-def _entry_out(e: TradingJournal, symbol: str) -> JournalEntryOut:
+def _entry_out(e: TradingJournal, symbol: str, modes: dict[int, ModeTrade] | None = None) -> JournalEntryOut:
     risk = initial_risk(e.entry_price, e.stop_loss, e.quantity, e.side)
     holding = None
+    followed = (modes or {}).get(e.mode_trade_id or 0)
     if e.exit_time is not None:
         holding = (Decimal((e.exit_time - e.entry_time).total_seconds()) / 3600).quantize(Decimal("0.1"))
     return JournalEntryOut(
@@ -314,6 +317,8 @@ def _entry_out(e: TradingJournal, symbol: str) -> JournalEntryOut:
         status="closed" if e.exit_time is not None else "open",
         is_paper=e.is_paper,
         signal_id=e.signal_id,
+        mode_trade_id=e.mode_trade_id,
+        follows=followed.mode if followed is not None else None,
         market=e.market,
         side=e.side,
         leverage=e.leverage,
@@ -392,8 +397,9 @@ async def list_journal(
 ) -> JournalListOut:
     rows = await trepo.list_entries(session, status=status_filter, is_paper=is_paper, limit=limit)
     stats = compute_stats(await trepo.closed_trades(session, is_paper=is_paper))
+    modes = await mrepo.by_id(session, {e.mode_trade_id for e, _s in rows if e.mode_trade_id})
     return JournalListOut(
-        entries=[_entry_out(e, s) for e, s in rows],
+        entries=[_entry_out(e, s, modes) for e, s in rows],
         stats=JournalStatsOut(**{f: getattr(stats, f) for f in JournalStatsOut.model_fields}),
     )
 
@@ -403,6 +409,18 @@ async def list_journal(
 )
 async def create_journal_entry(body: JournalEntryIn, session: SessionDep, _: WriteRole) -> JournalEntryOut:
     asset = await _asset(session, body.symbol, body.market)
+    modes: dict[int, ModeTrade] = {}
+    if body.mode_trade_id is not None:
+        if body.is_paper:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, "trade paper tidak bisa mengikuti sinyal"
+            )
+        side = body.side if body.market == "futures" else "long"
+        modes = {
+            body.mode_trade_id: await check_link(
+                session, body.mode_trade_id, body.symbol, body.market, side, body.entry_time
+            )
+        }
     if body.signal_id is not None:
         signal = await session.get(Signal, body.signal_id)
         if signal is None or signal.asset_id != asset.id:
@@ -414,7 +432,7 @@ async def create_journal_entry(body: JournalEntryIn, session: SessionDep, _: Wri
         values = _check_trade(body.model_dump(exclude={"symbol"}))
     entry = await trepo.create_entry(session, {**values, "asset_id": asset.id})
     await session.commit()
-    return _entry_out(entry, body.symbol)
+    return _entry_out(entry, body.symbol, modes)
 
 
 @router.patch("/journal/{entry_id}", response_model=JournalEntryOut, tags=["journal"])
@@ -466,7 +484,8 @@ async def update_journal_entry(
     found = await trepo.get_entry(session, entry_id)
     assert found is not None
     await session.refresh(found[0])
-    return _entry_out(*found)
+    modes = await mrepo.by_id(session, {found[0].mode_trade_id} if found[0].mode_trade_id else set())
+    return _entry_out(*found, modes)
 
 
 @router.delete("/journal/{entry_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["journal"])

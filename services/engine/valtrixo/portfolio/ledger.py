@@ -139,8 +139,8 @@ def fee_value_usdt(tx: Tx) -> Decimal:
     return tx.fee_usdt or ZERO
 
 
-def _order(tx: Tx) -> tuple[datetime, int, int]:
-    # same timestamp: saved transactions by id, then a new one not saved yet
+def order(tx: Tx) -> tuple[datetime, int, int]:
+    """Sort key. Same timestamp: saved transactions by id, then a new one not saved yet."""
     return (tx.executed_at, 0 if tx.id is not None else 1, tx.id or 0)
 
 
@@ -254,7 +254,7 @@ def replay(transactions: Iterable[Tx], *, strict: bool = True) -> LedgerState:
     state = LedgerState()
     with localcontext() as ctx:
         ctx.prec = PRECISION
-        for tx in sorted(transactions, key=_order):
+        for tx in sorted(transactions, key=order):
             try:
                 _apply(state, tx)
             except LedgerError as exc:

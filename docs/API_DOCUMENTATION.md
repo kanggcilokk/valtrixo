@@ -54,6 +54,7 @@ Base URL: the `valtrixo-api` service (locally `http://localhost:8000`). Interact
 | GET | `/api/decisions` | read | Current decisions (`market` optional): held coins and futures positions first, then pairs; each with reasons, risks, score parts and whether its data is late |
 | GET | `/api/decisions/records` | read | Every strategy's record in history per market, the walk-forward test of the engine, and the last or running evaluation |
 | GET | `/api/decisions/paper` | read | PAPER trades of the modes that passed: the market filter now, running and finished trades with their potential, results next to the history test |
+| GET | `/api/decisions/linkable` | read | Signals a trade can say it follows (`market` = `spot` or `futures`): the last 14 days and older ones still held, with what is held |
 | GET | `/api/decisions/modes` | read | The test of the two trading modes: per mode the verdict, conditions, results next to BTC, random entries and variants, years, equity curve and potential |
 | GET | `/api/decisions/{symbol}/history` | read | How the decisions for one symbol changed (`market`, `limit` ≤ 200) |
 | GET | `/api/performance/signals` | read | Paper results of the current engine version's signals per market; rates and averages are null below 30 finished trades |
@@ -227,6 +228,9 @@ Returns `{ "entries": [...], "stats": {...} }`. Each entry includes computed `no
 Times must carry a timezone. Rules: stop below entry; exit time and price together; exit not before entry; no
 times more than 5 minutes in the future. Returns 201 with the entry; realised P/L is computed by the server.
 
+`mode_trade_id` (optional) names the PAPER signal the trade follows, for a live futures trade only: same coin and side,
+entry not before the signal (422 otherwise). `follows` in the answer is that signal's mode.
+
 ### PATCH /api/journal/{id}
 Send only the fields to change. Close a trade with `{ "exit_time": "...", "exit_price": "110", "fees": "1" }`;
 reopen it with `{ "exit_time": null, "exit_price": null }`. The same rules apply to the merged result.
@@ -246,6 +250,10 @@ cannot be asked and no value is given, 400 when that pair does not exist. A BUY 
 does not list is refused (400), and so is a time more than five minutes ahead. Returns the transaction with
 `total` (quantity x price), `fee_usdt`, `fee_usdt_source` (`usdt`, `coin`, `auto`, `manual`) and `audit`. Writes
 are serialized, so two requests cannot both pass the oversell check.
+
+`mode_trade_id` (optional, BUY and SELL) names the PAPER signal it follows: a Spot signal of that coin, not later than
+the purchase (422 otherwise). 409 when a SELL names a signal of which less is left. A PUT replaces the whole
+transaction, so leaving it out removes the link. `follows` in the answer is that signal's mode.
 
 ### POST /api/portfolio/transactions/{id}/reverse
 `{ "reason": "optional" }`. The row stays with `status: "reversed"`; an audit row records the reason.

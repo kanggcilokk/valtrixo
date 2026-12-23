@@ -10,6 +10,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from valtrixo.api.deps import ReadRole, SessionDep, WriteRole
+from valtrixo.api.links import check_link
 from valtrixo.api.schemas_portfolio import (
     AssetDetailOut,
     AssetPatch,
@@ -22,9 +23,11 @@ from valtrixo.api.schemas_portfolio import (
     TransactionListOut,
     TransactionOut,
 )
+from valtrixo.db import mode_repo as mrepo
 from valtrixo.db import portfolio_repo as prepo
-from valtrixo.db.models import PortfolioAsset, PortfolioTransaction, PortfolioTransactionAudit
+from valtrixo.db.models import ModeTrade, PortfolioAsset, PortfolioTransaction, PortfolioTransactionAudit
 from valtrixo.portfolio.ledger import QUOTE, Kind, LedgerError, LedgerState, Tx, ValuedHolding, replay, value
+from valtrixo.portfolio.lots import split
 from valtrixo.portfolio.prices import PriceSource, PriceUnavailableError, UnknownSymbolError
 
 router = APIRouter(prefix="/api/portfolio", tags=["portfolio"])
@@ -49,11 +52,15 @@ def _fmt(d: Decimal) -> str:
 
 
 def _tx_out(
-    row: PortfolioTransaction, audit: list[PortfolioTransactionAudit] | None = None
+    row: PortfolioTransaction,
+    audit: list[PortfolioTransactionAudit] | None = None,
+    modes: dict[int, ModeTrade] | None = None,
 ) -> TransactionOut:
     out = TransactionOut.model_validate(row)
     out.total = row.quantity * row.price if row.price is not None else None
     out.audit = [AuditOut.model_validate(a) for a in audit or []]
+    followed = (modes or {}).get(row.mode_trade_id or 0)
+    out.follows = followed.mode if followed is not None else None
     return out
 
 
@@ -99,11 +106,23 @@ async def _fee_value(body: TransactionIn, prices: PriceSource) -> tuple[Decimal 
     return (body.fee * price).quantize(FEE_PLACES), "auto"
 
 
-def _check_ledger(txs: list[Tx], prefix: str = "") -> None:
+def _check_ledger(txs: list[tuple[Tx, int | None]], prefix: str = "") -> None:
     try:
-        replay(txs)
+        replay(tx for tx, _link in txs)
+        split(txs)  # a sale closes no more than was bought for its signal
     except LedgerError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, f"{prefix}{exc}") from exc
+
+
+async def _modes(session: SessionDep, rows: list[PortfolioTransaction]) -> dict[int, ModeTrade]:
+    return await mrepo.by_id(session, {r.mode_trade_id for r in rows if r.mode_trade_id})
+
+
+async def _check_follows(session: SessionDep, body: TransactionIn) -> None:
+    if body.mode_trade_id is not None:
+        await check_link(
+            session, body.mode_trade_id, f"{body.asset}{QUOTE}", "spot", "long", body.executed_at
+        )
 
 
 def _candidate(body: TransactionIn, fee_usdt: Decimal | None, tx_id: int | None) -> Tx:
@@ -133,6 +152,7 @@ def _assign(
     row.fee_usdt_source = source
     row.executed_at = body.executed_at
     row.note = body.note.strip() if body.note and body.note.strip() else None
+    row.mode_trade_id = body.mode_trade_id
 
 
 # ------------------------------------------------------------------------------------------- writes
@@ -144,10 +164,11 @@ async def create_transaction(
     _check_time(body.executed_at)
     if body.kind in ("BUY", "SELL"):
         await _check_pair(prices, body.asset)
+    await _check_follows(session, body)
     fee_usdt, source = await _fee_value(body, prices)
     await prepo.lock_for_write(session)
-    existing = [prepo.to_tx(r) for r in await prepo.active_transactions(session)]
-    _check_ledger([*existing, _candidate(body, fee_usdt, None)])
+    existing = [(prepo.to_tx(r), r.mode_trade_id) for r in await prepo.active_transactions(session)]
+    _check_ledger([*existing, (_candidate(body, fee_usdt, None), body.mode_trade_id)])
     row = PortfolioTransaction()
     _assign(row, body, fee_usdt, source)
     session.add(row)
@@ -158,7 +179,7 @@ async def create_transaction(
     await session.commit()
     await session.refresh(row)
     audit = await prepo.audit_for(session, [row.id])
-    return _tx_out(row, audit.get(row.id))
+    return _tx_out(row, audit.get(row.id), await _modes(session, [row]))
 
 
 @router.put("/transactions/{tx_id}", response_model=TransactionOut)
@@ -173,6 +194,7 @@ async def edit_transaction(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "transaksi tidak ditemukan")
     if body.kind in ("BUY", "SELL") and body.asset != current.asset:
         await _check_pair(prices, body.asset)
+    await _check_follows(session, body)
     fee_usdt, source = await _fee_value(body, prices)
     await prepo.lock_for_write(session)
     row = await prepo.get_transaction(session, tx_id, for_update=True)
@@ -180,8 +202,9 @@ async def edit_transaction(
     await session.refresh(row)
     if row.status != "active":
         raise HTTPException(status.HTTP_409_CONFLICT, "Transaksi yang sudah dibatalkan tidak bisa diedit.")
-    others = [prepo.to_tx(r) for r in await prepo.active_transactions(session) if r.id != tx_id]
-    _check_ledger([*others, _candidate(body, fee_usdt, tx_id)])
+    rows = await prepo.active_transactions(session)
+    others = [(prepo.to_tx(r), r.mode_trade_id) for r in rows if r.id != tx_id]
+    _check_ledger([*others, (_candidate(body, fee_usdt, tx_id), body.mode_trade_id)])
     before = prepo.snapshot(row)
     _assign(row, body, fee_usdt, source)
     await session.flush()
@@ -192,7 +215,7 @@ async def edit_transaction(
     await session.commit()
     await session.refresh(row)
     audit = await prepo.audit_for(session, [row.id])
-    return _tx_out(row, audit.get(row.id))
+    return _tx_out(row, audit.get(row.id), await _modes(session, [row]))
 
 
 @router.post("/transactions/{tx_id}/reverse", response_model=TransactionOut)
@@ -208,7 +231,8 @@ async def reverse_transaction(
     await session.refresh(row)
     if row.status != "active":
         raise HTTPException(status.HTTP_409_CONFLICT, "Transaksi ini sudah dibatalkan.")
-    others = [prepo.to_tx(r) for r in await prepo.active_transactions(session) if r.id != tx_id]
+    rows = await prepo.active_transactions(session)
+    others = [(prepo.to_tx(r), r.mode_trade_id) for r in rows if r.id != tx_id]
     _check_ledger(others, "Transaksi ini tidak bisa dibatalkan: ")
     before = prepo.snapshot(row)
     reason = body.reason.strip() if body.reason and body.reason.strip() else None
@@ -220,7 +244,7 @@ async def reverse_transaction(
     await session.commit()
     await session.refresh(row)
     audit = await prepo.audit_for(session, [row.id])
-    return _tx_out(row, audit.get(row.id))
+    return _tx_out(row, audit.get(row.id), await _modes(session, [row]))
 
 
 @router.patch("/assets/{asset}", response_model=AssetDetailOut)
@@ -258,7 +282,8 @@ async def list_transactions(
         session, asset=asset.upper() if asset else None, include_reversed=include_reversed, limit=limit
     )
     audit = await prepo.audit_for(session, [r.id for r in rows])
-    return TransactionListOut(transactions=[_tx_out(r, audit.get(r.id)) for r in rows])
+    modes = await _modes(session, rows)
+    return TransactionListOut(transactions=[_tx_out(r, audit.get(r.id), modes) for r in rows])
 
 
 @router.get("/transactions/{tx_id}", response_model=TransactionOut)
@@ -267,7 +292,7 @@ async def get_transaction(tx_id: int, session: SessionDep, _: ReadRole) -> Trans
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "transaksi tidak ditemukan")
     audit = await prepo.audit_for(session, [row.id])
-    return _tx_out(row, audit.get(row.id))
+    return _tx_out(row, audit.get(row.id), await _modes(session, [row]))
 
 
 async def _state(session: SessionDep) -> LedgerState:
@@ -399,6 +424,8 @@ async def asset_detail(asset: str, session: SessionDep, prices: PricesDep, _: Re
         session, asset=asset, include_reversed=True, limit=1000, with_fees=True
     )
     audit = await prepo.audit_for(session, [t.id for t in txs])
+    modes = await _modes(session, txs)
     return AssetDetailOut(
-        holding=_holding_out(valued, row, meta), transactions=[_tx_out(t, audit.get(t.id)) for t in txs]
+        holding=_holding_out(valued, row, meta),
+        transactions=[_tx_out(t, audit.get(t.id), modes) for t in txs],
     )
