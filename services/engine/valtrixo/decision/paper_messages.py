@@ -45,12 +45,13 @@ def _clock(at: datetime) -> str:
 
 
 def _title(t: ModeTrade, term: str) -> str:
-    what = (
-        f"BUY {pair(t.symbol)}</b> (Spot)"
-        if t.market == "spot"
-        else f"LONG {pair(t.symbol)}</b> (Futures 1x)"
-    )
-    return f"<b>{LABEL} · {TERM[term]}\n{what}"
+    word = "BUY" if t.market == "spot" else t.side.upper()
+    where = "Spot" if t.market == "spot" else "Futures 1x"
+    return f"<b>{LABEL} · {TERM[term]}\n{word} {pair(t.symbol)}</b> ({where})"
+
+
+def _sell(t: ModeTrade) -> str:
+    return "jual" if t.market == "spot" else "tutup"
 
 
 def potential_lines(p: Mapping[str, Any] | None) -> list[str]:
@@ -68,7 +69,7 @@ def signal_text(t: ModeTrade, term: str, *, until: datetime | None, close_by: da
     """A new trade. ``until`` ends the entry and ``close_by`` the trade, of a short-term one."""
     lines = [_title(t, term)]
     if until is not None:
-        zone = dr.entry_zone(t.price, t.atr, 1)
+        zone = dr.entry_zone(t.price, t.atr, 1 if t.side == "long" else -1)
         lines.append(
             f"Entry: {price_text(zone.low)} - {price_text(zone.high)}, sampai {_clock(until)}; "
             "lewat itu jangan dikejar"
@@ -81,7 +82,7 @@ def signal_text(t: ModeTrade, term: str, *, until: datetime | None, close_by: da
         shares = [tp.fraction * 100 for tp in dr.TREND_PLAN.take_profits]
         for n, (target, part) in enumerate(zip(t.targets, shares, strict=False), 1):
             gain = _pct((target / t.price - 1) * 100, 1)
-            lines.append(f"TP{n}: {price_text(target)} ({gain}, jual {part:g}%)")
+            lines.append(f"TP{n}: {price_text(target)} ({gain}, {_sell(t)} {part:g}%)")
         lines.append("Sisanya ikut trailing stop.")
     lines += potential_lines(t.potential)
     if close_by is not None:
@@ -125,7 +126,7 @@ def target_text(t: ModeTrade, term: str, label: str) -> str:
     target = t.targets[n - 1] if n <= len(t.targets) else None
     text = f"{_head(t, term)} TP{n} tercapai" + (f" di {price_text(target)}" if target else "") + "."
     part = dr.TREND_PLAN.take_profits[n - 1].fraction * 100
-    text += f" Jual {part:g}%."
+    text += f" {_sell(t).capitalize()} {part:g}%."
     return text + (" Stop dipindah ke harga entry." if n == 1 else " Sisanya ikut trailing stop.")
 
 
@@ -147,19 +148,23 @@ def market_text(strong: bool, distance_pct: float) -> str:
     if strong:
         return (
             f"<b>{LABEL} · Pasar sehat lagi</b>\n{market_words(strong, distance_pct)}. "
-            "Mode beli boleh membuka trade baru; sinyalnya datang kalau ada setup."
+            "Mode-nya boleh membuka trade baru; sinyalnya datang kalau ada setup."
         )
     return (
         f"<b>{LABEL} · Pasar melemah</b>\n{market_words(strong, distance_pct)}. "
-        "Mode beli berhenti membuka trade baru, dan trade jangka panjang yang masih jalan dijual."
+        "Semua mode berhenti membuka trade baru, dan trade jangka panjang yang masih jalan dijual."
     )
+
+
+def joined_text(name: str) -> str:
+    return f"<b>{LABEL} · {name}</b> lolos uji histori dan ikut uji coba mulai hari ini."
 
 
 def start_text(names: Sequence[str], strong: bool, distance_pct: float) -> str:
     now = (
         "Sinyal datang kalau ada setup, paling cepat setelah candle harian tutup jam 07:00 WIB."
         if strong
-        else "Selama itu tidak ada sinyal beli. Kamu dikabari begitu pasarnya sehat lagi."
+        else "Selama itu tidak ada sinyal baru. Kamu dikabari begitu pasarnya sehat lagi."
     )
     return (
         f"<b>{LABEL} · Uji coba mode dimulai</b>\n{', '.join(names)}.\n"

@@ -6,6 +6,7 @@ export const MODE_NAMES: Record<string, string> = {
   spot_days: "Spot jangka pendek",
   futures_days_long: "Futures LONG jangka pendek",
   spot_weeks: "Spot jangka panjang",
+  futures_days_fade: "Futures SHORT jangka pendek",
 };
 
 export const EXIT_WORDS: Record<string, string> = {
@@ -59,9 +60,9 @@ export function paperMarket(modes: PaperMode[]): { text: string; then: string } 
     ? `, sejak ${new Date(known.since).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })}`
     : "";
   return known.strong
-    ? { text: `BTC ${away}% di atas rata-rata 200 harinya${since}.`, then: "Mode beli boleh membuka trade baru kalau ada setup." }
+    ? { text: `BTC ${away}% di atas rata-rata 200 harinya${since}.`, then: "Mode-nya boleh membuka trade baru kalau ada setup." }
     : {
         text: `BTC ${away}% di bawah rata-rata 200 harinya${since}.`,
-        then: "Selama itu mode beli tidak membuka trade baru dan uangnya tetap USDT. Kamu dikabari di Telegram begitu pasarnya sehat lagi.",
+        then: "Selama itu tidak ada trade baru dan uangnya tetap USDT. Kamu dikabari di Telegram begitu pasarnya sehat lagi.",
       };
 }

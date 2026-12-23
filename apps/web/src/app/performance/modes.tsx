@@ -22,9 +22,9 @@ const TEXT: Record<string, { title: string; rule: string }> = {
     title: "Futures jangka pendek, LONG",
     rule: "Aturan yang sama dengan Spot jangka pendek, tanpa pinjaman (leverage 1x), dengan funding.",
   },
-  futures_days_short: {
+  futures_days_fade: {
     title: "Futures jangka pendek, SHORT",
-    rule: "Short saat harga jebol low 5 hari (candle 4H) atau 20 hari (candle 1D), di semua kondisi BTC. Leverage 1x, dengan funding.",
+    rule: "Short koin lemah saat lagi mantul: sudah turun lebih dari 25% dalam 30 hari, lalu naik lebih dari 5% dalam 7 hari, hanya saat BTC di atas rata-rata 200 hari. Ditutup lewat stop, target, atau paling lambat 7 hari. Leverage 1x, dengan funding.",
   },
 };
 const COMPARE: Record<string, string> = {
@@ -40,7 +40,11 @@ const COMPARE: Record<string, string> = {
   futures_days_long_20: "20 koin paling ramai",
   futures_days_long_all: "Semua koin",
   futures_days_long_4h: "Ditambah sinyal 4H (cara lama)",
-  futures_days_short_weak: "Short hanya saat BTC lemah",
+  futures_days_fade_any: "Tanpa filter BTC",
+  futures_days_fade_15: "Hanya 15 koin paling ramai",
+  futures_days_fade_20: "Turun lebih dari 20%",
+  futures_days_fade_30: "Turun lebih dari 30%",
+  futures_days_short: "Short saat harga jebol (cara lama)",
 };
 const VERDICT: Record<ModeReport["verdict"], { label: string; tone: string; text: string }> = {
   proven: { label: "Lolos, buktinya kuat", tone: "text-up", text: "Boleh lanjut ke sinyal PAPER. Ini hasil di histori, belum izin buat uang sungguhan." },
@@ -259,7 +263,7 @@ function MarketNow({ now }: { now: NonNullable<ModeReport["market"]> }) {
   return (
     <p className="max-w-4xl">
       Saat dihitung, BTC {far}% di {now.strong ? "atas" : "bawah"} rata-rata 200 harinya, sejak {fullDay(now.since)}.{" "}
-      <span className="text-muted">{now.strong ? "Mode beli boleh membuka trade baru." : "Selama itu mode beli tidak membuka trade baru dan uangnya tetap USDT."}</span>
+      <span className="text-muted">{now.strong ? "Mode-nya boleh membuka trade baru." : "Selama itu tidak ada trade baru dan uangnya tetap USDT."}</span>
     </p>
   );
 }

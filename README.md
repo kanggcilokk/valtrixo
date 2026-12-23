@@ -30,6 +30,7 @@ keys, never places orders and never requests withdrawal permissions. Leverage is
 | Step 4c | Short-term buys corrected: only the 15 most traded coins of the month; every short-term mode compared with random entries | **Complete**; a test only, no signals |
 | Step 4d | Short-term buys on daily candles only, after the 4H breakout turned out to cost more than it earned; the page says whether BTC allows buying now | **Complete**; a test only, no signals |
 | Step 4e | PAPER signals of the three modes that passed: entry, stop, how much and until when; results next to the history test on the Sinyal page | **Complete**; PAPER only |
+| Step 4f | Short mode turned around: weak coins are shorted while they bounce, in a healthy market; joins PAPER by itself if it passes on the server | **Complete**; test, then PAPER |
 | Next | 14 days of paper trading, dashboard, hardening | Planned, one pull request per step |
 | Later | One app with the Porto portfolio dashboard | Not scheduled |
 

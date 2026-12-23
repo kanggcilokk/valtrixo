@@ -43,7 +43,7 @@ from valtrixo.forecast.history import BTC, in_spans, largest, month_starts, plac
 from valtrixo.market.binance_futures import FuturesError
 from valtrixo.signals import indicators as ind
 from valtrixo.signals.bars import Bars
-from valtrixo.signals.strategies import STRATEGIES
+from valtrixo.signals.strategies import any_strategy
 
 if TYPE_CHECKING:
     from valtrixo.paper.live import SignalEngine, _Run
@@ -51,11 +51,12 @@ if TYPE_CHECKING:
 log = logging.getLogger("valtrixo.decision.paper")
 BAR_MS = rec.M15
 # in this order: a futures signal refers to the Spot signal of the same coin
-PAPER_MODES = ("spot_days", "futures_days_long", "spot_weeks")
+PAPER_MODES = ("spot_days", "futures_days_long", "spot_weeks", "futures_days_fade")
 NAMES = {
     "spot_days": "Spot jangka pendek",
     "futures_days_long": "Futures LONG jangka pendek",
     "spot_weeks": "Spot jangka panjang",
+    "futures_days_fade": "Futures SHORT jangka pendek",
 }
 # how long after the daily close a decision still makes sense; later, the next day decides
 LATE_MS = {"days": 3 * HOUR_MS, "weeks": HOUR_MS}
@@ -140,6 +141,10 @@ class ModesPaper:
         await session.flush()
         if m.key == self._passed(reports)[0].key:  # once, not per mode
             await self._market_message(session, day, before, fresh, market, reports)
+        elif fresh and any(s.version == mo.MODES_VERSION for k, s in states.items() if k != m.key):
+            await drepo.queue_message(  # it passed its test after the others had started
+                session, f"modes:start:{mo.MODES_VERSION}:{m.key}", "decision", text.joined_text(NAMES[m.key])
+            )
         new = 0
         if late > LATE_MS[m.term]:
             state.note = (
@@ -147,7 +152,7 @@ class ModesPaper:
                 if fresh
                 else "Worker telat jalan, hari ini dilewati."
             )
-        elif market["strong"]:
+        elif not m.market_filter or market["strong"] == (m.regime > 0):
             new = await self._decide(session, run, m, state, btc, day, now, report, costs)
         run.summary["new_signals"] += new
         log.info("modes.decided", extra=ctx(mode=m.key, day=day, strong=state.strong, new=new))
@@ -379,7 +384,7 @@ class ModesPaper:
         return new
 
     async def _spot_today(self, session: AsyncSession, m: mo.Mode, day: int) -> set[str]:
-        if m.market != "futures":
+        if m.market != "futures" or m.side < 0:
             return set()
         rows = await mrepo.trades(session, mo.MODES_VERSION, ["spot_days"])
         return {t.symbol for t in rows if t.taken and _ms(t.signal_at) == day}
@@ -429,7 +434,7 @@ class ModesPaper:
     ) -> tuple[float, float] | None:
         """Price and ATR when one of the strategies fired on 15m candle ``i``."""
         for key in keys:
-            s = STRATEGIES[key].evaluate(frames, btc)
+            s = any_strategy(key).evaluate(frames, btc)
             atr = float(s.features["atr"][i])
             if bool(s.entry[i]) and atr > 0:
                 return float(frames[Timeframe.M15].close[i]), atr

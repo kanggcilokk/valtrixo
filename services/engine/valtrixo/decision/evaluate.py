@@ -246,12 +246,12 @@ async def evaluate_modes(
         if market == "futures":
             funding = await history.funding(symbol, start - FUNDING_WARMUP_DAYS * DAY_MS, end, gone)
 
-        def work(side: int, keys: tuple[str, ...]) -> None:
-            coin = mo.DaysCoin(symbol, side, keys, h1, d1, btc, healthy, costs, funding)
+        def work(side: int, keys: tuple[str, ...], regime: int) -> None:
+            coin = mo.DaysCoin(symbol, side, keys, h1, d1, btc, healthy, costs, funding, regime)
             got = coin.setups(spans)
             for m in modes:
                 own = spans_of[m.coins].get(symbol, [])
-                if (m.side, m.strategies) != (side, keys) or not own:
+                if (m.side, m.strategies, m.regime) != (side, keys, regime) or not own:
                     continue
                 at = in_spans(np.array([t.signal_ms for t, _ok in got], dtype=np.int64), own)
                 kept = [
@@ -264,8 +264,8 @@ async def evaluate_modes(
                     taken = [t for t in mo.one_per_coin(kept) if start <= t.signal_ms < end]
                     pools[m.key][symbol] = coin.random(taken, own, m.market_filter)
 
-        for side, keys in sorted({(m.side, m.strategies) for m in modes}):
-            await asyncio.to_thread(work, side, keys)
+        for side, keys, regime in sorted({(m.side, m.strategies, m.regime) for m in modes}):
+            await asyncio.to_thread(work, side, keys, regime)
 
     symbols = sorted(found.spans)
     failed = await history.each("uji mode", symbols, load, 2)

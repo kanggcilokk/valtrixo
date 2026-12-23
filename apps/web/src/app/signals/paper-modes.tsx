@@ -31,7 +31,7 @@ function Running({ t, term }: { t: PaperTrade; term: PaperMode["term"] }) {
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h3 className="heading">
           {t.symbol.replace(/USDT$/, "")}
-          <span className="text-faint">/USDT</span> <span className="text-up">{t.market === "futures" ? "LONG" : "BUY"}</span>
+          <span className="text-faint">/USDT</span> <span className={t.side === "short" ? "text-down" : "text-up"}>{t.market === "futures" ? t.side.toUpperCase() : "BUY"}</span>
           <span className="text-muted">
             {" "}
             · {t.market === "futures" ? "Futures 1x" : "Spot"} · {term === "days" ? "jangka pendek" : "jangka panjang"}
@@ -41,7 +41,7 @@ function Running({ t, term }: { t: PaperTrade; term: PaperMode["term"] }) {
       </div>
       <dl className="num mt-3 grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-4">
         <Fact name={waiting ? "Harga saat sinyal" : "Entry"}>{px(base)}</Fact>
-        <Fact name={t.hits.includes("tp1") ? "Stop loss (sudah naik)" : "Stop loss"}>
+        <Fact name={t.hits.includes("tp1") ? "Stop loss (sudah digeser)" : "Stop loss"}>
           <span className="text-down">{px(t.stop)}</span> <span className="text-sm text-muted">{from(t.stop, base)}</span>
         </Fact>
         {t.targets.map((x, i) => (
