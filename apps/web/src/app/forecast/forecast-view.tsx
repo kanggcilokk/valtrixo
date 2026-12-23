@@ -7,7 +7,7 @@ import { Button, Message } from "@/components/Form";
 import { MarketSwitch, type Market } from "@/components/MarketSwitch";
 import { PageHeader } from "@/components/PageHeader";
 import { Empty, ErrorNote, Loading } from "@/components/States";
-import { HORIZONS, HORIZON_LABEL, REGIME_LABEL, halfWidth, signedPct } from "@/lib/forecast";
+import { HORIZONS, HORIZON_LABEL, REGIME_LABEL, halfWidth, listed, signedPct } from "@/lib/forecast";
 import { price, when } from "@/lib/format";
 import type { ForecastDetail, ForecastHorizon, ForecastList, HorizonForecast } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
@@ -60,6 +60,7 @@ function Detail({ symbol, market, onClose }: { symbol: string; market: Market; o
   const limit = Math.max(0.01, ...(d?.forecasts ?? []).flatMap((f) => [Math.abs(f.lower_pct), Math.abs(f.upper_pct)]));
   const scored = d?.history.filter((h) => h.in_range !== null) ?? [];
   const inside = scored.filter((h) => h.in_range).length;
+  const reasoned = d?.forecasts.filter((f) => f.reasons.length) ?? [];
   const leans = { up: d?.evidence.filter((e) => e.lean === "up") ?? [], down: d?.evidence.filter((e) => e.lean === "down") ?? [] };
 
   return (
@@ -87,6 +88,7 @@ function Detail({ symbol, market, onClose }: { symbol: string; market: Market; o
                 <th className="w-2/5">Rentang 80%</th>
                 <th className="r">Atas</th>
                 <th>Arah</th>
+                <th>Rentang dari</th>
                 <th>Volatilitas</th>
                 <th>Berakhir</th>
               </tr>
@@ -114,6 +116,7 @@ function Detail({ symbol, market, onClose }: { symbol: string; market: Market; o
                   <td className="whitespace-nowrap">
                     <Edge f={f} />
                   </td>
+                  <td className="whitespace-nowrap text-muted">{f.validated ? "model teruji" : "patokan"}</td>
                   <td className={`whitespace-nowrap ${UNCERTAINTY[f.uncertainty].tone}`}>{UNCERTAINTY[f.uncertainty].text}</td>
                   <td className="num whitespace-nowrap text-muted">{when(f.target_at)}</td>
                 </tr>
@@ -124,6 +127,20 @@ function Detail({ symbol, market, onClose }: { symbol: string; market: Market; o
             Persen dihitung dari harga acuan, yaitu harga saat forecast dibuat (terakhir {price(d.forecasts[0].reference_price)}). Garis terang =
             nilai tengah forecast.
           </p>
+        </div>
+      ) : null}
+
+      {reasoned.length ? (
+        <div className="mt-6">
+          <h3 className="text-muted">Alasan model</h3>
+          <dl className="mt-1 space-y-1">
+            {reasoned.map((f) => (
+              <div key={f.horizon} className="flex gap-3">
+                <dt className="w-16 shrink-0 text-muted">{HORIZON_LABEL[f.horizon]}</dt>
+                <dd>{f.reasons.map((r) => r.text).join("; ")}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
       ) : null}
 
@@ -230,7 +247,9 @@ export function ForecastView() {
   const data = list.data?.market === market ? list.data : undefined;
   const st = data?.status;
   const rows = (data?.assets ?? []).filter((a) => a.symbol.includes(query.trim().toUpperCase()));
-  const anyEdge = (data?.assets ?? []).some((a) => a.forecasts.some((f) => f.edge));
+  const all = (data?.assets ?? []).flatMap((a) => a.forecasts);
+  const directed = HORIZONS.filter((h) => all.some((f) => f.horizon === h && f.edge)).map((h) => HORIZON_LABEL[h]);
+  const validated = HORIZONS.filter((h) => all.some((f) => f.horizon === h && f.validated)).map((h) => HORIZON_LABEL[h]);
   const skipped = Object.entries(st?.skipped ?? {});
 
   return (
@@ -249,10 +268,14 @@ export function ForecastView() {
           </Message>
         ) : null}
         {st?.last_error ? <Message tone="error">Forecast gagal: {st.last_error}</Message> : null}
-        {data && data.assets.length && !anyEdge ? (
-          <Message tone="warn">
-            Belum ada edge di horizon mana pun, jadi arah tidak ditampilkan. Angka di bawah adalah rentang wajar: harga diperkirakan tetap di dalamnya
-            sekitar 8 dari 10 kali.
+        {st?.models.error ? <Message tone="warn">Model tidak dipakai, patokan yang tampil: {st.models.error}</Message> : null}
+        {all.length ? (
+          <Message tone={directed.length ? "ok" : "warn"}>
+            {directed.length
+              ? `Arah hanya ditampilkan untuk ${listed(directed)}, yang sudah terbukti di data uji. `
+              : "Arah naik atau turun belum terbukti di horizon mana pun, jadi tidak ditampilkan. "}
+            Angka di bawah adalah rentang wajar: harga diperkirakan tetap di dalamnya sekitar 8 dari 10 kali.
+            {validated.length ? ` Rentang ${listed(validated)} dihitung model yang sudah teruji lebih baik dari patokan.` : ""}
           </Message>
         ) : null}
         {st?.reference_at && st.enabled ? (

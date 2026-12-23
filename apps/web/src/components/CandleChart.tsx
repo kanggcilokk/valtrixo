@@ -4,6 +4,7 @@ import {
   CandlestickSeries,
   ColorType,
   HistogramSeries,
+  LineSeries,
   LineStyle,
   createChart,
   type IChartApi,
@@ -13,6 +14,7 @@ import {
 } from "lightweight-charts";
 import { useEffect, useRef } from "react";
 
+import type { ConePoint } from "@/lib/forecast";
 import type { CandleRow, FormingCandle } from "@/lib/types";
 
 const UP = "#4dae8c";
@@ -53,17 +55,28 @@ const LEVEL_STYLE = {
   invalidation: { color: "#c9a04a", lineStyle: LineStyle.Dotted },
 } as const;
 
-/** Candlestick + volume panes. `bars` must be sorted by time; the last bar may be forming. */
+const NO_CONE: ConePoint[] = [];
+
+/** The most recent candles and the forecast ahead of them fill the view; older ones are a scroll away. */
+function showNewest(chart: IChartApi | null, bars: number, ahead: number) {
+  if (bars > 160) chart?.timeScale().setVisibleLogicalRange({ from: bars + ahead - 160, to: bars + ahead + 4 });
+  else chart?.timeScale().fitContent();
+}
+
+/** Candlestick + volume panes. `bars` must be sorted by time; the last bar may be forming. `cone` draws the
+ *  forecast range as two dashed lines ahead of the last candle. */
 export function CandleChart({
   bars,
   precision,
   resetKey,
   levels = [],
+  cone = NO_CONE,
 }: {
   bars: ChartBar[];
   precision: number;
   resetKey: string;
   levels?: ChartLevel[];
+  cone?: ConePoint[];
 }) {
   const host = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
@@ -72,6 +85,9 @@ export function CandleChart({
   const lastKey = useRef<string>("");
   const lastTime = useRef<number>(0);
   const lines = useRef<IPriceLine[]>([]);
+  const edges = useRef<{ lower: ISeriesApi<"Line">; upper: ISeriesApi<"Line"> } | null>(null);
+  const ahead = useRef(0); // candles the cone reaches past the last one
+  const count = useRef(0);
 
   useEffect(() => {
     if (!host.current) return;
@@ -97,19 +113,33 @@ export function CandleChart({
       wickDownColor: DOWN,
       borderVisible: false,
     });
+    const edge = {
+      color: "#c9ccd1",
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      priceLineVisible: false,
+      lastValueVisible: true,
+      crosshairMarkerVisible: false,
+    } as const;
+    edges.current = {
+      upper: c.addSeries(LineSeries, { ...edge, title: "atas" }),
+      lower: c.addSeries(LineSeries, { ...edge, title: "bawah" }),
+    };
     volume.current = c.addSeries(HistogramSeries, { priceFormat: { type: "volume" }, priceLineVisible: false }, 1);
     c.panes()[1]?.setHeight(110);
     chart.current = c;
     return () => {
       c.remove();
       chart.current = null;
+      edges.current = null;
     };
   }, []);
 
   useEffect(() => {
-    candles.current?.applyOptions({
-      priceFormat: { type: "price", precision, minMove: 1 / 10 ** precision },
-    });
+    const priceFormat = { type: "price", precision, minMove: 1 / 10 ** precision } as const;
+    candles.current?.applyOptions({ priceFormat });
+    edges.current?.upper.applyOptions({ priceFormat });
+    edges.current?.lower.applyOptions({ priceFormat });
   }, [precision]);
 
   useEffect(() => {
@@ -130,9 +160,8 @@ export function CandleChart({
     if (resetKey !== lastKey.current) {
       candles.current.setData(bars.map(toCandle));
       volume.current.setData(bars.map(toVol));
-      // the most recent candles fill the view; older ones are a scroll away
-      if (bars.length > 160) chart.current?.timeScale().setVisibleLogicalRange({ from: bars.length - 160, to: bars.length + 4 });
-      else chart.current?.timeScale().fitContent();
+      count.current = bars.length;
+      showNewest(chart.current, count.current, ahead.current);
       lastKey.current = resetKey;
       lastTime.current = bars.length ? bars[bars.length - 1].time : 0;
     } else {
@@ -145,6 +174,16 @@ export function CandleChart({
       }
     }
   }, [bars, resetKey]);
+
+  useEffect(() => {
+    if (!edges.current) return;
+    const line = (side: "lower" | "upper") => cone.map((p) => ({ time: p.time as UTCTimestamp, value: p[side] }));
+    edges.current.upper.setData(line("upper"));
+    edges.current.lower.setData(line("lower"));
+    const appeared = ahead.current === 0 && cone.length > 1;
+    ahead.current = Math.max(cone.length - 1, 0);
+    if (appeared && count.current > 0) showNewest(chart.current, count.current, ahead.current);
+  }, [cone]);
 
   useEffect(() => {
     const series = candles.current;

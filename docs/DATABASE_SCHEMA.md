@@ -57,11 +57,11 @@ Conventions:
 Holdings, average cost, P/L and the USDT balance are not stored: they are replayed from the active
 transactions on every read (docs/PORTFOLIO.md).
 
-### Forecasts (step 3a, migration `0009`)
+### Forecasts (steps 3a and 3b, migration `0009`)
 
 | Table | Purpose | Key | Notable constraints |
 | --- | --- | --- | --- |
-| `forecast_models` | Model registry: one row per model, version, market and horizon with its parameters, features, training period, validation results and status | `id`; unique (key, version, market, horizon) | status `baseline`, `candidate`, `active` or `retired`; at most one `active` per market and horizon (partial unique index) |
+| `forecast_models` | Model registry: one row per model, version, market and horizon with its parameters, features, training period, validation results and status. Trained models (`lightgbm`) name their file under `<data_dir>/forecast/models` and its SHA-256 in `params` | `id`; unique (key, version, market, horizon) | status `baseline`, `candidate`, `active` or `retired`; at most one `active` per market and horizon (partial unique index) |
 | `forecasts` | One forecast (10/50/90% quantiles of the log return, direction, uncertainty, regime, evidence) and its outcome | `id`; unique (symbol, model, reference time); FK model (restrict) | quantiles in order; target after reference; a scored row has its outcome; trigger refuses changing a prediction, changing a closed row, DELETE and TRUNCATE; partial index on open rows |
 
 ### AI analyst (phase 3)

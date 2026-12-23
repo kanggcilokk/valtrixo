@@ -1,0 +1,28 @@
+# /etc/systemd/system/valtrixo-train.service — trains and validates the forecast models. Started every week by
+# valtrixo-train.timer; run it by hand with: systemctl start --no-block valtrixo-train
+# Follow it with: journalctl -u valtrixo-train -f
+# Does nothing unless FORECAST_MODEL_ENABLED=true. Lowest priority, so the scanner and signals go first.
+[Unit]
+Description=Valtrixo forecast model training
+After=network-online.target postgresql.service
+Wants=network-online.target
+# after a rollback to a release without training, the timer skips quietly
+ConditionPathExists=/opt/valtrixo/services/engine/valtrixo/forecast/train.py
+
+[Service]
+Type=oneshot
+User=valtrixo
+WorkingDirectory=/opt/valtrixo/services/engine
+EnvironmentFile=/opt/valtrixo/services/engine/.env
+# about 0.6 GB at its peak; the limit stops a runaway training before it hurts the scanner
+Environment=MALLOC_ARENA_MAX=2
+MemoryMax=1500M
+ExecStart=/opt/valtrixo/services/engine/.venv/bin/python -m valtrixo.forecast.train
+Nice=19
+CPUWeight=20
+IOSchedulingClass=idle
+OOMScoreAdjust=900
+TimeoutStartSec=12h
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full

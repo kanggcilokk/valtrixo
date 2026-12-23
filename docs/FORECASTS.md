@@ -1,8 +1,8 @@
 # Forecasts
 
 Valtrixo forecasts the price of every watched coin over five horizons and later checks each forecast against
-what happened. Step 3a delivers the yardstick: two simple baselines, the schedule, the scoring and the record.
-Trained models (step 3b) have to beat these numbers before any of them is shown as a prediction.
+what happened. Two simple baselines are the yardstick (step 3a). Trained models (step 3b) are used only where they
+beat that yardstick on data they have not seen, and lose the job when they stop doing so.
 
 A forecast is not a signal. It is one input to the decision engine (step 4).
 
@@ -46,12 +46,90 @@ Regime comes from the daily chart (EMA20, EMA50) or is `volatile` when volatilit
 leaning up or down (daily EMA200, 4H EMA20/EMA50, 4H RSI extremes, BTC's daily EMA200, crowded futures funding)
 describe the market. They do not move the quantiles and have not been shown to predict anything.
 
-## No edge yet
+## The trained models
 
-No horizon has a model with a proven edge, so the page shows the random walk's range and "belum ada edge", without
-a direction. The momentum baseline is recorded and scored for comparison and appears only on Riset › Performa.
-A model takes over a horizon only when its registry row (`forecast_models`) is set to `active`, which step 3b does
-after out-of-sample validation. At most one model can be active per market and horizon.
+LightGBM quantile regression (10%, 50%, 90%), one model per market and horizon, learning from all coins together
+(`forecast/model.py`). It predicts the return divided by the coin's current volatility, so without a pattern in the
+data it says about the same as the random walk. The range is then stretched or shrunk by one factor, measured on
+months the trees have not seen, until it holds 80% of outcomes (conformal calibration, factor limited to 0.5–2).
+
+**Inputs** (`forecast/features.py`), from closed candles only: returns over 1 hour to 30 days, volatility at several
+speeds, how lively the coming hours of the day usually are, distance to averages (20, 50 and 200 on 4H and daily),
+RSI, place in the 1, 7 and 30 day range, volume against normal, BTC's own movement and volatility, strength against
+BTC, hour and weekday; for futures also the funding paid over the last day and week. Basis and open interest are not
+used: Binance's history of them does not reach back far enough to train on. Averages are plain moving averages, not
+EMAs, because their window ends: the worker's 1000 hourly candles then give exactly the value training computed from
+years of data.
+
+**History** (`forecast/history.py`): three years (`FORECAST_TRAIN_DAYS`). At the start of every month the 50 most
+liquid coins *of that time* are chosen, from every pair Binance had then, with the same volume and age limits as the
+live universe. Delisted coins are included for the months they were popular; their candles come from Binance's public
+archive. Using today's list instead would keep only the survivors and flatter every result. If the archive's list
+cannot be read, training goes on without them and the dashboard says that the results may be too good.
+
+**Validation**: six test periods of 90 days, the latest 540 days. For each, the model learns only from outcomes known
+one horizon before the calibration months start, with one more horizon left out (purge and embargo), is calibrated on
+the 90 days before the test period, and is then scored on it. The settings are fixed in the code and are not tuned on
+these results. The model that goes live is built in exactly the same way, with today as the end.
+
+### When a model is used
+
+| Question | Condition |
+| --- | --- |
+| Is the forecast better? | Pinball loss at least 0.5% below the random walk's, lower 95% bound above 0, at least 300 forecasts at 30 distinct times, range holds 74–86% of outcomes |
+| Is the direction better? | The median beats "no change" (lower 95% bound above 0), and at least 300 forecasts at 30 distinct times that name a direction are right more often than always naming the commoner one |
+| Is it still good? | Once the model has 30 distinct times of live, scored forecasts in the last 60 days, those must beat the random walk too |
+
+The bound comes from resampling whole weeks (longer blocks for 7D), because coins move together. This is stricter
+than the agreed "skill above 0 on 300 forecasts", which 50 coins reach within hours.
+
+The two answers are separate, and the usual result is yes to the first and no to the second: volatility can be
+forecast, direction hardly. Then the page shows the model's range ("model teruji"), the median stays at "no change"
+and the direction reads "belum ada edge". A direction appears only when its own test is passed, together with the
+model's reasons (which groups of inputs moved the median).
+
+A model that passes becomes `active` in the registry; one that fails becomes `candidate`: its forecasts are recorded
+and scored for comparison on Riset › Performa, but the random walk stays in charge. Either way the previous version is
+retired, so the newest verdict always decides. Results of all versions count as one record. The worker does not use a
+model older than 30 days, or one whose file is missing or was changed; the page then says so and shows the baseline.
+
+### Results on real prices
+
+Before release the walk-forward was run on real hourly Binance candles of ten large Spot coins (BTC, ETH, BNB, SOL,
+XRP, ADA, DOGE, AVAX, LINK, DOT). The code was fixed on test periods up to June 2025; July 2025 to 21 December 2026
+was then looked at once:
+
+| Horizon | Better than the random walk (lower bound) | Range holds | Direction |
+| --- | --- | --- | --- |
+| 1H | +2.5% (+2.0%) | 80.2% (random walk 85.3%) | not proven |
+| 4H | +1.3% (+0.8%) | 79.7% (84.3%) | not proven |
+| 24H | −1.3% (−2.5%) | 80.0% (82.1%) | not proven, worse than "no change" |
+| 3D | −4.5% (−6.5%) | 79.0% (83.5%) | not proven, worse than "no change" |
+| 7D | −7.9% (−12.9%) | 74.6% (81.4%) | not proven, worse than "no change" |
+
+So a better range for the next hours, and no direction at any horizon. The server's own training uses about 50 coins
+a month per market and includes futures and delisted coins, so its numbers will differ; they are shown under Riset ›
+Performa. None of this says that trading on it makes money.
+
+### Training
+
+`FORECAST_MODEL_ENABLED=true` in the backend `.env` (with `FORECAST_ENABLED=true`) switches both training and use on.
+`valtrixo-train.timer` runs it every Sunday 19:00 UTC (Monday 02:00 WIB) as its own process at the lowest priority.
+Progress and the outcome are on Riset › Performa and in `journalctl -u valtrixo-train`. By hand:
+
+```bash
+systemctl start --no-block valtrixo-train      # now, in the background
+cd /opt/valtrixo/services/engine && runuser -u valtrixo -- .venv/bin/python -m valtrixo.forecast.train --dry-run
+                                               # prints the results, changes nothing
+```
+
+In a rehearsal with 305 pairs over both markets the computing took about 8 minutes on two cores and 0.6 GB of memory
+at its peak. The first run also downloads three years, at a pace that leaves most of Binance's request limits to the
+scanner: about an hour by calculation. Later runs fetch only the new week. Disk: about 0.2 GB of history and 1 MB of
+models a week.
+
+If a run fails (Binance unreachable, more than 10% of the coins missing), nothing changes: the models in use stay
+until they are 30 days old.
 
 ## Scoring
 
@@ -74,6 +152,8 @@ are at least **30 distinct reference times** ("sampel belum cukup"). That takes 
 six days for 24H, 18 days for 3D and 37 days for 7D. Even then, overlapping windows (24H forecasts every 4 hours)
 share most of their hours, so treat early numbers as an indication.
 
+A trained model is replaced every week, and its versions are measured as one.
+
 Forecast results are kept apart from trading results, which are on Trading › Sinyal and Jurnal.
 
 ## Switch, load and size
@@ -83,9 +163,14 @@ by default. Turning it off again stops both; the record stays.
 
 Coins are handled eight at a time per pass of the worker's loop (about a second per market in a sandbox with two
 cores), so signals are not held up. A row takes about 520 bytes with indexes. With 50 Spot and 50 futures coins that
-is roughly 11,400 rows a day, or about 2 GB a year. Nothing is pruned.
+is roughly 11,400 rows a day, or about 2 GB a year; with the trained models recorded as well, 17,000 rows and about
+3 GB. Nothing is pruned. The daily backup includes them, so 14 backups grow along.
 
 ## Rollback
 
-`FORECAST_ENABLED=false`, or `migrate.sh --rollback <commit before this step>`, which drops both tables with their
-data after a backup.
+`FORECAST_MODEL_ENABLED=false` and a restart of the worker put the baselines back in charge at the next full hour;
+training then does nothing. `FORECAST_ENABLED=false` stops forecasts altogether. Going back to the release before the
+trained models (`migrate.sh --rollback <commit>`) needs no database change: the older version ignores `lightgbm` rows
+except that a horizon with an `active` model would show no new forecasts, so first run
+`sudo -u postgres psql valtrixo -c "UPDATE forecast_models SET status = 'retired' WHERE key = 'lightgbm'"`. Going back
+before the baselines drops both tables with their data after a backup.

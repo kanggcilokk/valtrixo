@@ -193,14 +193,16 @@ class BinanceArchive:
         today: date | None = None,
         offline: bool | None = None,
         market: str = "spot",
+        files: list[ArchiveFile] | None = None,
     ) -> tuple[Bars, LoadReport]:
-        """Closed candles with open time in [start 00:00, end 23:59:59] UTC, validated and gap-reported."""
+        """Closed candles with open time in [start 00:00, end 23:59:59] UTC, validated and gap-reported.
+        ``files`` replaces the files expected for the period, when it is known which ones exist."""
         today = today or datetime.now(UTC).date()
         interval = timeframe.value
         report = LoadReport(symbol, interval)
         by_open: dict[int, tuple[float, float, float, float, float]] = {}
         ms = timeframe.milliseconds
-        for f in files_for(symbol, interval, start, end, today, market):
+        for f in files if files is not None else files_for(symbol, interval, start, end, today, market):
             got = self.fetch(f, offline=offline)
             if got is None:
                 report.files_missing.append(f.name)
@@ -251,7 +253,14 @@ class BinanceArchive:
         return bars, report
 
     def load_funding(
-        self, symbol: str, start: date, end: date, *, today: date | None = None, offline: bool | None = None
+        self,
+        symbol: str,
+        start: date,
+        end: date,
+        *,
+        today: date | None = None,
+        offline: bool | None = None,
+        files: list[ArchiveFile] | None = None,
     ) -> tuple[np.ndarray, np.ndarray, LoadReport]:
         """USDT-M funding settlements (times in ms, rates) from the monthly fundingRate files. The current
         month is not published until it ends; the report lists missing months."""
@@ -259,8 +268,11 @@ class BinanceArchive:
         report = LoadReport(symbol, "fundingRate")
         last_day = min(end, today - timedelta(days=1))
         found: dict[int, float] = {}
-        for m in month_starts(start, last_day):
-            f = ArchiveFile(symbol, "fundingRate", "monthly", m.strftime("%Y-%m"), "futures")
+        months = [
+            ArchiveFile(symbol, "fundingRate", "monthly", m.strftime("%Y-%m"), "futures")
+            for m in month_starts(start, last_day)
+        ]
+        for f in files if files is not None else months:
             got = self.fetch(f, offline=offline)
             if got is None:
                 report.files_missing.append(f.name)

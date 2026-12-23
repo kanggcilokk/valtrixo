@@ -1,7 +1,8 @@
 """Price forecasts (1H to 7D) and how they have done. Read-only: the worker issues and scores them.
 
-While no model has a proven edge on a horizon, the random walk is in charge of it: the API then reports a
-range only, with ``edge: false`` and no direction."""
+``validated`` says that the range comes from a trained model that beat the random walk on data it had not
+seen; otherwise the random walk's own range is reported. ``edge`` says that the model's direction was proven
+too. Without it no direction is reported."""
 
 from __future__ import annotations
 
@@ -38,6 +39,19 @@ EVIDENCE_TEXT = {
         "Funding sangat negatif ({v:+.3f}%): short sudah ramai",
         "Funding sangat positif ({v:+.3f}%): long sudah ramai",
     ),
+    **{
+        f"model_{group}": (f"{label} mendorong naik", f"{label} mendorong turun")
+        for group, label in {
+            "short_trend": "Gerak 1 sampai 24 jam terakhir",
+            "long_trend": "Gerak 3 sampai 30 hari dan posisi terhadap rata-rata",
+            "volatility": "Volatilitas",
+            "volume": "Volume",
+            "btc": "Kondisi BTC",
+            "vs_btc": "Kekuatan dibanding BTC",
+            "time": "Jam dan hari",
+            "funding": "Funding",
+        }.items()
+    },
 }
 
 
@@ -50,7 +64,8 @@ class ForecastOut(BaseModel):
     horizon: HorizonName
     model: str
     version: str
-    edge: bool  # false: no proven edge, so only the range means anything
+    validated: bool  # the range comes from a trained model that beat the random walk out of sample
+    edge: bool  # the direction was proven out of sample; false: only the range means anything
     direction: Literal["BULLISH", "BEARISH", "NEUTRAL"] | None  # None without an edge
     reference_at: datetime
     issued_at: datetime
@@ -65,6 +80,7 @@ class ForecastOut(BaseModel):
     lower_pct: float
     upper_pct: float
     uncertainty: Literal["low", "normal", "high"]
+    reasons: list[EvidenceOut]  # what moved the model's median; empty without an edge
 
 
 class AssetForecasts(BaseModel):
@@ -75,8 +91,27 @@ class AssetForecasts(BaseModel):
     forecasts: list[ForecastOut]
 
 
+class TrainingOut(BaseModel):
+    """The last or running training, as it reported itself."""
+
+    state: Literal["running", "done", "failed", "interrupted"]
+    stage: str | None = None
+    started_at: datetime | None = None
+    updated_at: datetime | None = None
+    finished_at: datetime | None = None
+    error: str | None = None
+
+
+class ModelsStatus(BaseModel):
+    enabled: bool
+    active: int  # trained models in charge of a horizon, both markets
+    error: str | None
+    training: TrainingOut | None
+
+
 class ForecastStatus(BaseModel):
     enabled: bool
+    models: ModelsStatus
     last_error: str | None
     reference_at: datetime | None
     waiting: int
@@ -180,6 +215,7 @@ def _forecast(r: RowMapping, now: datetime) -> ForecastOut:
         horizon=r["horizon"],
         model=r["model"],
         version=r["version"],
+        validated=r["validated"],
         edge=r["edge"],
         direction=r["direction"] if r["edge"] else None,
         reference_at=r["reference_at"],
@@ -195,6 +231,7 @@ def _forecast(r: RowMapping, now: datetime) -> ForecastOut:
         lower_pct=_pct(r["q10"]),
         upper_pct=_pct(r["q90"]),
         uncertainty=r["uncertainty"],
+        reasons=_evidence(r["evidence"]) if r["edge"] else [],
     )
 
 
@@ -207,6 +244,24 @@ def _evidence(items: list[dict[str, Any]] | None) -> list[EvidenceOut]:
         up = e.get("lean") == "up"
         out.append(EvidenceOut(lean="up" if up else "down", text=texts[0 if up else 1].format(v=e["value"])))
     return out
+
+
+def _models_status(worker: dict[str, Any], enabled: bool, now: datetime) -> ModelsStatus:
+    models: dict[str, Any] = worker.get("models") or {}
+    training = TrainingOut.model_validate(models["training"]) if models.get("training") else None
+    if (
+        training is not None
+        and training.state == "running"
+        and training.updated_at is not None
+        and now - training.updated_at > timedelta(hours=2)  # it reports every few seconds to minutes
+    ):
+        training.state = "interrupted"
+    return ModelsStatus(
+        enabled=bool(models.get("enabled", enabled)),
+        active=int(models.get("active") or 0),
+        error=models.get("error"),
+        training=training,
+    )
 
 
 ORDER = {h.value: i for i, h in enumerate(Horizon)}
@@ -246,6 +301,7 @@ async def forecasts(
         as_of=now,
         status=ForecastStatus(
             enabled=bool(worker.get("enabled", settings.forecast_enabled)),
+            models=_models_status(worker, settings.forecast_model_enabled, now),
             last_error=worker.get("last_error"),
             reference_at=ms_to_datetime(int(reference)) if reference else None,
             waiting=int(this_round.get("waiting") or 0),
@@ -256,8 +312,21 @@ async def forecasts(
 
 
 @router.get("/api/forecasts/models", response_model=list[ModelOut])
-async def forecast_models(session: SessionDep, _: ReadRole) -> list[ModelOut]:
-    return [ModelOut.model_validate(m) for m in await fcrepo.models(session)]
+async def forecast_models(
+    session: SessionDep,
+    _: ReadRole,
+    current: Annotated[bool, Query(description="Leave out models that were replaced")] = False,
+) -> list[ModelOut]:
+    """The registry: every model with its validation results."""
+    rows = await fcrepo.models(session)
+    return [ModelOut.model_validate(m) for m in rows if not current or m.status != "retired"]
+
+
+@router.get("/api/forecasts/training", response_model=ModelsStatus)
+async def forecast_training(session: SessionDep, settings: SettingsDep, _: ReadRole) -> ModelsStatus:
+    """Whether trained models are switched on, how many are in use, and the last or running training."""
+    worker: dict[str, Any] = (await repo.get_scanner_state(session)).details.get("forecasts") or {}
+    return _models_status(worker, settings.forecast_model_enabled, datetime.now(UTC))
 
 
 @router.get("/api/forecasts/{symbol}", response_model=ForecastDetailOut)
@@ -273,14 +342,14 @@ async def forecast_detail(
     now = datetime.now(UTC)
     symbol = symbol.upper()
     rows = sorted(await fcrepo.latest(session, market, symbol), key=lambda r: ORDER[r["horizon"]])
-    newest = max(rows, key=lambda r: r["reference_at"]) if rows else None
+    facts = await fcrepo.market_facts(session, market, symbol)
     past = await fcrepo.history(session, market, symbol, horizon, limit)
     return ForecastDetailOut(
         symbol=symbol,
         market=market,
-        regime=newest["regime"] if newest else None,
+        regime=facts["regime"] if facts else None,
         forecasts=[_forecast(r, now) for r in rows],
-        evidence=_evidence(newest["evidence"]) if newest else [],
+        evidence=_evidence(facts["evidence"]) if facts else [],
         history_horizon=horizon,
         history=[
             PastForecast(

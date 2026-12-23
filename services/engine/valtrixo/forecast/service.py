@@ -4,6 +4,9 @@
   read futures candles for the futures universe. Neither stands in for the other.
 - A forecast is only issued shortly after its reference time and only when every timeframe it reads is up to
   date. A worker that was down leaves a hole in the record; it never writes a forecast after the fact.
+- Trained models (``forecast.train``) forecast next to the baselines from the same candles. An ``active`` one
+  is in charge of its horizon; a ``candidate`` is only recorded for comparison. A model that is too old, or
+  whose file is missing or was changed, is not used.
 - Outcomes come from the hourly candle that closes at the target time. A coin that has left the universe is
   still scored: its price is fetched, so losers that drop out do not disappear from the results.
 """
@@ -16,8 +19,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
+import numpy as np
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -29,9 +33,14 @@ from valtrixo.db import futures_repo as frepo
 from valtrixo.db import repositories as repo
 from valtrixo.db.models import Asset
 from valtrixo.forecast import baseline as bl
+from valtrixo.forecast import features as ft
+from valtrixo.forecast.store import ModelFileError, ModelStore, read_status
 from valtrixo.market.binance_futures import FuturesClient, FuturesError
 from valtrixo.portfolio.prices import BinancePriceSource, PriceUnavailableError, UnknownSymbolError
 from valtrixo.signals.bars import Bars
+
+if TYPE_CHECKING:
+    from valtrixo.forecast.model import QuantileModel
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +54,9 @@ FETCH_AFTER_MS = 15 * MINUTE_MS  # a missing outcome candle is asked from Binanc
 FETCHES_PER_TICK = 5
 GIVE_UP_MS = 2 * DAY_MS
 RETRY_MS = 10 * MINUTE_MS
+MODEL_MAX_AGE_MS = 30 * DAY_MS  # retrained weekly; one this old has missed too much
+FUNDING_LOOKBACK_MS = 9 * DAY_MS
+MAX_REASONS = 4
 LIMITS = {Timeframe.H1: bl.HISTORY_BARS, Timeframe.H4: 250, Timeframe.D1: 400}
 
 
@@ -53,7 +65,16 @@ class CloseSource(Protocol):
         """The price at ``at_ms`` (a candle close); None when the exchange has no candle there."""
 
 
+class FundingSource(Protocol):
+    async def funding(self, symbol: str, start_ms: int, end_ms: int) -> ft.Funding:
+        """Settled funding rates; raises FundingUnavailableError when the exchange cannot be asked."""
+
+
 class ClosesUnavailableError(Exception):
+    """The exchange could not be asked right now."""
+
+
+class FundingUnavailableError(Exception):
     """The exchange could not be asked right now."""
 
 
@@ -76,8 +97,27 @@ class BinanceCloses:
         except (PriceUnavailableError, FuturesError) as exc:
             raise ClosesUnavailableError(str(exc)) from exc
 
+    async def funding(self, symbol: str, start_ms: int, end_ms: int) -> ft.Funding:
+        try:
+            rows = await self._futures.funding_history(symbol, start_ms, end_ms)
+        except FuturesError as exc:
+            raise FundingUnavailableError(str(exc)) from exc
+        return ft.Funding(
+            np.array([f.time for f in rows], dtype=np.int64),
+            np.array([f.rate for f in rows], dtype=np.float64),
+        )
+
     async def aclose(self) -> None:
         await self._spot.aclose()
+
+
+@dataclass(frozen=True, slots=True)
+class _Trained:
+    id: int
+    horizon: bl.Horizon
+    active: bool
+    directional: bool
+    model: QuantileModel
 
 
 @dataclass
@@ -97,16 +137,24 @@ class ForecastService:
         sessions: async_sessionmaker[AsyncSession],
         *,
         closes: CloseSource | None = None,
+        funding: FundingSource | None = None,
         clock: Callable[[], int] = now_ms,
     ) -> None:
         self.settings = settings
         self.sessions = sessions
         self.clock = clock
-        self._own_closes = BinanceCloses(settings) if closes is None else None
-        self.closes: CloseSource = closes or self._own_closes  # type: ignore[assignment]
+        own = BinanceCloses(settings) if closes is None or funding is None else None
+        self._own_closes = own
+        self.closes: CloseSource = closes or own  # type: ignore[assignment]
+        self.funding: FundingSource = funding or own  # type: ignore[assignment]
+        self.store = ModelStore(settings.data_dir)
+        self._trained: dict[str, list[_Trained]] = {m: [] for m in MARKETS}
+        self._loaded: dict[int, QuantileModel] = {}
+        self._funding: dict[str, tuple[int, ft.Funding]] = {}
+        self._model_problems: dict[str, list[str]] = {}
         self._models: dict[tuple[str, str, str], int] = {}
         self._rounds: dict[str, _Round] = {}
-        self._btc: dict[str, tuple[int, Bars]] = {}
+        self._btc: dict[str, tuple[int, dict[Timeframe, Bars]]] = {}
         self._retry: dict[tuple[str, str, int], int] = {}
         self.last_error: str | None = None
 
@@ -118,6 +166,12 @@ class ForecastService:
         return {
             "enabled": self.settings.forecast_enabled,
             "last_error": self.last_error,
+            "models": {
+                "enabled": self.settings.forecast_model_enabled,
+                "error": "; ".join(p for ps in self._model_problems.values() for p in ps) or None,
+                "active": sum(t.active for trained in self._trained.values() for t in trained),
+                "training": read_status(self.settings.data_dir),
+            },
             "rounds": {
                 m: {
                     "reference_at": r.reference,
@@ -167,6 +221,39 @@ class ForecastService:
         async with self.sessions() as session, session.begin():
             self._models = await fcrepo.ensure_models(session, rows)
 
+    async def _load_models(self, session: AsyncSession, market: str, now: int) -> None:
+        """Pick up the models in use. A model that cannot be loaded is left out and reported; the baselines
+        go on without it."""
+        problems: list[str] = []
+        trained: list[_Trained] = []
+        if self.settings.forecast_model_enabled:
+            rows = await fcrepo.trained_models(session, bl.TRAINED, ms_to_datetime(now - MODEL_MAX_AGE_MS))
+            for m in rows:
+                if m.market != market:
+                    continue
+                if tuple(m.features) != ft.names(market):
+                    problems.append(f"{market} {m.horizon}: model dilatih dengan fitur versi lain")
+                    continue
+                if m.id not in self._loaded:
+                    try:
+                        self._loaded[m.id], _extra = self.store.load(m.params["file"], m.params["sha256"])
+                    except (ModelFileError, KeyError, ValueError) as exc:
+                        problems.append(f"{market} {m.horizon}: {exc}")
+                        continue
+                checked = m.validation or {}
+                directional = m.status == "active" and bool(checked.get("direction_passed"))
+                trained.append(
+                    _Trained(
+                        m.id, bl.Horizon(m.horizon), m.status == "active", directional, self._loaded[m.id]
+                    )
+                )
+        self._trained[market] = trained
+        in_use = {t.id for ts in self._trained.values() for t in ts}
+        self._loaded = {i: model for i, model in self._loaded.items() if i in in_use}
+        self._model_problems[market] = problems
+        if problems:
+            log.warning("forecast.model_not_used", extra=ctx(market=market, problems=problems))
+
     # -------------------------------------------------------------------------------------- issuing
     async def _universe(self, session: AsyncSession, market: str) -> list[str]:
         if market == "futures":
@@ -199,15 +286,62 @@ class ForecastService:
                 return f"candle {tf.value} telat"
         return None
 
-    async def _btc_daily(self, session: AsyncSession, market: str, reference: int) -> Bars:
+    async def _btc_frames(self, session: AsyncSession, market: str, reference: int) -> dict[Timeframe, Bars]:
         cached = self._btc.get(market)
         if cached is not None and cached[0] == reference:
             return cached[1]
         frames = await self._frames(session, market, BTC, reference)
-        daily = frames[Timeframe.D1]
-        if self._late({Timeframe.D1: daily}, reference) is None:
-            self._btc[market] = (reference, daily)
-        return daily
+        if self._late(frames, reference) is None:
+            self._btc[market] = (reference, frames)
+        return frames
+
+    async def _settled(self, symbol: str, reference: int) -> ft.Funding:
+        """Funding settlements of the last days, asked at most once per hour and coin."""
+        cached = self._funding.get(symbol)
+        if cached is None or cached[0] != reference:
+            found = await self.funding.funding(symbol, reference - FUNDING_LOOKBACK_MS, reference)
+            cached = self._funding[symbol] = (reference, found)
+        return cached[1]
+
+    async def _model_rows(
+        self,
+        market: str,
+        symbol: str,
+        frames: dict[Timeframe, Bars],
+        btc: dict[Timeframe, Bars],
+        horizons: list[bl.Horizon],
+        reference: int,
+    ) -> dict[int, tuple[bl.Quantiles, list[dict[str, float | str]] | None]]:
+        """Forecasts of the trained models that are due, by model id. Empty when their inputs are missing."""
+        due = [t for t in self._trained[market] if t.horizon in horizons]
+        if not due or self._late(btc, reference) is not None:
+            return {}
+        funding = None
+        if market == "futures":
+            try:
+                funding = await self._settled(symbol, reference)
+            except FundingUnavailableError as exc:
+                log.warning("forecast.funding_unavailable", extra=ctx(symbol=symbol, error=str(exc)))
+                return {}
+        rows = ft.build(
+            market,
+            frames[Timeframe.H1],
+            frames[Timeframe.D1],
+            btc[Timeframe.H1],
+            btc[Timeframe.D1],
+            np.array([reference], dtype=np.int64),
+            funding=funding,
+        )
+        if len(rows.refs) == 0:
+            return {}
+        out: dict[int, tuple[bl.Quantiles, list[dict[str, float | str]] | None]] = {}
+        for t in due:
+            sigma = rows.sigma[t.horizon]
+            q10, q50, q90 = t.model.predict(rows.x, sigma, directional=t.directional)[0].tolist()
+            direction = bl.direction_of(q50, market, float(sigma[0]))
+            reasons = _reasons(t.model, rows.x, ft.names(market)) if t.directional else None
+            out[t.id] = (bl.Quantiles(bl.TRAINED, q10, q50, q90, direction), reasons)
+        return out
 
     async def issue(self, market: str) -> int:
         """Forecast up to ``SYMBOLS_PER_TICK`` symbols of the current hour; returns forecasts stored."""
@@ -226,11 +360,12 @@ class ForecastService:
                 symbols = await self._universe(session, market)
                 work = _Round(reference, [s for s in symbols if s not in done])
                 self._rounds[market] = work
+                await self._load_models(session, market, now)
             if not work.waiting:
                 return 0
             batch, rest = work.waiting[:SYMBOLS_PER_TICK], work.waiting[SYMBOLS_PER_TICK:]
             metrics = await frepo.latest_metrics(session, batch) if market == "futures" else {}
-            btc = await self._btc_daily(session, market, reference)
+            btc = await self._btc_frames(session, market, reference)
             rows: list[dict[str, Any]] = []
             later: list[str] = []
             for sym in batch:
@@ -245,13 +380,17 @@ class ForecastService:
                 funding = float(m.funding_rate) if m and fresh and m.funding_rate is not None else None
                 try:
                     context = bl.build_context(
-                        frames, reference, btc_d1=btc if sym != BTC else None, funding_rate=funding
+                        frames,
+                        reference,
+                        btc_d1=btc[Timeframe.D1] if sym != BTC else None,
+                        funding_rate=funding,
                     )
                 except bl.NotEnoughHistoryError as exc:
                     work.skipped[sym] = str(exc)
                     continue
                 work.skipped.pop(sym, None)
-                rows += self._rows(market, sym, frames, context, horizons, reference, now)
+                extra = await self._model_rows(market, sym, frames, btc, horizons, reference)
+                rows += self._rows(market, sym, frames, context, horizons, reference, now, extra)
             stored = await fcrepo.insert_forecasts(session, rows)
             work.waiting = rest + later
             work.issued += stored
@@ -271,17 +410,27 @@ class ForecastService:
         horizons: list[bl.Horizon],
         reference: int,
         now: int,
+        trained: dict[int, tuple[bl.Quantiles, list[dict[str, float | str]] | None]],
     ) -> list[dict[str, Any]]:
         price = Decimal(repr(float(frames[Timeframe.H1].close[-1])))
+        by_horizon = {t.id: t.horizon for t in self._trained[market]}
         rows = []
         for h in horizons:
             target = reference + h.spec.hours * HOUR_MS
             replaced = reference + h.spec.every_hours * HOUR_MS + h.spec.max_delay_ms
-            for key in bl.BASELINES:
-                q = bl.forecast(key, context, h, market)
+            issued: list[tuple[int, bl.Quantiles, list[dict[str, float | str]] | None]] = [
+                (
+                    self._models[(key, market, h.value)],
+                    bl.forecast(key, context, h, market),
+                    context.evidence if key == "random_walk" else None,
+                )
+                for key in bl.BASELINES
+            ]
+            issued += [(i, q, why) for i, (q, why) in trained.items() if by_horizon[i] is h]
+            for model_id, q, evidence in issued:
                 rows.append(
                     {
-                        "model_id": self._models[(key, market, h.value)],
+                        "model_id": model_id,
                         "symbol": symbol,
                         "reference_at": ms_to_datetime(reference),
                         "target_at": ms_to_datetime(target),
@@ -294,7 +443,7 @@ class ForecastService:
                         "direction": q.direction.value,
                         "uncertainty": bl.uncertainty(context, h).value,
                         "regime": context.regime.value if context.regime else None,
-                        "evidence": context.evidence if key == "random_walk" else None,
+                        "evidence": evidence,
                     }
                 )
         return rows
@@ -374,3 +523,16 @@ class ForecastService:
             else:
                 self._retry[(market, symbol, at)] = now + HOUR_MS
         return gone
+
+
+def _reasons(model: QuantileModel, x: ft.F32, features: tuple[str, ...]) -> list[dict[str, float | str]]:
+    """What moved the model's median, by group of inputs, strongest first. ``value`` is the push in units of
+    the coin's volatility."""
+    pushed = dict(zip(features, model.contributions(x)[0].tolist(), strict=True))
+    groups = {g: sum(pushed.get(f, 0.0) for f in members) for g, members in ft.GROUPS.items()}
+    strongest = sorted(groups.items(), key=lambda kv: -abs(kv[1]))[:MAX_REASONS]
+    return [
+        {"code": f"model_{g}", "lean": "up" if v > 0 else "down", "value": round(v, 4)}
+        for g, v in strongest
+        if abs(v) >= 0.01
+    ]

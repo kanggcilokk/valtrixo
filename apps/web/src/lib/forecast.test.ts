@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { halfWidth, signedPct } from "./forecast.ts";
+import { cone, halfWidth, listed, signedPct } from "./forecast.ts";
+import type { HorizonForecast } from "./types.ts";
 
 test("percent changes keep their sign and a readable number of decimals", () => {
   assert.equal(signedPct(1.234), "+1.2%");
@@ -13,4 +14,57 @@ test("percent changes keep their sign and a readable number of decimals", () => 
 test("a range becomes its half width", () => {
   assert.equal(halfWidth(-0.52, 0.53), "±0.53%");
   assert.equal(halfWidth(-11.2, 12.6), "±11.9%");
+});
+
+test("horizons are listed the way people say them", () => {
+  assert.equal(listed([]), "");
+  assert.equal(listed(["1 jam"]), "1 jam");
+  assert.equal(listed(["1 jam", "4 jam", "24 jam"]), "1 jam, 4 jam dan 24 jam");
+});
+
+const HOUR = 3600;
+const T0 = Date.UTC(2026, 11, 23, 8) / 1000;
+const iso = (s: number) => new Date(s * 1000).toISOString();
+const range = (hours: number, half: number, ref = T0, expired = false) =>
+  ({
+    reference_at: iso(ref),
+    target_at: iso(ref + hours * HOUR),
+    reference_price: "100",
+    lower_price: String(100 - half),
+    upper_price: String(100 + half),
+    expired,
+  }) as HorizonForecast;
+
+test("the cone opens from the last closed candle and passes through every horizon", () => {
+  const points = cone([range(24, 7), range(1, 1), range(4, 2.5), range(72, 12)], HOUR);
+  assert.deepEqual(points[0], { time: T0 - HOUR, lower: 100, upper: 100 });
+  assert.equal(points.length, 25); // 3 days would take 72 candles, more than fits
+  const at = (h: number) => points.find((p) => p.time === T0 + (h - 1) * HOUR);
+  assert.ok(Math.abs((at(1)?.upper ?? 0) - 101) < 1e-9);
+  assert.ok(Math.abs((at(4)?.lower ?? 0) - 97.5) < 1e-9);
+  assert.ok(Math.abs((at(24)?.upper ?? 0) - 107) < 1e-9);
+  for (let i = 1; i < points.length; i++) {
+    assert.equal(points[i].time - points[i - 1].time, HOUR);
+    assert.ok(points[i].upper > points[i - 1].upper && points[i].lower < points[i - 1].lower);
+  }
+});
+
+test("expired forecasts and too small candles draw nothing", () => {
+  assert.deepEqual(cone([range(1, 1, T0, true)], HOUR), []);
+  assert.deepEqual(cone([range(24, 7)], 60), []);
+  assert.deepEqual(cone([], HOUR), []);
+});
+
+test("horizons made at different times share one cone", () => {
+  const points = cone([range(4, 2.5), range(24, 7, T0 - 3 * HOUR)], HOUR);
+  assert.equal(points[points.length - 1].time, T0 + 20 * HOUR);
+});
+
+test("on a daily chart the cone starts at today's candle and stays on the grid", () => {
+  const day = 24 * HOUR;
+  const midnight = T0 - 8 * HOUR;
+  const points = cone([range(24, 7), range(168, 20, midnight)], day);
+  assert.equal(points[0].time, midnight);
+  assert.deepEqual(points.map((p) => (p.time - midnight) / day), [0, 1, 2, 3, 4, 5, 6]);
+  assert.ok(Math.abs(points[6].upper - 120) < 1e-9);
 });
