@@ -6,7 +6,8 @@ import { Button, Field, Message } from "@/components/Form";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorNote, Loading } from "@/components/States";
 import { apiSend } from "@/lib/send";
-import type { AlertSettings } from "@/lib/types";
+import { when } from "@/lib/format";
+import type { AlertSettings, NotificationRow } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 
 function Telegram({ a, onSaved }: { a: AlertSettings; onSaved: () => void }) {
@@ -31,6 +32,7 @@ function Telegram({ a, onSaved }: { a: AlertSettings; onSaved: () => void }) {
       enabled: a.enabled,
       notify_signals: a.notify_signals,
       notify_exits: a.notify_exits,
+      notify_decisions: a.notify_decisions,
       ...body,
     });
 
@@ -110,7 +112,8 @@ function Telegram({ a, onSaved }: { a: AlertSettings; onSaved: () => void }) {
               [
                 ["enabled", "Kirim notifikasi"],
                 ["notify_signals", "Sinyal baru"],
-                ["notify_exits", "Entry, target tercapai dan exit"],
+                ["notify_exits", "Entry, target tercapai, exit dan sinyal batal"],
+                ["notify_decisions", "Aset dan posisimu (JUAL, TUTUP), forecast berbalik, peringatan data"],
               ] as const
             ).map(([k, label]) => (
               <label key={k} className="flex items-center gap-2">
@@ -163,6 +166,60 @@ function Telegram({ a, onSaved }: { a: AlertSettings; onSaved: () => void }) {
   );
 }
 
+const STATUS_WORDS: Record<NotificationRow["status"], string> = {
+  queued: "menunggu dikirim",
+  sent: "terkirim",
+  failed: "gagal",
+  muted: "tidak dikirim",
+};
+const STATUS_TONE: Record<NotificationRow["status"], string> = {
+  queued: "text-brass",
+  sent: "text-muted",
+  failed: "text-down",
+  muted: "text-faint",
+};
+/** The message without Telegram's markup. */
+function plain(text: string): string {
+  return text
+    .replace(/<\/?b>/g, "")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+}
+
+/** What the decision engine sent, and what it did not send and why. */
+function MessageLog() {
+  const log = useApi<NotificationRow[]>("notifications?limit=30", 60_000);
+  if (!log.data?.length) return null;
+  return (
+    <section aria-labelledby="log-heading" className="mt-10">
+      <h2 id="log-heading" className="heading border-b border-rule pb-2">
+        Pesan terakhir
+      </h2>
+      <ul className="divide-y divide-rule">
+        {log.data.map((m) => {
+          const [first, ...rest] = plain(m.text).split("\n");
+          return (
+            <li key={m.id} className="py-2">
+              <details>
+                <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-4 gap-y-0.5">
+                  <span className="num text-muted">{when(m.created_at)}</span>
+                  <span>{first}</span>
+                  <span className={`text-xs ${STATUS_TONE[m.status]}`}>
+                    {STATUS_WORDS[m.status]}
+                    {m.error && m.status !== "sent" ? `: ${m.error}` : ""}
+                  </span>
+                </summary>
+                {rest.length ? <p className="mt-2 max-w-prose whitespace-pre-line text-muted">{rest.join("\n")}</p> : null}
+              </details>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 export function TelegramView() {
   const alerts = useApi<AlertSettings>("alerts/settings");
   return (
@@ -171,6 +228,7 @@ export function TelegramView() {
       {alerts.error ? <ErrorNote message={alerts.error} /> : null}
       {alerts.loading && !alerts.data ? <Loading /> : null}
       {alerts.data ? <Telegram a={alerts.data} onSaved={alerts.reload} /> : null}
+      <MessageLog />
     </div>
   );
 }

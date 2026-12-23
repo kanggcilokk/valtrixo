@@ -12,9 +12,12 @@ Every 15 minutes, once the new 15m candle is stored (30 s after it closes), the 
 3. records every state change in ``signal_events`` (append-only), mirrors each signal as a paper trade in the
    journal when paper trading is on, and sends Telegram alerts when they are set up.
 
+4. with the decision engine on (``decision.service``), lets it scan both markets and advise on holdings in the
+   same step. Its signals wait for their entry zone (PENDING_ENTRY) and are then followed like any other.
+
 Signals and paper trades never place orders. Paper trades are sized at your risk per trade; portfolio limits
-(open positions, daily loss) are shown on the signal but not applied to paper trades. Decisions use Spot
-candles for every market; a perpetual's price follows Spot closely but not exactly.
+(open positions, daily loss) are shown on the signal but not applied to paper trades. Spot decisions use Spot
+candles, futures decisions the contract's own candles.
 """
 
 from __future__ import annotations
@@ -22,7 +25,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -45,8 +48,10 @@ from valtrixo.backtest.positions import (
 )
 from valtrixo.core.config import Settings
 from valtrixo.core.logging import ctx
+from valtrixo.core.text import price_text
 from valtrixo.core.timeframes import HOUR_MS, MINUTE_MS, Timeframe, ms_to_datetime, now_ms
 from valtrixo.db import backtest_repo as brepo
+from valtrixo.db import decision_repo as drepo
 from valtrixo.db import futures_repo as frepo
 from valtrixo.db import repositories as repo
 from valtrixo.db import trading_repo as trepo
@@ -61,6 +66,9 @@ from valtrixo.db.models import (
     SignalEngineState,
     SignalEvent,
 )
+from valtrixo.decision import rules as dr
+from valtrixo.decision.messages import LABEL, Messenger, pair
+from valtrixo.decision.service import DecisionService, setup_parts
 from valtrixo.market.binance_futures import Funding, FuturesClient, FuturesError, Premium
 from valtrixo.risk.futures import plan_futures_position
 from valtrixo.risk.sizing import CostModel, PortfolioState, RiskLimits, SymbolRules, plan_long_position
@@ -73,7 +81,7 @@ BAR_MS = Timeframe.M15.milliseconds
 READY_DELAY_MS = 30_000
 MAX_WAIT_MS = 3 * 60_000  # after this, process the bar even if some pairs have not stored it yet
 CONTRACTS_REFRESH_MS = 12 * HOUR_MS
-OPEN_STATES = ("ACTIVE", "TRIGGERED", "TP1", "TP2", "TP3")
+OPEN_STATES = ("PENDING_ENTRY", "ACTIVE", "TRIGGERED", "TP1", "TP2", "TP3")
 CANDLES = {Timeframe.M15: 600, Timeframe.H1: 400, Timeframe.H4: 300, Timeframe.D1: 300}
 NOMINAL_CAPITAL = Decimal(1000)  # used to size paper trades when no trading capital is set
 REGIME_SYMBOL = "BTCUSDT"
@@ -89,12 +97,12 @@ def _f(x: float | Decimal | None, nd: int = 8) -> Decimal | None:
     return Decimal(str(round(v, nd))) if math.isfinite(v) else None
 
 
-def _px(x: float) -> str:
-    return f"{x:,.8g}" if x < 1 else f"{x:,.6g}"
-
-
 def _pct(x: float, base: float) -> str:
     return f"{(x / base - 1) * 100:+.2f}%"
+
+
+def _missed(symbol: str) -> str:
+    return f"<b>{esc(symbol)}</b> sinyal kedaluwarsa: harga tidak masuk zona entry."
 
 
 def default_live_plan(strategy: Strategy) -> dict[str, Any]:
@@ -163,6 +171,8 @@ class SignalEngine:
         self.futures = futures or FuturesClient(settings.binance_futures_base_url)
         self.ai_client_factory = ai_client_factory
         self.clock = clock
+        self.decisions = DecisionService(settings, self) if settings.decision_engine_enabled else None
+        self.messenger = Messenger(settings, sessions, self.telegram, clock)
         self._last_check = 0
         self._contracts_at = -CONTRACTS_REFRESH_MS
 
@@ -182,6 +192,7 @@ class SignalEngine:
             state = await session.get(SignalEngineState, 1)
             last = int(state.last_bar_open.timestamp() * 1000) if state and state.last_bar_open else None
         if last is not None and bar <= last:
+            await self.messenger.flush()  # messages Telegram did not take earlier
             return
         if now - (bar + BAR_MS) < MAX_WAIT_MS and not await self.bar_ready(bar):
             return  # candles are still being stored; look again in a few seconds
@@ -228,7 +239,9 @@ class SignalEngine:
         candle that closes at the same moment; with a futures strategy live, the futures universe too."""
         close = bar + BAR_MS
         async with self.sessions() as session:
-            if self.settings.futures_enabled and await self._futures_live(session):
+            if self.settings.futures_enabled and (
+                self.decisions is not None or await self._futures_live(session)
+            ):
                 symbols = [c.symbol for c in await frepo.universe(session)]
                 for tf in REQUIRED_TFS:
                     if close % tf.milliseconds == 0 and await frepo.count_stored(
@@ -300,12 +313,19 @@ class SignalEngine:
                         .where(Signal.state.in_(OPEN_STATES), Signal.market == "futures")
                     )
                 ).scalar_one()
-                if open_futures or any(r.enabled and r.market == "futures" for r in live.values()):
+                deciding = self.decisions is not None and self.settings.futures_enabled
+                if (
+                    deciding
+                    or open_futures
+                    or any(r.enabled and r.market == "futures" for r in live.values())
+                ):
                     await self._load_futures(session, run)
                 await self._advance_open_signals(session, run, live)
                 enabled = [k for k, r in live.items() if r.enabled]
                 if enabled:
                     await self._find_new_signals(session, run, enabled, live)
+                if self.decisions is not None:
+                    await self.decisions.run(session, run)
         except Exception as exc:  # recorded for the dashboard; the next bar is tried again
             error = f"{type(exc).__name__}: {exc}"
             log.exception("signals.process_failed")
@@ -322,6 +342,7 @@ class SignalEngine:
                 await self.alert(text, kind)
             for signal_id, symbol in run.ai_queue:
                 await self._second_opinion(signal_id, symbol)
+        await self.messenger.flush()
         if summary["new_signals"] or summary["closed"]:
             log.info("signals.processed", extra=ctx(**{k: v for k, v in summary.items() if k != "stale"}))
         return summary
@@ -378,7 +399,9 @@ class SignalEngine:
             return
         open_rows = (
             await session.execute(
-                select(Signal.asset_id, Signal.strategy_id).where(Signal.state.in_(OPEN_STATES))
+                select(Signal.asset_id, Signal.strategy_id).where(
+                    Signal.state.in_(OPEN_STATES), Signal.source == "strategy"
+                )
             )
         ).all()
         open_pairs = {(a, s) for a, s in open_rows}
@@ -414,17 +437,14 @@ class SignalEngine:
         if not contracts:
             summary["futures_error"] = "Universe futures belum ada: data futures belum terkumpul."
             return
+        contracts = [c for c in contracts if c.universe_rank is not None]
         symbols = [c.symbol for c in contracts]
-        assets = {
-            a.symbol: a
-            for a in (await session.execute(select(Asset).where(Asset.symbol.in_(symbols)))).scalars()
-        }
+        # signals refer to an asset row; contracts without a Spot pair of the same name get one
+        assets = await frepo.ensure_assets(session, contracts)
         btc = await self._futures_frames(session, REGIME_SYMBOL)
         for sym in symbols:
             asset = assets.get(sym)
-            if (
-                asset is None
-            ):  # signals are keyed to a Spot pair record (e.g. 1000-prefixed contracts are not)
+            if asset is None:
                 summary["futures_skipped"].append(sym)
                 continue
             if sym not in run.contracts or sym not in run.premium:
@@ -573,10 +593,13 @@ class SignalEngine:
         state: PortfolioState,
         *,
         live_limits: bool,
+        min_reward_risk: Decimal | None = None,
     ) -> dict[str, Any] | None:
         risk = run.risk
         capital = risk.trading_capital if risk.trading_capital > 0 else NOMINAL_CAPITAL
         limits = trepo.limits_from(risk)
+        if min_reward_risk is not None:
+            limits = replace(limits, min_risk_reward=min_reward_risk)
         if not live_limits:
             # paper trades: no daily-loss, risk/reward or exposure limits; the position limit stays because
             # futures margin per trade is the capital divided by it (the paper portfolio itself is empty)
@@ -712,13 +735,13 @@ class SignalEngine:
         rows = (await session.execute(q)).all()
         names = {s.spec.key: s for s in STRATEGIES.values()}
         for signal, asset in rows:
-            key = signal.setup_key.split(":", 1)[0]
+            key, signal_bar = setup_parts(signal.setup_key)
             strategy = names.get(key)
-            notify = live[key].alerts if key in live else True
+            by_engine = signal.source == "engine"
+            notify = by_engine or (live[key].alerts if key in live else True)
             plan = ExitPlan.from_dict(signal.exit_plan)
             rules = run.rules(signal.market)
             side = 1 if signal.side == "long" else -1
-            signal_bar = int(signal.setup_key.rsplit(":", 1)[1])
             saved = dict(signal.position or {})
             last_seen = int(saved.pop("last_bar", signal_bar))
             funded_until = int(saved.pop("funded_until", 0))
@@ -727,7 +750,7 @@ class SignalEngine:
             if candles is None:
                 continue  # futures data unavailable this bar
             if not candles:
-                if pos is None and run.bar - signal_bar > 8 * BAR_MS:
+                if pos is None and run.bar - signal_bar > (dr.ENTRY_BARS if by_engine else 8) * BAR_MS:
                     self._expire(
                         session,
                         signal,
@@ -736,6 +759,8 @@ class SignalEngine:
                         "Tidak ada candle untuk entry; sinyal kedaluwarsa",
                     )
                     summary["closed"] += 1
+                    if by_engine:
+                        await self._tell(session, run, signal, asset.symbol, "ended", _missed(asset.symbol))
                 continue
             funding: list[Funding] = []
             if signal.market == "futures":
@@ -747,8 +772,16 @@ class SignalEngine:
             summary["updated"] += 1
             word = ("long " if side > 0 else "short ") if signal.market == "futures" else ""
             for t, o, h, lo, cl in candles:
+                if pos is None and by_engine:
+                    waiting = self._await_entry(session, signal, side, t, o, h, lo, signal_bar)
+                    if waiting is not None:
+                        if waiting == "wait":
+                            continue
+                        summary["closed"] += 1
+                        await self._tell(session, run, signal, asset.symbol, "ended", waiting)
+                        break
                 if pos is None:
-                    if t != signal_bar + BAR_MS:
+                    if not by_engine and t != signal_bar + BAR_MS:
                         self._expire(
                             session,
                             signal,
@@ -759,19 +792,34 @@ class SignalEngine:
                         summary["closed"] += 1
                         break
                     pos = await self._fill(
-                        session, run, signal, asset, strategy, plan, rules, side, t, o, live.get(key)
+                        session,
+                        run,
+                        signal,
+                        asset,
+                        strategy,
+                        plan,
+                        rules,
+                        side,
+                        t,
+                        o,
+                        None if by_engine else live.get(key),
                     )
                     if pos is None:
                         summary["closed"] += 1
+                        if by_engine:
+                            text = f"<b>{esc(asset.symbol)}</b> sinyal batal: tidak bisa entry dengan aman."
+                            await self._tell(session, run, signal, asset.symbol, "ended", text)
                         break
                     funded_until = max(funded_until, t)
                     if notify:
-                        run.alerts.append(
-                            (
-                                "exit",
-                                f"<b>{esc(asset.symbol)}</b> {word}masuk di {_px(pos.entry_price)} "
-                                f"(stop {_px(pos.stop)}).",
-                            )
+                        await self._tell(
+                            session,
+                            run,
+                            signal,
+                            asset.symbol,
+                            "entry",
+                            f"<b>{esc(asset.symbol)}</b> {word}masuk di {price_text(pos.entry_price)} "
+                            f"(stop {price_text(pos.stop)}).",
                         )
                 funded_until = self._settle(pos, funding, funded_until, t, o)
                 fills, reason = step(pos, t, o, h, lo, cl, plan, rules)
@@ -785,40 +833,90 @@ class SignalEngine:
                             new,
                             t,
                             fill.price,
-                            f"{new} terisi di {_px(fill.price)}",
+                            f"{new} terisi di {price_text(fill.price)}",
                         )
                         signal.state = new
                         if notify and reason is None:
-                            run.alerts.append(
-                                (
-                                    "exit",
-                                    f"<b>{esc(asset.symbol)}</b> {new} tercapai di {_px(fill.price)} "
-                                    f"({side * (fill.price / pos.entry_price - 1) * 100:+.2f}%)."
-                                    + (
-                                        " Stop dipindah ke entry."
-                                        if new == "TP1" and plan.breakeven_after_tp1
-                                        else ""
-                                    ),
-                                )
+                            await self._tell(
+                                session,
+                                run,
+                                signal,
+                                asset.symbol,
+                                new,
+                                f"<b>{esc(asset.symbol)}</b> {new} tercapai di {price_text(fill.price)} "
+                                f"({side * (fill.price / pos.entry_price - 1) * 100:+.2f}%)."
+                                + (
+                                    " Stop dipindah ke entry."
+                                    if new == "TP1" and plan.breakeven_after_tp1
+                                    else ""
+                                ),
                             )
                 if reason is not None:
                     await self._close(session, signal, pos, reason, t)
                     summary["closed"] += 1
                     if notify:
                         tr = to_trade(pos, reason)
-                        run.alerts.append(
-                            (
-                                "exit",
-                                f"<b>{esc(asset.symbol)}</b> {word}ditutup ({esc(_reason_words(reason))}) di "
-                                f"{_px(tr.exit_price)}: {tr.pnl_pct:+.2f}% ({tr.r_multiple:+.2f}R).",
-                            )
+                        await self._tell(
+                            session,
+                            run,
+                            signal,
+                            asset.symbol,
+                            "ended",
+                            f"<b>{esc(asset.symbol)}</b> {word}ditutup ({esc(_reason_words(reason))}) di "
+                            f"{price_text(tr.exit_price)}: {tr.pnl_pct:+.2f}% ({tr.r_multiple:+.2f}R).",
                         )
                     pos = None
                     break
+            if signal.state == "PENDING_ENTRY":
+                signal.position = {"last_bar": candles[-1][0], "funded_until": 0}
             if pos is not None:
                 last_t = candles[-1][0]
                 funded_until = self._settle(pos, funding, funded_until, last_t + BAR_MS - 1, candles[-1][4])
                 signal.position = pos.to_state() | {"last_bar": last_t, "funded_until": funded_until}
+
+    def _await_entry(
+        self,
+        session: AsyncSession,
+        signal: Signal,
+        side: int,
+        t: int,
+        o: float,
+        high: float,
+        low: float,
+        signal_bar: int,
+    ) -> str | None:
+        """One candle of an engine signal that waits for its entry zone: None to enter at this open, "wait",
+        or the message that the signal ended without an entry."""
+        symbol = signal.setup_key.split(":")[2]
+        zone = dr.Zone(float(signal.entry_low or 0), float(signal.entry_high or 0))
+        stop = float(signal.stop_loss or 0)
+        if t > signal_bar + BAR_MS * dr.ENTRY_BARS:
+            why = "Harga tidak kembali ke zona entry sampai batas waktunya; tidak entry"
+            self._expire(session, signal, t, o, why)
+            return _missed(symbol)
+        what = dr.entry_step(zone, stop, side, o, high, low)
+        if what == "invalid":
+            why = "Harga menyentuh stop sebelum entry; setup batal"
+            self._event(session, signal, signal.state, "INVALIDATED", t, o, why)
+            signal.state, signal.closed_at = "INVALIDATED", datetime.now(UTC)
+            return f"<b>{esc(symbol)}</b> sinyal batal: harga menyentuh stop sebelum entry."
+        return None if what == "fill" else "wait"
+
+    async def _tell(
+        self, session: AsyncSession, run: _Run, signal: Signal, symbol: str, step_: str, text: str
+    ) -> None:
+        """An update about an open signal. The decision engine's go through the message log, once each."""
+        if signal.source != "engine":
+            run.alerts.append(("exit", text))
+            return
+        await drepo.queue_message(
+            session,
+            f"signal:{signal.id}:{step_}",
+            "exit",
+            f"{LABEL} · {text.replace(f'<b>{esc(symbol)}</b>', f'<b>{pair(symbol)}</b>')}",
+            market=signal.market,
+            symbol=symbol,
+        )
 
     @staticmethod
     def _settle(
@@ -871,7 +969,7 @@ class SignalEngine:
         qty = float(sized["quantity"])
         pos = open_position(
             symbol=asset.symbol,
-            signal_time=int(signal.setup_key.rsplit(":", 1)[1]),
+            signal_time=setup_parts(signal.setup_key)[1],
             time=t,
             ref_open=o,
             entry=entry,
@@ -900,7 +998,8 @@ class SignalEngine:
             "TRIGGERED",
             t,
             entry,
-            f"Paper {'beli' if side > 0 else 'short'} di open {_px(o)}, termasuk biaya = {_px(entry)}",
+            f"Paper {'beli' if side > 0 else 'short'} di open {price_text(o)}, "
+            f"termasuk biaya = {price_text(entry)}",
         )
         signal.state = "TRIGGERED"
         if live is None or live.paper_trading:
@@ -922,7 +1021,7 @@ class SignalEngine:
                     "fees": _f(pos.entry_fee, 8) or Decimal(0),
                     "setup": (strategy.spec.name if strategy else signal.setup_key.split(":")[0])[:80],
                     "notes": "Dibuka otomatis oleh mesin sinyal (paper trade).",
-                    "tags": ["auto-paper"],
+                    "tags": ["auto-paper", "engine"] if signal.source == "engine" else ["auto-paper"],
                 },
             )
             signal.paper_journal_id = entry_row.id
@@ -938,7 +1037,7 @@ class SignalEngine:
             final,
             t,
             tr.exit_price,
-            f"Ditutup: {_reason_words(reason)} di {_px(tr.exit_price)} ({tr.r_multiple:+.2f}R)",
+            f"Ditutup: {_reason_words(reason)} di {price_text(tr.exit_price)} ({tr.r_multiple:+.2f}R)",
         )
         signal.state = final
         signal.position = pos.to_state() | {"last_bar": t}
@@ -999,21 +1098,22 @@ class SignalEngine:
         lines = [
             f"<b>{title}</b>",
             f"{esc(strategy.spec.name)} v{esc(strategy.spec.version)}",
-            f"Entry: market di open berikutnya (sekitar {_px(price)}{', mark price' if futures else ''})",
+            f"Entry: market di open berikutnya (sekitar {price_text(price)}"
+            f"{', mark price' if futures else ''})",
         ]
         if signal.stop_loss and price:
             stop = float(signal.stop_loss)
-            lines.append(f"Stop: {_px(stop)} ({_pct(stop, price)})")
+            lines.append(f"Stop: {price_text(stop)} ({_pct(stop, price)})")
         for n, tp in enumerate((signal.tp1, signal.tp2, signal.tp3), 1):
             if tp is not None and n <= len(plan.take_profits) and price:
                 frac = plan.take_profits[n - 1].fraction * 100
                 word = "jual" if side > 0 else "tutup"
-                lines.append(f"TP{n}: {_px(float(tp))} ({_pct(float(tp), price)}, {word} {frac:g}%)")
+                lines.append(f"TP{n}: {price_text(float(tp))} ({_pct(float(tp), price)}, {word} {frac:g}%)")
         s = signal.sizing or {}
         if futures and s.get("leverage"):
             lines.append(
                 f"Leverage: {s['leverage']}x isolated · margin {s['margin']} USDT · "
-                f"likuidasi ≈ {_px(float(s['liquidation_price']))}"
+                f"likuidasi ≈ {price_text(float(s['liquidation_price']))}"
             )
         if s.get("quantity"):
             note = " (dari modal contoh 1.000 USDT)" if s.get("nominal_capital") else ""

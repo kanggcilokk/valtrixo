@@ -52,6 +52,15 @@ def _signal_out(sig: Signal, symbol: str, strategy: Strategy, pred: AIPrediction
         "created_at": sig.created_at,
         "data_as_of": sig.data_as_of,
         "expires_at": sig.expires_at,
+        "source": sig.source,
+        "engine_version": sig.engine_version,
+        "entry_low": _s(sig.entry_low),
+        "entry_high": _s(sig.entry_high),
+        "entry_until": sig.entry_until,
+        "score": float(sig.score),
+        "score_breakdown": sig.score_breakdown if sig.source == "engine" else None,
+        "forecast": sig.forecast,
+        "risks": sig.risks,
         "closed_at": sig.closed_at,
         "price_at_signal": _s(sig.current_price),
         "entry_price": pos.get("entry_price"),
@@ -107,9 +116,9 @@ async def list_signals(
     rows = (await session.execute(q)).all()
     all_rows = (
         await session.execute(
-            select(Strategy.name, Signal.state, Signal.result_r).join(
-                Strategy, Strategy.id == Signal.strategy_id
-            )
+            select(Strategy.name, Signal.state, Signal.result_r)
+            .join(Strategy, Strategy.id == Signal.strategy_id)
+            .where(Signal.source == "strategy")  # the engine's results are in /api/performance/signals
         )
     ).all()
     stats: dict[str, dict[str, Any]] = {}
@@ -253,6 +262,7 @@ class TelegramIn(BaseModel):
     enabled: bool = True
     notify_signals: bool = True
     notify_exits: bool = True
+    notify_decisions: bool | None = None  # omitted = keep
 
     @field_validator("token")
     @classmethod
@@ -286,6 +296,7 @@ async def alert_settings(session: SessionDep, settings: SettingsDep, _: ReadRole
         "enabled": row.enabled,
         "notify_signals": row.notify_signals,
         "notify_exits": row.notify_exits,
+        "notify_decisions": row.notify_decisions,
         "encryption_ready": len(settings.ai_key_encryption_secret) >= 32,
     }
 
@@ -307,6 +318,8 @@ async def put_telegram(
     if body.enabled and not row.telegram_token_encrypted:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "simpan token bot dulu")
     row.enabled, row.notify_signals, row.notify_exits = body.enabled, body.notify_signals, body.notify_exits
+    if body.notify_decisions is not None:
+        row.notify_decisions = body.notify_decisions
     await session.commit()
     return await alert_settings(session, settings, r)
 

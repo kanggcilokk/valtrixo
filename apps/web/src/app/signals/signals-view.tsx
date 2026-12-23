@@ -6,11 +6,22 @@ import { useState } from "react";
 import { PageHeader } from "@/components/PageHeader";
 import { Empty, ErrorNote, Loading } from "@/components/States";
 import { ago, usdt, when } from "@/lib/format";
-import type { LiveSignal, LiveStrategiesResponse, RiskStatus, SignalDetail, SignalList, SignalState } from "@/lib/types";
+import type {
+  DecisionList,
+  LiveSignal,
+  LiveStrategiesResponse,
+  RiskStatus,
+  SignalDetail,
+  SignalList,
+  SignalState,
+} from "@/lib/types";
 import { useApi, useNow } from "@/lib/useApi";
+
+import { EngineNote, Held, Pairs, Score } from "./decisions";
 
 export const STATE_WORDS: Record<SignalState, string> = {
   CANDIDATE: "Kandidat",
+  PENDING_ENTRY: "Menunggu harga di zona entry",
   ACTIVE: "Masuk di candle berikutnya",
   TRIGGERED: "Posisi berjalan",
   TP1: "TP1 tercapai",
@@ -19,15 +30,17 @@ export const STATE_WORDS: Record<SignalState, string> = {
   COMPLETED: "Selesai",
   STOPPED: "Kena stop loss",
   EXPIRED: "Waktu habis",
+  INVALIDATED: "Batal sebelum entry",
 };
 const STATE_EDGE: Partial<Record<SignalState, string>> = {
+  PENDING_ENTRY: "border-brass",
   ACTIVE: "border-brass",
   TRIGGERED: "border-paper",
   TP1: "border-up",
   TP2: "border-up",
   TP3: "border-up",
 };
-const CLOSED: SignalState[] = ["COMPLETED", "STOPPED", "EXPIRED"];
+const CLOSED: SignalState[] = ["COMPLETED", "STOPPED", "EXPIRED", "INVALIDATED"];
 
 /** Prices come as decimal strings or floats from the paper position; show up to 7 significant digits. */
 function px(v: string | number | null | undefined): string {
@@ -156,8 +169,54 @@ function Direction({ s }: { s: LiveSignal }) {
   );
 }
 
+/** What only the decision engine's signals have: the entry zone's time limit, risks, forecast and score. */
+function EngineDetail({ s }: { s: LiveSignal }) {
+  const [open, setOpen] = useState(false);
+  const ranges = s.forecast?.ranges ?? [];
+  const pc = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
+  return (
+    <div className="mt-3 max-w-prose space-y-2">
+      {s.state === "PENDING_ENTRY" ? (
+        <p>
+          Masuk hanya kalau harga ada di zona entry, paling lambat <span className="num">{when(s.entry_until)}</span>. Lewat itu, jangan dikejar.
+        </p>
+      ) : null}
+      {s.risks.length ? <p className="text-brass">{s.risks.join(" ")}</p> : null}
+      {ranges.length ? (
+        <p className="num text-muted">
+          Rentang forecast 80%: {ranges.map((r) => `${r.horizon} ${pc(r.lower_pct)} sampai ${pc(r.upper_pct)}`).join(", ")}.{" "}
+          {s.forecast?.agreement === "with"
+            ? "Arah yang terbukti: searah."
+            : s.forecast?.agreement === "against"
+              ? "Arah yang terbukti: berlawanan."
+              : "Arahnya belum terbukti, jadi tidak ikut dihitung."}
+        </p>
+      ) : null}
+      {s.score_breakdown ? (
+        <div>
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((x) => !x)}
+            className="text-muted underline decoration-faint underline-offset-4 hover:text-paper"
+          >
+            Skor {s.score.toFixed(0)} dari 100{open ? "" : ": lihat rinciannya"}
+          </button>
+          {open ? (
+            <>
+              <Score card={s.score_breakdown} />
+              <p className="mt-1 text-xs text-faint">Skor membandingkan setup. Itu bukan peluang menang.</p>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function OpenSignal({ s }: { s: LiveSignal }) {
   const [history, setHistory] = useState(false);
+  const engine = s.source === "engine";
   const base = s.entry_price ?? s.price_at_signal;
   const plan = s.exit_plan;
   const stop = s.current_stop ?? s.stop_loss;
@@ -169,8 +228,9 @@ function OpenSignal({ s }: { s: LiveSignal }) {
         <h3 className="heading">
           {s.symbol.replace(/USDT$/, "")}
           <span className="text-faint">/USDT</span> <Direction s={s} />
+          {engine ? <span className="ml-3 border border-brass px-1.5 py-0.5 text-xs font-medium text-brass">PAPER</span> : null}
         </h3>
-        <span className={s.state === "ACTIVE" ? "text-brass" : s.state.startsWith("TP") ? "text-up" : ""}>
+        <span className={s.state === "ACTIVE" || s.state === "PENDING_ENTRY" ? "text-brass" : s.state.startsWith("TP") ? "text-up" : ""}>
           {STATE_WORDS[s.state]}
         </span>
       </div>
@@ -184,6 +244,14 @@ function OpenSignal({ s }: { s: LiveSignal }) {
           </dt>
           <dd className="text-md">{px(base)}</dd>
         </div>
+        {s.state === "PENDING_ENTRY" ? (
+          <div>
+            <dt className="text-muted">Zona entry</dt>
+            <dd className="text-md">
+              {px(s.entry_low)} – {px(s.entry_high)}
+            </dd>
+          </div>
+        ) : null}
         <div>
           <dt className="text-muted">{movedToEntry ? "Stop loss (sudah di entry)" : "Stop loss"}</dt>
           <dd className="text-md text-down">
@@ -202,6 +270,12 @@ function OpenSignal({ s }: { s: LiveSignal }) {
             </dd>
           </div>
         ))}
+        {engine && s.risk_reward ? (
+          <div>
+            <dt className="text-muted">Reward/risk rata-rata</dt>
+            <dd className="text-md">1:{Number(s.risk_reward).toFixed(1)}</dd>
+          </div>
+        ) : null}
         {!s.take_profits.length ? (
           <div>
             <dt className="text-muted">Take profit</dt>
@@ -247,6 +321,7 @@ function OpenSignal({ s }: { s: LiveSignal }) {
         ) : null}
       </dl>
       <p className="mt-3 max-w-prose text-muted">{s.explanation}</p>
+      {engine ? <EngineDetail s={s} /> : null}
       {s.sizing?.nominal_capital ? (
         <p className="mt-2 text-xs text-faint">
           Ukuran dihitung dari modal contoh 1.000 USDT karena modal trading belum diisi di Pengaturan › Modal & risiko.
@@ -319,6 +394,7 @@ function History({ list }: { list: LiveSignal[] }) {
                   {s.market === "futures" ? (
                     <span className={s.side === "short" ? "text-down" : "text-up"}> · {s.side}</span>
                   ) : null}
+                  {s.source === "engine" ? <span className="text-xs text-brass"> PAPER</span> : null}
                 </td>
                 <td className="text-muted">{s.strategy_name}</td>
                 <td>
@@ -349,6 +425,9 @@ function History({ list }: { list: LiveSignal[] }) {
 export function SignalsView() {
   const signals = useApi<SignalList>("signals?limit=200", 15_000);
   const live = useApi<LiveStrategiesResponse>("live/strategies", 30_000);
+  const decisions = useApi<DecisionList>("decisions", 30_000);
+  const d = decisions.data;
+  const engineOn = d?.enabled ?? false;
   const list = signals.data?.signals ?? [];
   const open = list.filter((s) => !CLOSED.includes(s.state));
   const closed = list.filter((s) => CLOSED.includes(s.state));
@@ -358,6 +437,9 @@ export function SignalsView() {
     <div className="space-y-8">
       <PageHeader title="Sinyal">{live.data ? <EngineStatus engine={live.data.engine} /> : null}</PageHeader>
       <RiskToday />
+      {d ? <EngineNote d={d} /> : null}
+      {decisions.error ? <ErrorNote message={decisions.error} /> : null}
+      {d && engineOn ? <Held list={d.decisions.filter((x) => x.kind !== "pair")} /> : null}
       {signals.error ? <ErrorNote message={signals.error} /> : null}
 
       <section aria-labelledby="open-heading" className="space-y-5">
@@ -367,7 +449,9 @@ export function SignalsView() {
         {signals.loading && !signals.data ? <Loading /> : null}
         {signals.data && !open.length ? (
           <Empty>
-            {watching.length ? (
+            {engineOn ? (
+              <>Belum ada setup yang lolos semua syarat. Itu wajar: tidak ada target jumlah sinyal per hari.</>
+            ) : watching.length ? (
               <>
                 Memantau {watching.map((s) => s.name).join(", ")} di setiap candle yang tutup. Belum ada yang memenuhi
                 syarat.
@@ -389,19 +473,31 @@ export function SignalsView() {
           ))}
         </div>
         <p className="max-w-prose text-xs text-faint">
-          Sinyal artinya semua aturan strategi terpenuhi di candle yang sudah tutup, bukan ramalan. Valtrixo tidak
-          memasang order: trade-nya kamu yang eksekusi di Binance.{" "}
+          Sinyal artinya semua aturan terpenuhi di candle yang sudah tutup, bukan ramalan. PAPER artinya mesinnya masih
+          diuji: hasilnya dicatat tanpa uang sungguhan. Valtrixo tidak memasang order: trade-nya kamu yang eksekusi di
+          Binance.{" "}
           <Link href="/strategy-lab" className="underline decoration-faint underline-offset-4 hover:text-paper">
             Atur strategi yang dipantau
           </Link>
         </p>
       </section>
 
+      {d && engineOn ? <Pairs data={d} /> : null}
+
       <section aria-labelledby="history-heading" className="space-y-3">
         <h2 id="history-heading" className="heading border-b border-rule pb-2">
           Riwayat sinyal
         </h2>
         {signals.data ? <History list={closed} /> : null}
+        {engineOn ? (
+          <p className="text-muted">
+            Hasil paper trading dan uji mesin ada di{" "}
+            <Link href="/performance?view=sinyal" className="text-paper underline decoration-faint underline-offset-4">
+              Riset › Performa
+            </Link>
+            .
+          </p>
+        ) : null}
       </section>
     </div>
   );

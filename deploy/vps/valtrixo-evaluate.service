@@ -1,0 +1,28 @@
+# /etc/systemd/system/valtrixo-evaluate.service — measures every strategy's record on history and tests the
+# decision engine itself. Started by valtrixo-train.service when it ends, so once a week; run it by hand with:
+#   systemctl start --no-block valtrixo-evaluate
+# Follow it with: journalctl -u valtrixo-evaluate -f
+# Does nothing unless DECISION_ENGINE_ENABLED=true. Reuses the history the training downloaded.
+[Unit]
+Description=Valtrixo decision engine evaluation
+After=network-online.target postgresql.service valtrixo-train.service
+Wants=network-online.target
+# after a rollback to a release without the decision engine, it is skipped quietly
+ConditionPathExists=/opt/valtrixo/services/engine/valtrixo/decision/evaluate.py
+
+[Service]
+Type=oneshot
+User=valtrixo
+WorkingDirectory=/opt/valtrixo/services/engine
+EnvironmentFile=/opt/valtrixo/services/engine/.env
+Environment=MALLOC_ARENA_MAX=2
+MemoryMax=1500M
+ExecStart=/opt/valtrixo/services/engine/.venv/bin/python -m valtrixo.decision.evaluate
+Nice=19
+CPUWeight=20
+IOSchedulingClass=idle
+OOMScoreAdjust=900
+TimeoutStartSec=6h
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full

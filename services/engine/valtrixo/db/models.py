@@ -43,9 +43,15 @@ NAMING = {
 
 TIMEFRAMES_SQL = "('1m','5m','15m','30m','1h','4h','1d','1w')"
 SIGNAL_STATES_SQL = (
-    "('WAIT','CANDIDATE','ACTIVE','TRIGGERED','TP1','TP2','TP3','COMPLETED','STOPPED','EXPIRED')"
+    "('WAIT','CANDIDATE','PENDING_ENTRY','ACTIVE','TRIGGERED','TP1','TP2','TP3','COMPLETED','STOPPED',"
+    "'EXPIRED','INVALIDATED')"
 )
-TERMINAL_SIGNAL_STATES_SQL = "('COMPLETED','STOPPED','EXPIRED')"
+TERMINAL_SIGNAL_STATES_SQL = "('COMPLETED','STOPPED','EXPIRED','INVALIDATED')"
+DECISIONS_SQL = (
+    "('BUY','WAIT','HOLD','PARTIAL_SELL','FULL_SELL','LONG','SHORT','HOLD_LONG','HOLD_SHORT','CLOSE_LONG',"
+    "'CLOSE_SHORT')"
+)
+DECISION_KINDS_SQL = "('pair','holding','position')"
 
 
 class Base(DeclarativeBase):
@@ -261,7 +267,13 @@ class Signal(Base):
     direction: Mapped[str] = mapped_column(String(4), nullable=False)  # BUY opens a long, SELL a short
     market: Mapped[str] = mapped_column(String(8), nullable=False, server_default=text("'spot'"))
     side: Mapped[str] = mapped_column(String(5), nullable=False, server_default=text("'long'"))
-    state: Mapped[str] = mapped_column(String(10), nullable=False)
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    # "strategy": a strategy switched on by the owner; "engine": chosen by the decision engine (step 4)
+    source: Mapped[str] = mapped_column(String(10), nullable=False, server_default=text("'strategy'"))
+    engine_version: Mapped[str | None] = mapped_column(String(20))
+    entry_until: Mapped[datetime | None] = _ts()  # engine: no entry after this
+    forecast: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))  # shown and scored
+    risks: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
     score: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
     score_breakdown: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     current_price: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
@@ -301,6 +313,7 @@ class Signal(Base):
         CheckConstraint("market IN ('spot','futures')", name="market"),
         CheckConstraint("side IN ('long','short')", name="side"),
         CheckConstraint(f"state IN {SIGNAL_STATES_SQL}", name="state"),
+        CheckConstraint("source IN ('strategy','engine')", name="source"),
         CheckConstraint("score >= 0 AND score <= 100", name="score"),
         CheckConstraint("expires_at > created_at", name="expiry"),
         Index(
@@ -323,8 +336,8 @@ class SignalEvent(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     signal_id: Mapped[int] = mapped_column(ForeignKey("signals.id", ondelete="RESTRICT"), nullable=False)
-    from_state: Mapped[str | None] = mapped_column(String(10))
-    to_state: Mapped[str] = mapped_column(String(10), nullable=False)
+    from_state: Mapped[str | None] = mapped_column(String(16))
+    to_state: Mapped[str] = mapped_column(String(16), nullable=False)
     occurred_at: Mapped[datetime] = _ts(nullable=False)
     price: Mapped[Decimal | None] = mapped_column(Numeric)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
@@ -705,6 +718,8 @@ class AlertSettings(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     notify_signals: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     notify_exits: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    # decision engine: changed advice for held coins and open futures positions, and system warnings
+    notify_decisions: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
@@ -909,4 +924,121 @@ class Forecast(Base):
         ),
         Index("ix_forecasts_open", "target_at", postgresql_where=text("status = 'open'")),
         Index("ix_forecasts_reference", "reference_at"),
+    )
+
+
+# ----------------------------------------------------------------------------------- decision engine (step 4)
+class SetupRecord(Base):
+    """How the setups of one strategy did in history, by the decision engine's rules and after costs. Only a
+    strategy whose record is not a loss may produce signals. ``strategy_key`` 'engine' holds the walk-forward
+    test of the engine itself. A row per evaluation; the newest one counts."""
+
+    __tablename__ = "setup_records"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    strategy_key: Mapped[str] = mapped_column(String(40), nullable=False)
+    market: Mapped[str] = mapped_column(String(8), nullable=False)
+    side: Mapped[str] = mapped_column(String(5), nullable=False)
+    engine_version: Mapped[str] = mapped_column(String(20), nullable=False)
+    tier: Mapped[str] = mapped_column(String(10), nullable=False)
+    trades: Mapped[int] = mapped_column(Integer, nullable=False)
+    weeks: Mapped[int] = mapped_column(Integer, nullable=False)  # distinct weeks with a trade
+    mean_r: Mapped[float | None] = mapped_column(Float)
+    low_r: Mapped[float | None] = mapped_column(Float)  # lower 95% bound, weeks as the unit
+    win_rate: Mapped[float | None] = mapped_column(Float)
+    profit_factor: Mapped[float | None] = mapped_column(Float)
+    data_from: Mapped[datetime] = _ts(nullable=False)
+    data_to: Mapped[datetime] = _ts(nullable=False)
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    created_at: Mapped[datetime] = _created()
+
+    __table_args__ = (
+        CheckConstraint("market IN ('spot','futures')", name="market"),
+        CheckConstraint("side IN ('long','short','both')", name="side"),
+        CheckConstraint("tier IN ('proven','trial','losing','unmeasured','report')", name="tier"),
+        Index("ix_setup_records_newest", "market", "strategy_key", text("id DESC")),
+    )
+
+
+class AssetDecision(Base):
+    """The current decision per market and subject: a pair (BUY, LONG, SHORT or WAIT), a held Spot coin
+    (HOLD, PARTIAL_SELL, FULL_SELL) or an open futures position from the journal (HOLD or CLOSE)."""
+
+    __tablename__ = "asset_decisions"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    market: Mapped[str] = mapped_column(String(8), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)
+    ref_id: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))  # journal id
+    decision: Mapped[str] = mapped_column(String(12), nullable=False)
+    since: Mapped[datetime] = _ts(nullable=False)  # when this decision began
+    price: Mapped[Decimal | None] = mapped_column(Numeric)
+    score: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
+    signal_id: Mapped[int | None] = mapped_column(ForeignKey("signals.id", ondelete="SET NULL"))
+    reasons: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    risks: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    engine_version: Mapped[str] = mapped_column(String(20), nullable=False)
+    data_as_of: Mapped[datetime] = _ts(nullable=False)  # close of the newest candle used
+
+    __table_args__ = (
+        UniqueConstraint("market", "symbol", "kind", "ref_id", name="uq_asset_decisions_subject"),
+        CheckConstraint("market IN ('spot','futures')", name="market"),
+        CheckConstraint(f"kind IN {DECISION_KINDS_SQL}", name="kind"),
+        CheckConstraint(f"decision IN {DECISIONS_SQL}", name="decision"),
+    )
+
+
+class DecisionEvent(Base):
+    """Every change of a decision. Append-only (trigger). ``to_decision`` is null when the subject is gone,
+    for example a coin that was sold."""
+
+    __tablename__ = "decision_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    market: Mapped[str] = mapped_column(String(8), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)
+    ref_id: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    from_decision: Mapped[str | None] = mapped_column(String(12))
+    to_decision: Mapped[str | None] = mapped_column(String(12))
+    occurred_at: Mapped[datetime] = _ts(nullable=False)
+    price: Mapped[Decimal | None] = mapped_column(Numeric)
+    signal_id: Mapped[int | None] = mapped_column(BigInteger)  # no foreign key: history outlives the signal
+    reasons: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    engine_version: Mapped[str] = mapped_column(String(20), nullable=False)
+    recorded_at: Mapped[datetime] = _created()
+
+    __table_args__ = (
+        CheckConstraint("market IN ('spot','futures')", name="market"),
+        CheckConstraint(f"kind IN {DECISION_KINDS_SQL}", name="kind"),
+        CheckConstraint(f"to_decision IS NULL OR to_decision IN {DECISIONS_SQL}", name="to_decision"),
+        Index("ix_decision_events_symbol", "market", "symbol", text("id DESC")),
+    )
+
+
+class NotificationLog(Base):
+    """Messages of the decision engine. The unique fingerprint keeps the same message from going out twice;
+    a row is written in the same transaction as the change it reports and sent afterwards."""
+
+    __tablename__ = "notification_log"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(160), nullable=False, unique=True)
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    market: Mapped[str | None] = mapped_column(String(8))
+    symbol: Mapped[str | None] = mapped_column(String(32))
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(8), nullable=False, server_default="queued")
+    attempts: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+    sent_at: Mapped[datetime | None] = _ts()
+
+    __table_args__ = (
+        CheckConstraint("kind IN ('signal','exit','decision','health')", name="kind"),
+        CheckConstraint("status IN ('queued','sent','failed','muted')", name="status"),
+        Index("ix_notification_log_queued", "id", postgresql_where="status = 'queued'"),
     )

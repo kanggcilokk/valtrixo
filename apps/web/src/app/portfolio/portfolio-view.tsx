@@ -6,9 +6,13 @@ import { Fragment, useState } from "react";
 import { Button, Field, Message } from "@/components/Form";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorNote, Loading } from "@/components/States";
+import { DECISION_LABEL, decisionTone, needsAction, sellQuantity } from "@/lib/decisions";
 import { avgPrice, day, price, usdt, when } from "@/lib/format";
 import { apiSend } from "@/lib/send";
 import type {
+  Decision,
+  DecisionEvent,
+  DecisionList,
   PortfolioAssetDetail,
   PortfolioAudit,
   PortfolioHolding,
@@ -63,13 +67,53 @@ function Summary({ o }: { o: PortfolioOverview }) {
   );
 }
 
-function Holdings({ rows, onOpen }: { rows: PortfolioHolding[]; onOpen: (asset: string) => void }) {
+type Advice = Record<string, Decision>;
+
+/** The advice for one coin with its reasons, the quantity it is about, and how it changed. */
+function CoinDecision({ d }: { d: Decision }) {
+  const past = useApi<DecisionEvent[]>(`decisions/${d.symbol}/history?market=spot&limit=50`, 120_000);
+  const events = (past.data ?? []).filter((e) => e.kind === "holding").slice(0, 8);
+  const sell = sellQuantity(d);
+  const coin = d.symbol.replace(/USDT$/, "");
+  return (
+    <div className={`mt-4 border-l-2 pl-4 ${needsAction(d) ? "border-brass" : "border-rule-strong"}`}>
+      <p>
+        <span className={`font-medium ${decisionTone(d.decision)}`}>{DECISION_LABEL[d.decision]}</span>{" "}
+        <span className="num text-muted">sejak {when(d.since)}</span>
+      </p>
+      <p className="mt-1 max-w-prose">{d.reasons.join(" ")}</p>
+      {sell ? (
+        <p className="mt-1">
+          Saran jual {Math.round((d.details.sell_pct ?? 0) * 100)}% dari {price(d.details.quantity)} {coin} = <span className="num">{sell}</span> {coin}. Setelah
+          kamu jual di Binance, catat SELL-nya di sini.
+        </p>
+      ) : null}
+      {d.risks.length ? <p className="mt-1 max-w-prose text-brass">{d.risks.join(" ")}</p> : null}
+      {d.late ? <p className="mt-1 text-brass">Datanya telat: keputusan ini dari {when(d.data_as_of)}.</p> : null}
+      {events.length > 1 ? (
+        <details className="mt-2 text-muted">
+          <summary className="cursor-pointer">Riwayat keputusan</summary>
+          <ol className="mt-1 space-y-1 text-xs">
+            {events.map((e) => (
+              <li key={`${e.occurred_at}-${e.to_decision}`}>
+                <span className="num">{when(e.occurred_at)}</span> · {e.to_decision ? DECISION_LABEL[e.to_decision] : "berhenti"} · {e.reasons.join(" ")}
+              </li>
+            ))}
+          </ol>
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
+function Holdings({ rows, advice, onOpen }: { rows: PortfolioHolding[]; advice: Advice | null; onOpen: (asset: string) => void }) {
   return (
     <div className="overflow-x-auto">
       <table className="grid-table mt-2">
         <thead>
           <tr>
             <th>Aset</th>
+            {advice ? <th>Keputusan</th> : null}
             <th className="r">Jumlah</th>
             <th className="r">Harga rata-rata</th>
             <th className="r">Harga terakhir</th>
@@ -92,6 +136,15 @@ function Holdings({ rows, onOpen }: { rows: PortfolioHolding[]; onOpen: (asset: 
                   </button>
                   {!h.tracked ? <span className="block text-xs text-faint">tidak dipantau</span> : null}
                 </td>
+                {advice ? (
+                  <td title={advice[h.asset]?.reasons.join(" ")}>
+                    {advice[h.asset] ? (
+                      <span className={decisionTone(advice[h.asset].decision)}>{DECISION_LABEL[advice[h.asset].decision]}</span>
+                    ) : (
+                      <span className="text-faint">{h.tracked ? "belum ada" : "—"}</span>
+                    )}
+                  </td>
+                ) : null}
                 <td className="r num">{price(h.quantity)}</td>
                 <td className="r num">{avgPrice(h.avg_cost)}</td>
                 <td className="r num">
@@ -252,6 +305,7 @@ function Transactions({
 
 function AssetPanel({
   asset,
+  decision,
   onClose,
   onChanged,
   onEdit,
@@ -259,6 +313,7 @@ function AssetPanel({
   onAdd,
 }: {
   asset: string;
+  decision: Decision | null;
   onClose: () => void;
   onChanged: () => void;
   onEdit: (t: PortfolioTransaction) => void;
@@ -344,6 +399,7 @@ function AssetPanel({
               </div>
             ))}
           </dl>
+          {decision ? <CoinDecision d={decision} /> : null}
           <div className="mt-5 grid gap-4 sm:grid-cols-[2fr_1fr_auto] sm:items-start">
             <label className="block">
               <span className="block text-muted">Alasan memegang (opsional)</span>
@@ -360,7 +416,7 @@ function AssetPanel({
               inputMode="decimal"
               value={invalidation ?? h.invalidation_price ?? ""}
               onChange={(e) => setInvalidation(e.target.value)}
-              hint="Di bawah harga ini alasan memegangmu batal"
+              hint="Kalau diisi, dipakai mesin sebagai batas JUAL SEMUA menggantikan garis otomatis"
             />
             <div className="sm:pt-6">
               <Button variant="quiet" onClick={saveNotes}>
@@ -388,6 +444,10 @@ export function PortfolioView() {
   const selected = /^[A-Z0-9]{1,20}$/.test(params.get("asset") ?? "") ? params.get("asset") : null;
   const overview = useApi<PortfolioOverview>("portfolio/overview", 60_000);
   const txs = useApi<PortfolioTransactionList>("portfolio/transactions?limit=300");
+  const decisions = useApi<DecisionList>("decisions?market=spot", 60_000);
+  const advice: Advice | null = decisions.data?.enabled
+    ? Object.fromEntries(decisions.data.decisions.filter((d) => d.kind === "holding").map((d) => [d.symbol.replace(/USDT$/, ""), d]))
+    : null;
   const [form, setForm] = useState<{ editing: PortfolioTransaction | null; asset?: string } | null>(null);
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [panelKey, setPanelKey] = useState(0);
@@ -457,6 +517,7 @@ export function PortfolioView() {
         <AssetPanel
           key={`${selected}-${panelKey}`}
           asset={selected}
+          decision={advice?.[selected] ?? null}
           onClose={() => openAsset(null)}
           onChanged={() => overview.reload()}
           onEdit={edit}
@@ -477,7 +538,12 @@ export function PortfolioView() {
             Belum ada aset. Catat BUY pertama, dan deposit USDT kalau mau saldo USDT-nya ikut benar.
           </p>
         ) : o ? (
-          <Holdings rows={o.holdings} onOpen={openAsset} />
+          <Holdings rows={o.holdings} advice={advice} onOpen={openAsset} />
+        ) : null}
+        {o?.holdings.length && advice ? (
+          <p className="mt-2 text-xs text-faint">
+            Keputusan dicek tiap 15 menit dari harga, trend dan garis stop. Itu saran, bukan perintah jual otomatis.
+          </p>
         ) : null}
         {o && o.usdt_allocation_pct ? (
           <p className="mt-2 text-xs text-faint">USDT: {Number(o.usdt_allocation_pct).toFixed(1)}% dari total nilai.</p>

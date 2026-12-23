@@ -214,8 +214,8 @@ async def register(
 class Status:
     """Progress for the dashboard and the journal, in a small file next to the models."""
 
-    def __init__(self, data_dir: str | Path, *, write: bool = True) -> None:
-        self.path = status_path(data_dir)
+    def __init__(self, data_dir: str | Path, *, write: bool = True, name: str = "training") -> None:
+        self.path = status_path(data_dir, name)
         self.write = write
         self.data: dict[str, Any] = {
             "state": "running",
@@ -325,7 +325,8 @@ def release_memory() -> None:
         ctypes.CDLL(None).malloc_trim(0)
 
 
-def _lock(data_dir: str) -> IO[str] | None:
+def lock_history(data_dir: str) -> IO[str] | None:
+    """Training and the decision engine's evaluation share the downloaded history: one of them at a time."""
     path = Path(data_dir) / "forecast" / "train.lock"
     path.parent.mkdir(parents=True, exist_ok=True)
     handle = path.open("w")
@@ -378,7 +379,7 @@ def main(argv: list[str] | None = None) -> int:
     if not settings.forecast_model_enabled and not args.dry_run:
         print("FORECAST_MODEL_ENABLED belum true di .env, jadi tidak ada yang dilatih.")
         return 0
-    lock = _lock(settings.data_dir)
+    lock = lock_history(settings.data_dir)
     if lock is None:
         print("Training lain masih berjalan.")
         return 0

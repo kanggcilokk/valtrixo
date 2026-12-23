@@ -49,7 +49,7 @@ rollback steps. Production migrations run only through `deploy/vps/migrate.sh`, 
 | 2 | Separate futures data: universe, candles, funding, basis, open interest; short strategies on futures candles | 2 new tables | futures reachable from the VPS, gap checks pass |
 | 3a | Forecast baselines and their evaluation | 2 new tables | baseline forecasts recorded and scored for a week |
 | 3b | LightGBM quantile models with calibrated ranges; the chart shows the model forecast | none | per horizon, skill above the baseline on at least 300 out-of-sample forecasts (built stricter: see Step 3b) |
-| 4 | Decision engine and notifications | 3 new tables, new signal columns | costed backtest against the current strategies and buy-and-hold |
+| 4 | Decision engine and notifications | 4 new tables, new signal columns | costed backtest against the current strategies and buy-and-hold (done, not proven: DECISION_ENGINE.md) |
 | Paper | 14 days of paper trading: signals labelled PAPER on Telegram, engine logic frozen, report at the end | none | the owner reads the report and decides the fixes |
 | 5 | Dashboard (overview, portfolio, forecasts, performance) and the AI as explainer | none | checked on phone and laptop |
 | 6 | Hardening; a read-only Binance integration only if the owner approves it | — | — |
@@ -338,6 +338,35 @@ Checked with unit and integration tests (look-ahead, parity, noise that must not
 downloads, registry, API), on real hourly prices of ten Spot coins (results in FORECASTS.md: a better range at 1H and
 4H, no direction anywhere), and with a full-size rehearsal of the training command against a stand-in for Binance
 (150 Spot and 155 futures pairs, 30 and 25 of them delisted). Not yet run against the real Binance archive.
+
+## Step 4: decision engine and notifications — complete
+
+| Delivered | Where |
+| --- | --- |
+| Setups become signals only with a strategy record that is not a loss, a score of at least 65 and every check passed; score parts and reasons are stored and shown, WAIT included | `decision/rules.py`, `decision/service.py` |
+| Entry zone with a time limit, staged targets, and the new states `PENDING_ENTRY` and `INVALIDATED`, followed by the existing paper-trade code | `paper/live.py` |
+| HOLD, PARTIAL_SELL and FULL_SELL for coins with recorded transactions; HOLD and CLOSE for open futures trades in the journal | `decision/holdings.py` |
+| Weekly record per strategy and walk-forward test of the engine on three years, delisted coins included; compared with taking every setup, BTC and all coins | `decision/records.py`, `decision/evaluate.py`, `deploy/vps/valtrixo-evaluate.service` |
+| Messages written with the change they report and sent once, with retries, a PAPER label, a switch per kind and a log | `decision/messages.py`, `notification_log` |
+| Futures candles for contracts with an open position; contracts without a Spot pair can carry signals and journal trades | `market/futures_data.py`, `db/futures_repo.py` |
+| Trading › Sinyal (holdings, signals, why pairs are WAIT), Portfolio (decision per coin), Riset › Performa › Sinyal (paper results, engine test, records), Pengaturan › Telegram (switch and log) | `apps/web/src/app` |
+
+Database: migration `0010` (docs/DATABASE_SCHEMA.md). Switch: `DECISION_ENGINE_ENABLED`, off by default. Rollback:
+docs/DECISION_ENGINE.md.
+
+Deviations from the design: a strategy needs a positive record before the score counts at all, because on real prices
+the score could not turn losing setups into winning ones; long-term and 15m strategies give no engine signals;
+`setup_records` is an extra table; weights are fixed in code during paper trading instead of editable in Pengaturan
+(the score threshold is an environment setting until step 5).
+
+Checked with unit tests (every rule, no look-ahead, limits, statistics), integration tests (the live engine on
+PostgreSQL, one trade equal in the live engine and the record's simulation, duplicates, retries, failures, migration
+down and up with data, API), on real Spot prices of ten coins (results in DECISION_ENGINE.md), with a rehearsal of the
+live engine over 16 days of real 15m candles of those coins (1,537 candles in a row, three futures signals, 15
+messages, none twice; it found three faults, fixed here: stops of futures positions that drifted, advice that
+flipped back after a stop was hit, and unreadable small prices), and with a full-size run of the evaluation against a stand-in for Binance (69 Spot and 70
+futures coins, 50 a month: two and a half minutes, 0.57 GB at its peak). On that stand-in, whose coins are shuffled noise,
+the engine ends at −2%: it does not find profit where there is none. Not yet run against the real Binance.
 
 ## Later: one app with Porto (not scheduled)
 

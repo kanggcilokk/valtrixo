@@ -7,6 +7,7 @@ from decimal import Decimal
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from valtrixo.api.deps import ReadRole, SessionDep, WriteRole
 from valtrixo.api.schemas import (
@@ -24,8 +25,9 @@ from valtrixo.api.schemas import (
     RiskStatusOut,
     TargetOut,
 )
+from valtrixo.db import futures_repo as frepo
 from valtrixo.db import trading_repo as trepo
-from valtrixo.db.models import FuturesSymbol, RiskSettings, Signal, TradingJournal
+from valtrixo.db.models import Asset, FuturesSymbol, RiskSettings, Signal, TradingJournal
 from valtrixo.risk.futures import plan_futures_position
 from valtrixo.risk.journal import compute_stats, initial_risk, r_multiple, realized_pnl
 from valtrixo.risk.sizing import CostModel, PortfolioState, SymbolRules, plan_long_position
@@ -121,14 +123,27 @@ async def risk_status(session: SessionDep, _: ReadRole) -> RiskStatusOut:
     )
 
 
+async def _asset(session: AsyncSession, symbol: str, market: str) -> Asset:
+    """The asset row of a pair. A futures contract without a Spot pair of the same name (1000PEPEUSDT) gets
+    one when it is first used, and is refused as a Spot pair."""
+    asset = await trepo.asset_by_symbol(session, symbol)
+    if asset is None and market == "futures":
+        contract = await session.get(FuturesSymbol, symbol)
+        if contract is not None:
+            asset = (await frepo.ensure_assets(session, [contract])).get(symbol)
+    if asset is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"simbol {symbol} tidak dikenal")
+    if market == "spot" and asset.exchange_status == frepo.FUTURES_ONLY:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"{symbol} hanya ada di market Futures")
+    return asset
+
+
 # ---------------------------------------------------------------------------------------- calculator
 @router.post("/risk/calculate", response_model=RiskCalculationOut, tags=["risk"])
 async def risk_calculate(body: RiskCalculationIn, session: SessionDep, _: ReadRole) -> RiskCalculationOut:
     """Size a Spot long, or a futures long or short with a leverage recommendation, from the active risk
     profile, the symbol's exchange rules and open journal trades."""
-    asset = await trepo.asset_by_symbol(session, body.symbol)
-    if asset is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"simbol {body.symbol} tidak dikenal")
+    asset = await _asset(session, body.symbol, body.market)
     settings = await trepo.active_risk_settings(session)
     state, _no_stop = await trepo.portfolio_state(session, _now())
     spread = (
@@ -387,9 +402,7 @@ async def list_journal(
     "/journal", response_model=JournalEntryOut, status_code=status.HTTP_201_CREATED, tags=["journal"]
 )
 async def create_journal_entry(body: JournalEntryIn, session: SessionDep, _: WriteRole) -> JournalEntryOut:
-    asset = await trepo.asset_by_symbol(session, body.symbol)
-    if asset is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"simbol {body.symbol} tidak dikenal")
+    asset = await _asset(session, body.symbol, body.market)
     if body.signal_id is not None:
         signal = await session.get(Signal, body.signal_id)
         if signal is None or signal.asset_id != asset.id:

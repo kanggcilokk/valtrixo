@@ -246,21 +246,24 @@ def _evidence(items: list[dict[str, Any]] | None) -> list[EvidenceOut]:
     return out
 
 
+def reported(status: dict[str, Any] | None, now: datetime) -> TrainingOut | None:
+    """A training or evaluation as it reported itself; ``interrupted`` when a running one went quiet."""
+    if not status:
+        return None
+    out = TrainingOut.model_validate(status)
+    # it reports every few seconds to minutes
+    if out.state == "running" and out.updated_at is not None and now - out.updated_at > timedelta(hours=2):
+        out.state = "interrupted"
+    return out
+
+
 def _models_status(worker: dict[str, Any], enabled: bool, now: datetime) -> ModelsStatus:
     models: dict[str, Any] = worker.get("models") or {}
-    training = TrainingOut.model_validate(models["training"]) if models.get("training") else None
-    if (
-        training is not None
-        and training.state == "running"
-        and training.updated_at is not None
-        and now - training.updated_at > timedelta(hours=2)  # it reports every few seconds to minutes
-    ):
-        training.state = "interrupted"
     return ModelsStatus(
         enabled=bool(models.get("enabled", enabled)),
         active=int(models.get("active") or 0),
         error=models.get("error"),
-        training=training,
+        training=reported(models.get("training"), now),
     )
 
 

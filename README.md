@@ -25,7 +25,8 @@ keys, never places orders and never requests withdrawal permissions. Leverage is
 | Step 2 | Separate USDT-M futures data: own universe, candles (15m to 1d), funding, basis and open interest; futures signals decided on futures data only | **Complete** ([SIGNAL_ENGINE.md](docs/SIGNAL_ENGINE.md)) |
 | Step 3a | Forecast baselines for 1H, 4H, 24H, 3D and 7D on Spot and futures, scored automatically; 50 Spot pairs plus every held coin | **Complete**, off until `FORECAST_ENABLED=true` ([FORECASTS.md](docs/FORECASTS.md)) |
 | Step 3b | LightGBM forecast models, trained weekly on three years including delisted coins, used only where they beat the baselines on unseen data; forecast range on the coin chart | **Complete**, off until `FORECAST_MODEL_ENABLED=true` ([FORECASTS.md](docs/FORECASTS.md)) |
-| Next | Market intelligence: decision engine with Telegram, 14 days of paper trading, dashboard, hardening | Planned, one pull request per step |
+| Step 4 | Decision engine: scored PAPER signals from strategies whose record in history is not a loss, HOLD/SELL for held coins, HOLD/CLOSE for futures positions in the journal, each message sent once; weekly strategy records and a walk-forward test of the engine | **Complete**, off until `DECISION_ENGINE_ENABLED=true`; not proven profitable ([DECISION_ENGINE.md](docs/DECISION_ENGINE.md)) |
+| Next | 14 days of paper trading, dashboard, hardening | Planned, one pull request per step |
 | Later | One app with the Porto portfolio dashboard | Not scheduled |
 
 Why this order, and the verification for each phase: [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md).
@@ -97,6 +98,7 @@ localhost); they are skipped if it is unreachable.
 - [DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md): tables, constraints, retention, capacity
 - [API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md): endpoints, roles, errors, WebSocket protocol
 - [SIGNAL_ENGINE.md](docs/SIGNAL_ENGINE.md): indicators, strategies, exit plans, live signals, paper trading, alerts
+- [DECISION_ENGINE.md](docs/DECISION_ENGINE.md): from setup to signal, score, records, advice for holdings, messages, results
 - [BACKTESTING_METHODOLOGY.md](docs/BACKTESTING_METHODOLOGY.md): data, fill rules, choosing percentages, metrics
 - [AI_ANALYST.md](docs/AI_ANALYST.md): connecting OpenAI or Claude, what is sent, checks, scoring, security
 - [DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md): single VPS (recommended) or Render + Supabase + Vercel

@@ -616,7 +616,24 @@ export interface AIPredictionList {
 }
 
 // ---------------------------------------------------------------------------------- live signals
-export type SignalState = "ACTIVE" | "TRIGGERED" | "TP1" | "TP2" | "TP3" | "COMPLETED" | "STOPPED" | "EXPIRED" | "CANDIDATE";
+export type SignalState =
+  | "PENDING_ENTRY"
+  | "ACTIVE"
+  | "TRIGGERED"
+  | "TP1"
+  | "TP2"
+  | "TP3"
+  | "COMPLETED"
+  | "STOPPED"
+  | "EXPIRED"
+  | "INVALIDATED"
+  | "CANDIDATE";
+
+/** Where a score of 0 to 100 comes from. It compares setups; it is not a chance of winning. */
+export interface ScoreCard {
+  total: number;
+  parts: { code: string; label: string; points: number; max: number; note: string }[];
+}
 
 export interface SignalSizing {
   status: "ok" | "blocked";
@@ -652,6 +669,18 @@ export interface LiveSignal {
   created_at: string;
   data_as_of: string;
   expires_at: string | null;
+  source: "strategy" | "engine";
+  engine_version: string | null;
+  entry_low: string | null;
+  entry_high: string | null;
+  entry_until: string | null;
+  score: number;
+  score_breakdown: ScoreCard | null;
+  forecast: {
+    agreement: "with" | "against" | "none";
+    ranges: { horizon: string; lower_pct: number; upper_pct: number; edge: boolean; direction: string | null }[];
+  } | null;
+  risks: string[];
   closed_at: string | null;
   price_at_signal: string | null;
   entry_price: number | null;
@@ -734,8 +763,162 @@ export interface AlertSettings {
   enabled: boolean;
   notify_signals: boolean;
   notify_exits: boolean;
+  notify_decisions: boolean;
   encryption_ready: boolean;
   chat_name?: string;
+}
+
+// ------------------------------------------------------------------------------------- decision engine
+export type DecisionWord =
+  | "BUY"
+  | "LONG"
+  | "SHORT"
+  | "WAIT"
+  | "HOLD"
+  | "PARTIAL_SELL"
+  | "FULL_SELL"
+  | "HOLD_LONG"
+  | "HOLD_SHORT"
+  | "CLOSE_LONG"
+  | "CLOSE_SHORT";
+
+export interface Decision {
+  market: "spot" | "futures";
+  symbol: string;
+  kind: "pair" | "holding" | "position";
+  ref_id: number;
+  decision: DecisionWord;
+  since: string;
+  data_as_of: string;
+  late: boolean;
+  price: string | null;
+  score: number | null;
+  signal_id: number | null;
+  reasons: string[];
+  risks: string[];
+  details: {
+    line?: number;
+    line_source?: "owner" | "auto" | "journal";
+    target?: number | null;
+    sell_pct?: number | null;
+    quantity?: string;
+    side?: "long" | "short";
+    entry?: number;
+    leverage?: number | null;
+    result_pct?: number;
+    best?: { strategy: string; strategy_name: string; side: "long" | "short"; score: ScoreCard; record: string };
+  };
+}
+
+export interface DecisionList {
+  enabled: boolean;
+  engine_version: string;
+  min_score: number;
+  last_run_at: string | null;
+  last_error: string | null;
+  records_ready: { spot: boolean; futures: boolean };
+  decisions: Decision[];
+}
+
+export interface DecisionEvent {
+  kind: Decision["kind"];
+  ref_id: number;
+  from_decision: DecisionWord | null;
+  to_decision: DecisionWord | null;
+  occurred_at: string;
+  price: string | null;
+  reasons: string[];
+  engine_version: string;
+}
+
+export interface SetupStats {
+  trades: number;
+  weeks: number;
+  mean_r: number | null;
+  low_r: number | null;
+  win_rate: number | null;
+  profit_factor: number | null;
+}
+
+export interface StrategyRecord extends SetupStats {
+  strategy_key: string;
+  name: string;
+  side: "long" | "short";
+  tier: "proven" | "trial" | "losing" | "unmeasured";
+}
+
+export interface HoldResult {
+  return_pct?: number;
+  max_drawdown_pct?: number;
+}
+
+export interface EngineReport {
+  from: number;
+  to: number;
+  engine: SetupStats & Required<HoldResult>;
+  every_setup: SetupStats & Required<HoldResult>;
+  hold_btc: HoldResult;
+  hold_basket: HoldResult;
+  curve: [number, number][];
+  coins: number;
+  delisted_coins: number;
+  delisted_known: boolean;
+  setups: number;
+  max_open: number;
+  risk_pct: number;
+  min_score: number;
+  min_reward_risk: number;
+}
+
+export interface RecordsResponse {
+  engine_version: string;
+  evaluation: ModelsStatus["training"];
+  markets: {
+    market: "spot" | "futures";
+    measured_at: string | null;
+    data_from: string | null;
+    data_to: string | null;
+    records: StrategyRecord[];
+    report: EngineReport | null;
+  }[];
+}
+
+export interface PaperResults {
+  signals: number;
+  waiting: number;
+  running: number;
+  no_entry: number;
+  trades: number;
+  enough: boolean;
+  total_r: number;
+  win_rate: number | null;
+  mean_r: number | null;
+  low_r: number | null;
+  profit_factor: number | null;
+  max_drawdown_r: number;
+}
+
+export interface SignalPerformance {
+  engine_version: string;
+  needed: number;
+  paper_days: number;
+  started_at: string | null;
+  days: number | null;
+  markets: Record<"spot" | "futures", PaperResults>;
+  strategies: { market: "spot" | "futures"; strategy_key: string; name: string; signals: number; trades: number; total_r: number }[];
+}
+
+export interface NotificationRow {
+  id: number;
+  created_at: string;
+  sent_at: string | null;
+  kind: "signal" | "exit" | "decision" | "health";
+  market: string | null;
+  symbol: string | null;
+  text: string;
+  status: "queued" | "sent" | "failed" | "muted";
+  attempts: number;
+  error: string | null;
 }
 
 // ------------------------------------------------------------------------------------------- portfolio

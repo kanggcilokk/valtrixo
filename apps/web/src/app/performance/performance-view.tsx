@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useState } from "react";
 
 import { MarketSwitch, type Market } from "@/components/MarketSwitch";
@@ -9,6 +10,8 @@ import { HORIZONS, HORIZON_LABEL, MODEL_LABEL, REASON_TEXT, REGIME_LABEL, signed
 import { when } from "@/lib/format";
 import type { ForecastModelRow, ForecastPerformance, ForecastPerformanceRow, ModelsStatus } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
+
+import { SignalPerformanceView } from "./signal-performance";
 
 const PERIODS = [
   { days: 7, label: "7 hari" },
@@ -186,8 +189,43 @@ function ModelCheck({ market }: { market: Market }) {
   );
 }
 
+const VIEWS = [
+  { key: "prediksi", label: "Prediksi harga" },
+  { key: "sinyal", label: "Sinyal" },
+] as const;
+
+/** Forecasts and trading signals are judged apart: a good forecast is not a good trade, and the reverse. */
 export function PerformanceView() {
+  const params = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
   const [market, setMarket] = useState<Market>("spot");
+  const view = params.get("view") === "sinyal" ? "sinyal" : "prediksi";
+  return (
+    <div>
+      <PageHeader title="Performa">
+        <MarketSwitch value={market} onChange={setMarket} />
+      </PageHeader>
+      <div role="tablist" aria-label="Yang dinilai" className="mb-6 flex gap-6 border-b border-rule">
+        {VIEWS.map((v) => (
+          <button
+            key={v.key}
+            type="button"
+            role="tab"
+            aria-selected={view === v.key}
+            onClick={() => router.replace(v.key === "sinyal" ? `${pathname}?view=sinyal` : pathname, { scroll: false })}
+            className={`-mb-px border-b-2 pb-2 ${view === v.key ? "border-paper" : "border-transparent text-muted hover:text-paper"}`}
+          >
+            {v.label}
+          </button>
+        ))}
+      </div>
+      {view === "sinyal" ? <SignalPerformanceView market={market} /> : <ForecastPerformanceView market={market} />}
+    </div>
+  );
+}
+
+function ForecastPerformanceView({ market }: { market: Market }) {
   const [days, setDays] = useState(30);
   const [byRegime, setByRegime] = useState(false);
   const perf = useApi<ForecastPerformance>(
@@ -199,10 +237,6 @@ export function PerformanceView() {
 
   return (
     <div>
-      <PageHeader title="Performa prediksi">
-        <MarketSwitch value={market} onChange={setMarket} />
-      </PageHeader>
-
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3 pb-5">
         <div role="radiogroup" aria-label="Periode" className="flex border border-rule-strong">
           {PERIODS.map((x) => (
@@ -288,7 +322,7 @@ export function PerformanceView() {
         ))}
       </dl>
       <p className="mt-5 text-xs text-faint">
-        Ini hasil prediksi harga saja. Hasil sinyal dan trade diukur terpisah di Trading › Sinyal dan Jurnal.
+        Ini hasil prediksi harga saja. Hasil sinyal ada di tab Sinyal, dan trade yang kamu ambil sendiri di Jurnal.
       </p>
 
       <ModelCheck market={market} />
