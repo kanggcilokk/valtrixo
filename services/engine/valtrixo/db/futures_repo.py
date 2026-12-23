@@ -152,6 +152,13 @@ async def position_symbols(session: AsyncSession) -> list[str]:
     return sorted((await session.execute(q)).scalars())
 
 
+async def contract_symbols(session: AsyncSession) -> list[str]:
+    """Contracts that trade now."""
+    return list(
+        (await session.execute(select(FuturesSymbol.symbol).order_by(FuturesSymbol.symbol))).scalars()
+    )
+
+
 async def ensure_assets(session: AsyncSession, contracts: Sequence[FuturesSymbol]) -> dict[str, Asset]:
     """The ``assets`` row of each contract, which signals and journal entries refer to. A contract without a
     Spot pair of the same name (1000PEPEUSDT) gets a row that is never part of the Spot universe."""

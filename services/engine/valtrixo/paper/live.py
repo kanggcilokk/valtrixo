@@ -13,7 +13,9 @@ Every 15 minutes, once the new 15m candle is stored (30 s after it closes), the 
    journal when paper trading is on, and sends Telegram alerts when they are set up.
 
 4. with the decision engine on (``decision.service``), lets it scan both markets and advise on holdings in the
-   same step. Its signals wait for their entry zone (PENDING_ENTRY) and are then followed like any other.
+   same step. Its signals wait for their entry zone (PENDING_ENTRY) and are then followed like any other;
+5. follows the PAPER trades of the trading modes that passed their history test (``decision.paper_service``),
+   in their own tables.
 
 Signals and paper trades never place orders. Paper trades are sized at your risk per trade; portfolio limits
 (open positions, daily loss) are shown on the signal but not applied to paper trades. Spot decisions use Spot
@@ -68,6 +70,7 @@ from valtrixo.db.models import (
 )
 from valtrixo.decision import rules as dr
 from valtrixo.decision.messages import LABEL, Messenger, pair
+from valtrixo.decision.paper_service import ModesPaper
 from valtrixo.decision.service import DecisionService, setup_parts
 from valtrixo.market.binance_futures import Funding, FuturesClient, FuturesError, Premium
 from valtrixo.risk.futures import plan_futures_position
@@ -172,6 +175,8 @@ class SignalEngine:
         self.ai_client_factory = ai_client_factory
         self.clock = clock
         self.decisions = DecisionService(settings, self) if settings.decision_engine_enabled else None
+        paper = settings.decision_engine_enabled and settings.modes_paper_enabled
+        self.modes = ModesPaper(settings, self) if paper else None
         self.messenger = Messenger(settings, sessions, self.telegram, clock)
         self._last_check = 0
         self._contracts_at = -CONTRACTS_REFRESH_MS
@@ -326,6 +331,8 @@ class SignalEngine:
                     await self._find_new_signals(session, run, enabled, live)
                 if self.decisions is not None:
                     await self.decisions.run(session, run)
+                if self.modes is not None:
+                    await self.modes.run(session, run)
         except Exception as exc:  # recorded for the dashboard; the next bar is tried again
             error = f"{type(exc).__name__}: {exc}"
             log.exception("signals.process_failed")

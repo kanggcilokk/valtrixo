@@ -25,6 +25,7 @@ from valtrixo.core.config import Settings
 from valtrixo.core.logging import ctx
 from valtrixo.core.models import Candle, CandleSource
 from valtrixo.core.timeframes import MINUTE_MS, Timeframe, ms_to_datetime, now_ms
+from valtrixo.db import mode_repo as mrepo
 from valtrixo.db import portfolio_repo as prepo
 from valtrixo.db import repositories as repo
 from valtrixo.market.aggregator import CandleAggregator, IngestResult
@@ -192,7 +193,8 @@ class MarketDataEngine:
     async def refresh_universe(self) -> UniverseSelection:
         async with self.sessions() as session:
             self.listing.update(await repo.listing_cache(session))
-            held = frozenset(await prepo.held_symbols(session))
+            paper = await mrepo.running_symbols(session, "spot")  # followed until the PAPER trade ends
+            held = frozenset([*await prepo.held_symbols(session), *paper])
         selection = await build_universe(
             self.rest, self._universe_params(held), self.listing, self.clock_ms()
         )

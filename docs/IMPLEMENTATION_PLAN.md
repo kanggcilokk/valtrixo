@@ -400,6 +400,19 @@ Database: no change. No signals, no change to the engine that is paper trading. 
 
 Database: no change. No signals, no change to the engine that is paper trading. Rollback: docs/TRADING_MODES.md.
 
+## Step 4e: PAPER signals of the modes that passed — complete
+
+| Work | Where |
+| --- | --- |
+| Following a trade with the test's own rules, worked out again from its candles | `valtrixo/decision/paper.py` |
+| Deciding once a day, the PAPER account's limits, messages, the market filter's turns | `valtrixo/decision/paper_service.py`, `paper_messages.py` |
+| Tables `mode_trades` and `mode_state` | migration `0011`, `valtrixo/db/mode_repo.py` |
+| Candles of coins with a running PAPER trade stay followed | `valtrixo/scanner/engine.py`, `valtrixo/market/futures_data.py` |
+| Sinyal page: market filter, running trades, results next to the history test | `GET /api/decisions/paper`, `apps/web/src/app/signals/paper-modes.tsx` |
+
+Database: two new tables, nothing existing changed. The decision engine 1.0 is unchanged; an error in the modes cannot
+undo its step. Rollback: docs/TRADING_MODES.md.
+
 Checked with unit tests (no look-ahead, gaps, delisting, accounting, every condition, noise against planted trends),
 integration tests (storage, API, dry run), simulated markets without any edge (nothing earned before costs), ten real
 coins, and a full-size rehearsal against a stand-in for Binance. Not yet run on the real delisted coins: that is what

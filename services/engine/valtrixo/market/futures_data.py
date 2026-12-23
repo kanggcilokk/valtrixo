@@ -29,6 +29,7 @@ from valtrixo.core.logging import ctx
 from valtrixo.core.models import Candle
 from valtrixo.core.timeframes import DAY_MS, HOUR_MS, MINUTE_MS, Timeframe, ms_to_datetime, now_ms
 from valtrixo.db import futures_repo as frepo
+from valtrixo.db import mode_repo as mrepo
 from valtrixo.db.models import FuturesSymbol
 from valtrixo.market.binance_futures import (
     Contract,
@@ -304,7 +305,9 @@ class FuturesDataService:
     async def _symbols(self, session: AsyncSession) -> list[str]:
         symbols = [r.symbol for r in await frepo.universe(session)]
         if symbols:
-            extra = [REGIME_SYMBOL, *await frepo.position_symbols(session)]
+            traded = set(await mrepo.running_symbols(session, "futures"))  # PAPER trades of the modes
+            still = [c for c in await frepo.contract_symbols(session) if c in traded]
+            extra = [REGIME_SYMBOL, *await frepo.position_symbols(session), *still]
             symbols += [s for s in dict.fromkeys(extra) if s not in symbols]
         return symbols
 

@@ -18,6 +18,7 @@ import type {
 import { useApi, useNow } from "@/lib/useApi";
 
 import { EngineNote, Held, Pairs, Score } from "./decisions";
+import { PaperModes } from "./paper-modes";
 
 export const STATE_WORDS: Record<SignalState, string> = {
   CANDIDATE: "Kandidat",
@@ -437,6 +438,7 @@ export function SignalsView() {
     <div className="space-y-8">
       <PageHeader title="Sinyal">{live.data ? <EngineStatus engine={live.data.engine} /> : null}</PageHeader>
       <RiskToday />
+      <PaperModes />
       {d ? <EngineNote d={d} /> : null}
       {decisions.error ? <ErrorNote message={decisions.error} /> : null}
       {d && engineOn ? <Held list={d.decisions.filter((x) => x.kind !== "pair")} /> : null}
@@ -444,8 +446,17 @@ export function SignalsView() {
 
       <section aria-labelledby="open-heading" className="space-y-5">
         <h2 id="open-heading" className="heading border-b border-rule pb-2">
-          Sinyal aktif {open.length ? <span className="text-muted">{open.length}</span> : null}
+          {engineOn ? "Sinyal mesin lama" : "Sinyal aktif"} {open.length ? <span className="text-muted">{open.length}</span> : null}
         </h2>
+        {engineOn ? (
+          <p className="max-w-4xl text-muted">
+            Mesin keputusan v1.0, juga PAPER. Di uji histori mesin ini <span className="text-paper">belum untung setelah biaya</span>, jadi jangan diikuti. Rinciannya di{" "}
+            <Link href="/performance?view=sinyal" className="text-paper underline decoration-faint underline-offset-4">
+              Riset › Performa
+            </Link>
+            .
+          </p>
+        ) : null}
         {signals.loading && !signals.data ? <Loading /> : null}
         {signals.data && !open.length ? (
           <Empty>

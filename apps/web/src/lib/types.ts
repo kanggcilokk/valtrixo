@@ -951,6 +951,52 @@ export interface ModeReport {
   delisted_known: boolean;
 }
 
+/** A PAPER trade of a trading mode. Nothing was bought. */
+export interface PaperTrade {
+  id: number;
+  market: "spot" | "futures";
+  symbol: string;
+  side: "long" | "short";
+  state: "waiting" | "open" | "closed" | "missed";
+  signal_at: string;
+  /** Waiting: the entry ends then. Open: a short-term trade is closed then at the latest. */
+  until: string | null;
+  price: number;
+  share_pct: number;
+  entry_price: number | null;
+  stop: number | null;
+  targets: number[];
+  hits: string[];
+  potential: { up_pct: [number, number]; down_pct: [number, number]; up_days: [number, number]; down_days: [number, number]; win: number; trades: number } | null;
+  exit_at: string | null;
+  exit_price: number | null;
+  exit_reason: string | null;
+  result_pct: number | null;
+}
+
+export interface PaperMode {
+  mode: string;
+  market: "spot" | "futures";
+  term: "days" | "weeks";
+  passed: boolean;
+  started_at: string | null;
+  checked: string | null;
+  strong: boolean | null;
+  distance_pct: number | null;
+  since: string | null;
+  note: string | null;
+  results: { closed: number; win_rate: number | null; average_pct: number | null; return_pct: number; max_drawdown_pct: number };
+  expected: { win_rate?: number; average_pct?: number; yearly_pct?: number; max_drawdown_pct?: number } | null;
+  running: PaperTrade[];
+  finished: PaperTrade[];
+}
+
+export interface PaperResponse {
+  enabled: boolean;
+  version: string;
+  modes: PaperMode[];
+}
+
 export interface ModesResponse {
   version: string;
   evaluation: ModelsStatus["training"];
