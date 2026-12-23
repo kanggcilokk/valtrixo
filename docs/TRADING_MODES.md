@@ -319,9 +319,22 @@ account ended at +4.19% in both. The hourly versions were replayed from 5 May to
 13 futures buys and 1 futures short as the test, closed at the same time, with the same result per trade once both paid
 the same (made-up) funding. Unit tests repeat this on made-up prices, with funding.
 
-**When is it enough?** After two to three months in which the modes could buy, compare the table on the Sinyal page with
-the history next to it. While BTC is below its average there is nothing to compare. Real money only after that, small,
-and 1% risk.
+### When is it enough for real money?
+
+The conditions were written down on 23 December 2026, before there were PAPER results, so that they cannot be bent to
+them. They are in `decision/ready.py` and shown per mode on the Ringkasan page. All must hold:
+
+| Condition | Why |
+| --- | --- |
+| The mode passed its test on history | without that it opens no PAPER trades either |
+| 60 daily closes with BTC above its 200-day average since PAPER started | on other days it may not trade, so they show nothing |
+| 30 finished trades | fewer say nothing; the two below are not judged before that |
+| The average trade earned something after costs, and is at least the test's average minus 1.28 standard errors | a mode that works like its test fails this one time in ten by bad luck; one that earns far less fails it mostly |
+| The PAPER account never fell deeper than the test's account | the size of the losses has to match as well |
+
+Trades of the same week move together, so 30 of them are worth fewer than 30 independent ones. Everything met means that
+the mode works live as it did in the test, and is a reason to start small with 1% risk. **It is no proof that it will
+earn.** Changing a number here after results came in makes the table worthless.
 
 ## Running it
 

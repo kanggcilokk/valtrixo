@@ -66,7 +66,7 @@ function Running({ t, term }: { t: PaperTrade; term: PaperMode["term"] }) {
         </p>
       ) : null}
       <p className="mt-3">
-        {t.followed ? <span className="text-muted">Kamu punya posisi yang ikut sinyal ini. Sarannya ada di &quot;Aset dan posisimu&quot;. </span> : null}
+        {t.followed ? <span className="text-muted">Kamu punya posisi yang ikut sinyal ini, sarannya ada di Ringkasan. </span> : null}
         <Link
           href={t.market === "futures" ? `/journal?sinyal=${t.id}` : `/portfolio?catat=${t.id}`}
           className="underline decoration-faint underline-offset-4 hover:decoration-paper"

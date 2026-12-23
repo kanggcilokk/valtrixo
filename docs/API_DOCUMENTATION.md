@@ -51,9 +51,9 @@ Base URL: the `valtrixo-api` service (locally `http://localhost:8000`). Interact
 | GET | `/api/forecasts/models` | read | Model registry with validation results (`current=true` leaves out replaced models) |
 | GET | `/api/forecasts/training` | read | Trained models: switched on, how many in use, problems, and the last or running training |
 | GET | `/api/performance/forecasts` | read | Measured results per horizon and kind of model, all versions together (`market`, `days`, `by` none/regime); percentages are null below 30 distinct times |
-| GET | `/api/decisions` | read | Current decisions (`market` optional): held coins and futures positions first, then pairs; each with reasons, risks, score parts and whether its data is late |
+| GET | `/api/decisions` | read | Current decisions (`market` optional; `held=true` leaves out the pairs): held coins and futures positions first, then pairs; each with reasons, risks, score parts and whether its data is late |
 | GET | `/api/decisions/records` | read | Every strategy's record in history per market, the walk-forward test of the engine, and the last or running evaluation |
-| GET | `/api/decisions/paper` | read | PAPER trades of the modes that passed: the market filter now, running and finished trades with their potential, results next to the history test |
+| GET | `/api/decisions/paper` | read | PAPER trades of the modes that passed: the market filter now, running and finished trades with their potential, results next to the history test, and per mode what is still missing before real money (`ready`, `needs`) |
 | GET | `/api/decisions/linkable` | read | Signals a trade can say it follows (`market` = `spot` or `futures`): the last 14 days and older ones still held, with what is held |
 | GET | `/api/decisions/modes` | read | The test of the two trading modes: per mode the verdict, conditions, results next to BTC, random entries and variants, years, equity curve and potential |
 | GET | `/api/decisions/{symbol}/history` | read | How the decisions for one symbol changed (`market`, `limit` ≤ 200) |

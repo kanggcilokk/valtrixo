@@ -517,6 +517,9 @@ async def test_the_page_shows_what_runs_until_when_and_the_history_next_to_it(wo
         await world.step({"ETHUSDT": 0.80})
         got = (await api.get("/api/decisions/paper", headers=R)).json()
         assert (await api.get("/api/decisions/paper")).status_code == 401
+        await world.next_midnight()
+        later = (await api.get("/api/decisions/paper", headers=R)).json()["modes"][2]
+        assert next(n["have"] for n in later["needs"] if n["code"] == "days") == 1
     weeks = got["modes"][2]
     assert weeks["passed"] and weeks["strong"] and weeks["term"] == "weeks"
     assert weeks["expected"] == {
@@ -532,6 +535,13 @@ async def test_the_page_shows_what_runs_until_when_and_the_history_next_to_it(wo
     results = weeks["results"]
     assert results["closed"] == 1 and results["win_rate"] == 0.0 and results["return_pct"] < 0
     assert results["max_drawdown_pct"] == pytest.approx(-results["return_pct"], abs=0.05)
+    # what is still missing before real money: one day in a healthy market and one trade are not enough
+    needs = {n["code"]: n for n in weeks["needs"]}
+    assert not weeks["ready"] and needs["history"]["met"]
+    assert (needs["days"]["have"], needs["days"]["met"]) == (0, False)
+    assert (needs["trades"]["have"], needs["trades"]["need"], needs["trades"]["met"]) == (1, 30, False)
+    assert needs["average"]["met"] is None and needs["fall"]["met"] is None
+    assert not any(m["ready"] for m in empty["modes"])
     assert await world.rows(Signal) == []  # nothing of this is a signal of the decision engine
 
 

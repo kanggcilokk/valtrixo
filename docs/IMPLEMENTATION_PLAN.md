@@ -229,13 +229,13 @@ long, short and leverage stay in English).
 
 | Group | Pages | Address |
 | --- | --- | --- |
-| Trading | Sinyal (home: open signals, today's risk, signal history), Jurnal, Kalkulator posisi | `/`, `/journal`, `/risk` |
+| Trading | Ringkasan (home, since step 5a), Sinyal, Portfolio, Jurnal, Kalkulator posisi | `/`, `/signals`, `/portfolio`, `/journal`, `/risk` |
 | Riset | Backtest (tabs *Hasil* and *Tes baru*), Strategi (which strategies run live, signal results, rules, exit plans) | `/backtesting`, `/strategy-lab` |
 | Pasar | Scanner (with the day's biggest movers), Analisis koin, AI analyst | `/scanner`, `/analysis`, `/ai` |
 | Pengaturan | Modal & risiko, Telegram, AI keys, Sistem (scanner state, data health, scan history) | `/settings`, `/settings/telegram`, `/settings/ai`, `/settings/system` |
 
 Laptops get a sidebar; phones get a bottom bar with the four groups and tabs for the pages inside a group.
-`/signals` redirects to `/`. The old Overview page is gone: its market movers moved to Scanner, its risk
+The old Overview page is gone: its market movers moved to Scanner, its risk
 summary to Sinyal and its scanner state to Sistem. Signals, backtests and journal entries stored before this
 update keep their English texts; new ones are in Indonesian.
 
@@ -492,6 +492,19 @@ ignores them and the timer skips quietly; to switch it off, `systemctl disable -
 Rehearsed on a pretend server with a stand-in for Telegram: a copy sent whole and in parts, data deleted and restored from
 the copy with the key typed in, a wrong key, a damaged and an incomplete file, a backup older and newer than the app. Not
 yet run with the real Telegram and systemd.
+
+## Step 5a: the Ringkasan page — complete
+
+One page that answers "what do I have to do now", because the answer was spread over Sinyal, Portfolio, Jurnal and Sistem.
+
+| Work | Where |
+| --- | --- |
+| New home page: one sentence with what to do, then problems, advice to sell or close, new signals and what can wait; money; what is held | `apps/web/src/app/summary`, `apps/web/src/lib/summary.ts` |
+| "Nothing to do" is only said when everything was read, the worker is alive and candles were checked in the last 50 minutes | `apps/web/src/lib/summary.ts` (`todos`, `headline`) |
+| Conditions before real money, fixed before there were results | `valtrixo/decision/ready.py`, TRADING_MODES.md |
+| Sinyal moved to `/signals` and shows only the modes; the old engine is folded away; held assets and today's risk moved to Ringkasan | `apps/web/src/app/signals` |
+
+Database: no change. Rollback: install the previous release; nothing is stored by this step.
 
 ## Later: one app with Porto (not scheduled)
 

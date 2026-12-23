@@ -5,19 +5,18 @@ import { useState } from "react";
 
 import { PageHeader } from "@/components/PageHeader";
 import { Empty, ErrorNote, Loading } from "@/components/States";
-import { ago, usdt, when } from "@/lib/format";
+import { ago, when } from "@/lib/format";
 import type {
   DecisionList,
   LiveSignal,
   LiveStrategiesResponse,
-  RiskStatus,
   SignalDetail,
   SignalList,
   SignalState,
 } from "@/lib/types";
 import { useApi, useNow } from "@/lib/useApi";
 
-import { EngineNote, Held, Pairs, Score } from "./decisions";
+import { EngineNote, Pairs, Score } from "./decisions";
 import { PaperModes } from "./paper-modes";
 
 export const STATE_WORDS: Record<SignalState, string> = {
@@ -83,43 +82,6 @@ function EngineStatus({ engine }: { engine: LiveStrategiesResponse["engine"] }) 
       ) : null}
       {futuresError ? <span className="block text-down">Futures: {futuresError}</span> : null}
     </span>
-  );
-}
-
-/* ------------------------------------------------------------------------------------- risk today */
-function RiskToday() {
-  const risk = useApi<RiskStatus>("risk/status", 30_000);
-  const r = risk.data;
-  if (!r) return null;
-  const pnl = Number(r.realized_pnl_today);
-  return (
-    <div className="space-y-2 border-y border-rule py-3">
-      <dl className="num flex flex-wrap gap-x-8 gap-y-2">
-        <div className="flex gap-2">
-          <dt className="text-muted">Posisi terbuka</dt>
-          <dd>
-            {r.open_positions} dari {r.settings.max_open_positions}
-          </dd>
-        </div>
-        <div className="flex gap-2">
-          <dt className="text-muted">Hasil hari ini</dt>
-          <dd className={pnl > 0 ? "text-up" : pnl < 0 ? "text-down" : ""}>{usdt(r.realized_pnl_today)} USDT</dd>
-        </div>
-        <div className="flex gap-2">
-          <dt className="text-muted">Batas rugi harian terpakai</dt>
-          <dd>{r.daily_loss_used_pct ? `${r.daily_loss_used_pct}%` : "0%"}</dd>
-        </div>
-        <div className="flex gap-2">
-          <dt className="text-muted">Kalah beruntun</dt>
-          <dd>{r.consecutive_losses}</dd>
-        </div>
-      </dl>
-      {r.alerts.map((a) => (
-        <p key={a.message} className={a.level === "danger" ? "text-down" : "text-brass"}>
-          {a.message}
-        </p>
-      ))}
-    </div>
   );
 }
 
@@ -427,89 +389,116 @@ export function SignalsView() {
   const signals = useApi<SignalList>("signals?limit=200", 15_000);
   const live = useApi<LiveStrategiesResponse>("live/strategies", 30_000);
   const decisions = useApi<DecisionList>("decisions", 30_000);
+  const [old, setOld] = useState(false);
   const d = decisions.data;
   const engineOn = d?.enabled ?? false;
   const list = signals.data?.signals ?? [];
-  const open = list.filter((s) => !CLOSED.includes(s.state));
-  const closed = list.filter((s) => CLOSED.includes(s.state));
   const watching = (live.data?.strategies ?? []).filter((s) => s.enabled);
+  // the engine's own signals and those of strategies the owner switched on are two different things
+  const engine = list.filter((s) => s.source === "engine");
+  const strategies = list.filter((s) => s.source !== "engine");
+  const running = (x: LiveSignal[]) => x.filter((s) => !CLOSED.includes(s.state));
+  const ended = (x: LiveSignal[]) => x.filter((s) => CLOSED.includes(s.state));
+  const open = running(strategies);
+  const oldOpen = running(engine).length;
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-10">
       <PageHeader title="Sinyal">{live.data ? <EngineStatus engine={live.data.engine} /> : null}</PageHeader>
-      <RiskToday />
       <PaperModes />
-      {d ? <EngineNote d={d} /> : null}
+      {d && !engineOn ? (
+        <p className="border-l-2 border-rule-strong py-1 pl-4 text-muted">
+          Mesin keputusan belum dinyalakan. Set <code>DECISION_ENGINE_ENABLED=true</code> di <code>.env</code> backend, lalu restart worker dan API.
+        </p>
+      ) : null}
       {decisions.error ? <ErrorNote message={decisions.error} /> : null}
-      {d && engineOn ? <Held list={d.decisions.filter((x) => x.kind !== "pair")} /> : null}
       {signals.error ? <ErrorNote message={signals.error} /> : null}
 
-      <section aria-labelledby="open-heading" className="space-y-5">
-        <h2 id="open-heading" className="heading border-b border-rule pb-2">
-          {engineOn ? "Sinyal mesin lama" : "Sinyal aktif"} {open.length ? <span className="text-muted">{open.length}</span> : null}
-        </h2>
-        {engineOn ? (
-          <p className="max-w-4xl text-muted">
-            Mesin keputusan v1.0, juga PAPER. Di uji histori mesin ini <span className="text-paper">belum untung setelah biaya</span>, jadi jangan diikuti dan tidak dikirim ke Telegram. Rinciannya di{" "}
-            <Link href="/performance?view=sinyal" className="text-paper underline decoration-faint underline-offset-4">
-              Riset › Performa
-            </Link>
-            .
-          </p>
-        ) : null}
-        {signals.loading && !signals.data ? <Loading /> : null}
-        {signals.data && !open.length ? (
-          <Empty>
-            {engineOn ? (
-              <>Belum ada setup yang lolos semua syarat. Itu wajar: tidak ada target jumlah sinyal per hari.</>
-            ) : watching.length ? (
-              <>
-                Memantau {watching.map((s) => s.name).join(", ")} di setiap candle yang tutup. Belum ada yang memenuhi
-                syarat.
-              </>
-            ) : (
-              <>
-                Belum ada strategi yang dinyalakan.{" "}
-                <Link href="/strategy-lab" className="text-paper underline decoration-faint underline-offset-4">
-                  Pilih di Riset › Strategi
-                </Link>
-                .
-              </>
-            )}
-          </Empty>
-        ) : null}
-        <div className="space-y-8">
-          {open.map((s) => (
-            <OpenSignal key={s.id} s={s} />
-          ))}
-        </div>
-        <p className="max-w-prose text-xs text-faint">
-          Sinyal artinya semua aturan terpenuhi di candle yang sudah tutup, bukan ramalan. PAPER artinya mesinnya masih
-          diuji: hasilnya dicatat tanpa uang sungguhan. Valtrixo tidak memasang order: trade-nya kamu yang eksekusi di
-          Binance.{" "}
-          <Link href="/strategy-lab" className="underline decoration-faint underline-offset-4 hover:text-paper">
-            Atur strategi yang dipantau
-          </Link>
-        </p>
-      </section>
+      {watching.length || open.length || !engineOn ? (
+        <section aria-labelledby="open-heading" className="space-y-5">
+          <h2 id="open-heading" className="heading border-b border-rule pb-2">
+            Strategi yang kamu pantau {open.length ? <span className="text-muted">{open.length}</span> : null}
+          </h2>
+          {signals.loading && !signals.data ? <Loading /> : null}
+          {signals.data && !open.length ? (
+            <Empty>
+              {watching.length ? (
+                <>Memantau {watching.map((s) => s.name).join(", ")} di setiap candle yang tutup. Belum ada yang memenuhi syarat.</>
+              ) : (
+                <>
+                  Belum ada strategi yang dinyalakan.{" "}
+                  <Link href="/strategy-lab" className="text-paper underline decoration-faint underline-offset-4">
+                    Pilih di Riset › Strategi
+                  </Link>
+                  .
+                </>
+              )}
+            </Empty>
+          ) : null}
+          <div className="space-y-8">
+            {open.map((s) => (
+              <OpenSignal key={s.id} s={s} />
+            ))}
+          </div>
+        </section>
+      ) : null}
+      {ended(strategies).length ? (
+        <section aria-labelledby="history-heading" className="space-y-3">
+          <h2 id="history-heading" className="heading border-b border-rule pb-2">
+            Riwayat strategi yang kamu pantau
+          </h2>
+          <History list={ended(strategies)} />
+        </section>
+      ) : null}
 
-      {d && engineOn ? <Pairs data={d} /> : null}
-
-      <section aria-labelledby="history-heading" className="space-y-3">
-        <h2 id="history-heading" className="heading border-b border-rule pb-2">
-          Riwayat sinyal
-        </h2>
-        {signals.data ? <History list={closed} /> : null}
-        {engineOn ? (
-          <p className="text-muted">
-            Hasil paper trading dan uji mesin ada di{" "}
-            <Link href="/performance?view=sinyal" className="text-paper underline decoration-faint underline-offset-4">
-              Riset › Performa
-            </Link>
-            .
-          </p>
-        ) : null}
-      </section>
+      {d && engineOn ? (
+        <section aria-labelledby="old-heading" className="border-t border-rule pt-4">
+          <h2 id="old-heading">
+            <button
+              type="button"
+              aria-expanded={old}
+              onClick={() => setOld((x) => !x)}
+              className="text-muted underline decoration-faint underline-offset-4 hover:text-paper"
+            >
+              {old ? "Sembunyikan mesin lama (v1.0)" : `Lihat mesin lama (v1.0)${oldOpen ? `, ${oldOpen} sinyal berjalan` : ""}`}
+            </button>
+          </h2>
+          {old ? (
+            <div className="mt-5 space-y-8">
+              <p className="max-w-prose text-muted">
+                Di uji histori mesin ini <span className="text-paper">belum untung setelah biaya</span>, jadi jangan diikuti. Sinyalnya masih dicatat untuk laporan di{" "}
+                <Link href="/performance?view=sinyal" className="text-paper underline decoration-faint underline-offset-4">
+                  Riset › Performa
+                </Link>{" "}
+                dan tidak dikirim ke Telegram.
+              </p>
+              <EngineNote d={d} />
+              {oldOpen ? (
+                <div className="space-y-8">
+                  {running(engine).map((s) => (
+                    <OpenSignal key={s.id} s={s} />
+                  ))}
+                </div>
+              ) : (
+                <Empty>Belum ada setup yang lolos semua syarat mesin ini.</Empty>
+              )}
+              <Pairs data={d} />
+              <section aria-labelledby="old-history-heading" className="space-y-3">
+                <h3 id="old-history-heading" className="heading border-b border-rule pb-2">
+                  Riwayat sinyal mesin lama
+                </h3>
+                <History list={ended(engine)} />
+              </section>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+      <p className="max-w-prose text-xs text-faint">
+        Sinyal artinya semua aturan terpenuhi di candle yang sudah tutup, bukan ramalan. Valtrixo tidak memasang order: trade-nya kamu yang eksekusi di Binance.{" "}
+        <Link href="/strategy-lab" className="underline decoration-faint underline-offset-4 hover:text-paper">
+          Atur strategi yang dipantau
+        </Link>
+      </p>
     </div>
   );
 }

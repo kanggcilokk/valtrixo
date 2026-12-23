@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 
-import { SignalsView } from "./signals/signals-view";
+import { SummaryView } from "./summary/summary-view";
 
-export const metadata: Metadata = { title: "Sinyal" };
+export const metadata: Metadata = { title: "Ringkasan" };
 
-export default function SignalsPage() {
-  return <SignalsView />;
+export default function HomePage() {
+  return <SummaryView />;
 }
