@@ -51,6 +51,11 @@ Base URL: the `valtrixo-api` service (locally `http://localhost:8000`). Interact
 | GET | `/api/forecasts/models` | read | Model registry with validation results (`current=true` leaves out replaced models) |
 | GET | `/api/forecasts/training` | read | Trained models: switched on, how many in use, problems, and the last or running training |
 | GET | `/api/performance/forecasts` | read | Measured results per horizon and kind of model, all versions together (`market`, `days`, `by` none/regime); percentages are null below 30 distinct times |
+| GET | `/api/decisions` | read | Current decisions (`market` optional): held coins and futures positions first, then pairs; each with reasons, risks, score parts and whether its data is late |
+| GET | `/api/decisions/records` | read | Every strategy's record in history per market, the walk-forward test of the engine, and the last or running evaluation |
+| GET | `/api/decisions/{symbol}/history` | read | How the decisions for one symbol changed (`market`, `limit` ≤ 200) |
+| GET | `/api/performance/signals` | read | Paper results of the current engine version's signals per market; rates and averages are null below 30 finished trades |
+| GET | `/api/notifications` | read | The decision engine's Telegram messages with their status (`limit` ≤ 200) |
 | GET | `/api/portfolio/overview` | read | Spot holdings at average cost and market value; capital invested, USDT balance, total value, realized and unrealized P/L, each separate |
 | GET | `/api/portfolio/transactions` | read | Transactions, newest first (`asset`, `include_reversed`, `limit` ≤ 1000), each with its audit history |
 | GET | `/api/portfolio/transactions/{id}` | read | One transaction with its audit history |
@@ -316,7 +321,12 @@ produced it), `expires_at` (time limit), `closed_at`, `price_at_signal`, `entry_
 (initial), `current_stop` (after break-even or trailing), `take_profits`, `exit_plan` and its label, `sizing` (at
 your risk settings, with `status` and the reasons your limits would block it), `explanation`, `targets_hit`,
 `result_r`, `result_pct`, `paper_journal_id` and `ai` (the linked second opinion, if any). `stats` per strategy:
-signals, open, closed, wins, win rate, average and total R.
+signals, open, closed, wins, win rate, average and total R (signals of strategies you switched on; the decision
+engine's results are in `/api/performance/signals`).
+
+Signals of the decision engine have `source: "engine"`, `engine_version`, `entry_low`, `entry_high`, `entry_until`,
+`score`, `score_breakdown` (`total` and `parts`), `forecast`, `risks`, and the extra states `PENDING_ENTRY` (waiting for
+the entry zone) and `INVALIDATED` (stop touched before an entry).
 
 ### PUT /api/live/strategies/{key}
 ```json
@@ -340,9 +350,10 @@ recommended `leverage`, `max_safe_leverage`, `max_leverage`, `margin`, `margin_b
 
 ### PUT /api/alerts/telegram
 ```json
-{ "token": "123456789:AA…", "chat_id": "518204417", "enabled": true, "notify_signals": true, "notify_exits": true }
+{ "token": "123456789:AA…", "chat_id": "518204417", "enabled": true, "notify_signals": true, "notify_exits": true,
+  "notify_decisions": true }
 ```
-`token` and `chat_id` are optional. A new token is checked with Telegram's `getMe` before it is stored
+`token`, `chat_id` and `notify_decisions` are optional; left out, they keep their value. A new token is checked with Telegram's `getMe` before it is stored
 (AES-256-GCM with `AI_KEY_ENCRYPTION_SECRET`; 503 when that is not set) and is never returned. 422 when the token
 is malformed or rejected, or when alerts are switched on with no token saved. `detect-chat` returns 404 until
 the bot has received a message.

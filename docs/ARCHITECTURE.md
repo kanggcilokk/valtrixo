@@ -91,6 +91,7 @@ valtrixo/
 │  ├─ valtrixo/backtest/         archive loader, backtester, metrics, optimisation, jobs, CLI
 │  ├─ valtrixo/ai/               AI analyst: key encryption, provider clients, context, checks, scoring
 │  ├─ valtrixo/paper/            live signal engine and paper trading
+│  ├─ valtrixo/decision/         decision engine: rules and score, holdings, strategy records, messages
 │  ├─ valtrixo/alerts/           Telegram client
 │  ├─ valtrixo/worker.py         supervisor process
 │  └─ tests/                     unit/ integration/ live/
@@ -117,6 +118,7 @@ valtrixo/
 | `ai` | The owner's OpenAI / Anthropic key (encrypted), context from stored candles, JSON-schema requests, rule checks, prediction log, forward scoring | `signals`, `risk`, `db`, `scanner.health` |
 | `worker` | Process supervision, desired/observed state, heartbeat; runs queued backtests, the signal engine and AI scoring | `scanner`, `backtest`, `ai`, `paper` |
 | `paper` | Live signals on each closed 15m candle and their paper trades, using `backtest.positions` for fills and exits | `signals`, `backtest`, `db`, `risk`, `alerts`, `ai` |
+| `decision` | `rules`, `holdings` and `records` are pure: which setups become signals, what to do with holdings, how strategies and the engine did in history. `service` runs them inside the signal engine's transaction; `messages` sends the outbox; `evaluate` is the weekly command | `signals`, `backtest`, `portfolio`, `forecast` (history, results), `db` |
 | `alerts` | Telegram Bot API client; errors never contain the token | — |
 
 The dashboard depends only on the API's typed contracts (`apps/web/src/lib/types.ts` mirrors

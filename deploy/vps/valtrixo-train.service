@@ -6,6 +6,9 @@
 Description=Valtrixo forecast model training
 After=network-online.target postgresql.service
 Wants=network-online.target
+# the decision engine's strategy records are measured next, whether or not a model was trained
+OnSuccess=valtrixo-evaluate.service
+OnFailure=valtrixo-evaluate.service
 # after a rollback to a release without training, the timer skips quietly
 ConditionPathExists=/opt/valtrixo/services/engine/valtrixo/forecast/train.py
 

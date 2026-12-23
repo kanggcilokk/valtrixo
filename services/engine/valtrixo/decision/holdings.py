@@ -25,6 +25,7 @@ from typing import Any, Literal
 
 import numpy as np
 
+from valtrixo.core.text import price_text
 from valtrixo.signals import indicators as ind
 from valtrixo.signals.bars import Bars
 
@@ -32,7 +33,7 @@ STOP_ATR, TRAIL_ATR = 2.5, 4.0
 TARGET_R = 2.0  # the first target: twice the distance from the average cost to the first line
 SELL_PART = 0.30
 RETURN_ATR = 0.5  # after FULL_SELL the price must close this many 4H ATRs above the line to be HOLD again
-POSITION_STOP_ATR = 2.5  # 4H ATRs, for a futures position without a stop in the journal
+POSITION_STOP_ATR = 2.5  # 4H ATRs at the entry, for a futures position without a stop in the journal
 NEAR_LIQUIDATION = 0.25  # share of the way from entry to liquidation that is left
 EXTREME_FUNDING = 0.001
 MIN_DAILY, MIN_H4 = 60, 60
@@ -62,10 +63,6 @@ class HeldCoin:
     last_buy_price: float
     last_sell_ms: int | None = None
     invalidation: float | None = None  # set by the owner
-
-
-def _px(x: float) -> str:
-    return f"{x:,.8g}" if x < 1 else f"{x:,.6g}"
 
 
 def _pct(x: float, base: float) -> str:
@@ -161,14 +158,16 @@ def decide_spot(
     target = avg + TARGET_R * (avg - first) if avg > first else None
     active: dict[str, str] = {}
     if target is not None and price >= target:
-        active["target"] = f"Target pertama {_px(target)} tercapai ({_pct(price, avg)} dari harga rata-rata)."
+        active["target"] = (
+            f"Target pertama {price_text(target)} tercapai ({_pct(price, avg)} dari harga rata-rata)."
+        )
     if price > avg and c.h4_fast < c.h4_slow and not below_ema:
         active["momentum"] = "Momentum 4 jam melemah (EMA20 di bawah EMA50) saat posisi untung."
     if forecast_down:
         active["forecast"] = "Forecast yang arahnya terbukti berubah turun."
     seen, todo = _pending(active, dict((previous or {}).get("seen") or {}), coin.last_sell_ms, now_ms)
 
-    who = "invalidasi yang lu isi" if own is not None else "garis stop otomatis"
+    who = "invalidasi yang kamu isi" if own is not None else "garis stop otomatis"
     details = {
         "line": line,
         "line_source": "owner" if own is not None else "auto",
@@ -187,9 +186,9 @@ def decide_spot(
         reasons = []
         if under:
             reasons.append(
-                f"Harga {_px(price)} di bawah {who} {_px(line)}."
+                f"Harga {price_text(price)} di bawah {who} {price_text(line)}."
                 if price < line
-                else f"Harga {_px(price)} belum cukup jauh di atas {who} {_px(line)}."
+                else f"Harga {price_text(price)} belum cukup jauh di atas {who} {price_text(line)}."
             )
         if broken:
             reasons.append("Trend rusak: harga tutup di bawah EMA50 harian dan 4 jam sudah downtrend.")
@@ -197,7 +196,7 @@ def decide_spot(
     if todo:
         return Advice("PARTIAL_SELL", [active[x] for x in todo], risks, SELL_PART, details)
     reasons = [
-        f"Harga {_px(price)} di atas {who} {_px(line)} ({_pct(line, price)}).",
+        f"Harga {price_text(price)} di atas {who} {price_text(line)} ({_pct(line, price)}).",
         f"Trend harian {trend}, {_pct(price, avg)} dari harga rata-rata.",
     ]
     return Advice("HOLD", reasons, risks, None, details)
@@ -221,17 +220,29 @@ def decide_position(
     *,
     funding_rate: float | None = None,
     forecast_against: bool = False,
+    previous: Mapping[str, Any] | None = None,
     previous_decision: str | None = None,
 ) -> Advice:
-    """HOLD or CLOSE for one futures position. ``price`` is the newest closed 15m futures candle's close."""
+    """HOLD or CLOSE for one futures position. ``price`` is the newest closed 15m futures candle's close.
+
+    A stop or target that was reached stays reached, also when the price comes back: on the exchange the order
+    has filled. Another stop or target in the journal, or closing the trade, ends it."""
     c = _chart(d1, h4)
     s = pos.side
     word = "LONG" if s > 0 else "SHORT"
     closing: Decision = "CLOSE_LONG" if s > 0 else "CLOSE_SHORT"
     holding: Decision = "HOLD_LONG" if s > 0 else "HOLD_SHORT"
-    line = pos.stop if pos.stop is not None else pos.entry - s * POSITION_STOP_ATR * c.h4_atr
+    memory = previous or {}
+    if pos.stop is not None:
+        line = pos.stop
+    elif memory.get("line_source") == "auto" and memory.get("entry") == pos.entry and memory.get("line"):
+        line = float(memory["line"])  # fixed when the position was first seen, so it does not drift
+    else:
+        atr = ind.atr(h4.high, h4.low, h4.close, 14)
+        at = int(np.searchsorted(h4.close_time, pos.entry_ms, side="right")) - 1
+        known = at >= 0 and math.isfinite(float(atr[at]))
+        line = pos.entry - s * POSITION_STOP_ATR * (float(atr[at]) if known else c.h4_atr)
     who = "stop di Jurnal" if pos.stop is not None else "stop otomatis (belum diisi di Jurnal)"
-    margin = RETURN_ATR * c.h4_atr if previous_decision == closing else 0.0
     result = s * (price / pos.entry - 1) * 100
     k = _since(d1, pos.entry_ms)
     since = slice(max(k - 1, 0), None)
@@ -240,20 +251,23 @@ def decide_position(
     h4_against = c.h4_down if s > 0 else c.h4_up
     paying = funding_rate is not None and s * funding_rate >= EXTREME_FUNDING
 
+    was = memory if previous_decision == closing else {}
+    stopped = s * (price - line) <= 0 or was.get("stopped") == line
+    reached = pos.target is not None and (s * (price - pos.target) >= 0 or was.get("reached") == pos.target)
     reasons: list[str] = []
-    if s * (price - line) < margin:
+    if stopped:
         side_word = "di bawah" if s > 0 else "di atas"
         reasons.append(
-            f"Harga {_px(price)} sudah {side_word} {who} {_px(line)}."
-            if s * (price - line) < 0
-            else f"Harga {_px(price)} belum cukup jauh dari {who} {_px(line)}."
+            f"Harga {price_text(price)} sudah {side_word} {who} {price_text(line)}."
+            if s * (price - line) <= 0
+            else f"Harga sudah menyentuh {who} {price_text(line)} sejak {word} ini dibuka."
         )
-    if pos.target is not None and s * (price - pos.target) >= 0:
-        reasons.append(f"Target {_px(pos.target)} tercapai.")
+    if reached and pos.target is not None:
+        reasons.append(f"Target {price_text(pos.target)} tercapai.")
     if pos.liquidation is not None and pos.liquidation > 0:
         room, whole = s * (price - pos.liquidation), s * (pos.entry - pos.liquidation)
         if whole > 0 and room / whole <= NEAR_LIQUIDATION:
-            reasons.append(f"Harga sudah dekat perkiraan likuidasi {_px(pos.liquidation)}.")
+            reasons.append(f"Harga sudah dekat perkiraan likuidasi {price_text(pos.liquidation)}.")
     if was_with and daily_against and h4_against:
         reasons.append(f"Trend harian dan 4 jam sudah berbalik melawan {word}.")
     if paying and forecast_against:
@@ -261,7 +275,7 @@ def decide_position(
 
     risks = []
     if pos.stop is None:
-        risks.append("Stop loss belum diisi di Jurnal; yang dipakai stop otomatis 2,5 ATR 4 jam.")
+        risks.append("Stop loss belum diisi di Jurnal; yang dipakai stop otomatis 2,5 ATR 4 jam saat entry.")
     if paying and funding_rate is not None:
         risks.append(f"Funding {funding_rate * 100:+.3f}% per settlement dibayar posisi ini.")
     if daily_against:
@@ -270,13 +284,16 @@ def decide_position(
         "line": line,
         "line_source": "journal" if pos.stop is not None else "auto",
         "result_pct": result,
+        "entry": pos.entry,
+        "stopped": line if stopped else None,
+        "reached": pos.target if reached else None,
     }
     if reasons:
         return Advice(closing, reasons, risks, None, details)
     return Advice(
         holding,
         [
-            f"Harga {_px(price)} belum menyentuh {who} {_px(line)}.",
+            f"Harga {price_text(price)} belum menyentuh {who} {price_text(line)}.",
             f"Hasil sekarang {result:+.1f}% sebelum leverage.",
         ],
         risks,

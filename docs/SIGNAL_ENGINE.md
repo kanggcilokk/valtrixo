@@ -182,8 +182,8 @@ the **futures universe on futures candles only** (since step 2); Spot candles ar
   candle is missing), with the taker fee on market fills and stops, the maker fee on take-profits, and
   **funding** paid or received at each settlement. The journal paper trade records market, direction, leverage
   and funding.
-- Signals are keyed to a Spot pair record, so a contract without a Spot pair of the same symbol (for example
-  1000-prefixed contracts) is skipped for now (`futures_skipped`).
+- A contract without a Spot pair of the same symbol (for example 1000-prefixed contracts) gets its own `assets`
+  record, marked `FUTURES_ONLY` and never part of the Spot universe, so it can carry signals and journal trades.
 
 If Binance Futures cannot be reached (for example HTTP 451 from a restricted server location), the data service
 pauses and retries, the reason is shown on Pasar › Scanner › Futures and on Trading › Sinyal, no futures signal is
@@ -197,6 +197,9 @@ ACTIVE → TRIGGERED → TP1 → TP2 → TP3 → COMPLETED
    │         │        │     │
    └─────────┴────────┴─────┴──▶ STOPPED | EXPIRED
 ```
+
+Signals of the decision engine (DECISION_ENGINE.md) start in `PENDING_ENTRY` instead of `ACTIVE`: they enter on the
+first 15m open inside their zone, become `INVALIDATED` when the stop is touched first, or `EXPIRED` after 4 hours.
 
 - Every change is written to `signal_events` (append-only, enforced by trigger) with a snapshot, in the same
   transaction as the `signals` update.

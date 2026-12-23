@@ -407,8 +407,11 @@ async def test_a_pair_with_late_data_keeps_its_decision_and_gets_no_signal(world
     assert not [s for s in await world.rows(Signal) if s.market == "spot"]
     same = await world.decision("spot", "ETHUSDT")
     assert same is not None and same.data_as_of == first.data_as_of
+    assert world.telegram.texts() == []  # one late hour is not worth a message
+    for _ in range(8):
+        await world.step(spot=False)
     health = [t for t in world.telegram.texts() if "telat" in t]
-    assert len(health) == 1
+    assert len(health) == 1 and "Data spot" in health[0]
 
 
 async def test_futures_signals_use_futures_data_and_know_both_directions(world: World) -> None:

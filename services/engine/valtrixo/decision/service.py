@@ -151,7 +151,7 @@ class DecisionService:
                 markets.append("futures")
             else:
                 summary["futures"] = {"error": run.summary.get("futures_error") or "harga futures belum ada"}
-        for market in markets:
+        for market in ("spot", "futures"):
             await self._entries_over(session, run, market)
         if (run.bar + BAR_MS) % HOUR_MS == 0:  # every source strategy decides on an hourly close or slower
             for market in markets:
@@ -242,6 +242,7 @@ class DecisionService:
         )
         pairs = await self._pairs(session, market)
         btc = await self._frames(session, market, REGIME_SYMBOL)
+        btc_fresh = self.engine._fresh(btc, run)  # every setup and score looks at BTC too
         best: dict[int, _Candidate] = {}
         checked: list[_Pair] = []
         for p in pairs:
@@ -250,14 +251,12 @@ class DecisionService:
                 if p.asset.symbol == REGIME_SYMBOL
                 else await self._frames(session, market, p.asset.symbol)
             )
-            if not self.engine._fresh(frames, run):
+            if not btc_fresh or not self.engine._fresh(frames, run):
                 m.stale.append(p.asset.symbol)
                 continue
             checked.append(p)
             # off the event loop: the worker keeps receiving candles meanwhile
-            setups = await asyncio.to_thread(
-                dr.find_setups, frames, btc if len(btc[Timeframe.M15]) else None, m.keys
-            )
+            setups = await asyncio.to_thread(dr.find_setups, frames, btc, m.keys)
             found = [c for s in setups if (c := self._judge(run, m, p, s)) is not None]
             if found:
                 best[p.asset.id] = max(found, key=lambda c: c.rank)
@@ -277,13 +276,15 @@ class DecisionService:
         for (symbol, _ref), row in before.items():
             if symbol not in names:
                 await drepo.retire(session, row, now, "Pair keluar dari universe.")
-        if len(m.stale) > len(pairs) / 2:
+        # one late hour is normal after a restart; two in a row for most pairs is a problem
+        old = sum(now - row.data_as_of >= timedelta(hours=2) for row in before.values())
+        if len(m.stale) > len(pairs) / 2 and old > len(pairs) / 2:
             await drepo.queue_message(
                 session,
                 f"health:stale:{market}:{run.bar // (6 * HOUR_MS)}",
                 "health",
-                f"<b>Data {market} telat</b>\n{len(m.stale)} dari {len(pairs)} pair belum punya "
-                "candle terbaru. Sinyal ditahan sampai datanya kembali normal.",
+                f"<b>Data {market} telat</b>\n{len(m.stale)} dari {len(pairs)} pair sudah 2 jam "
+                "tanpa data baru. Sinyal ditahan sampai datanya kembali normal.",
                 market=market,
             )
         return {
@@ -413,8 +414,10 @@ class DecisionService:
         zone = dr.entry_zone(c.price, s.features["atr"], s.side)
         until = ms_to_datetime(bar + BAR_MS * (1 + dr.ENTRY_BARS))
         tps = [*c.targets, None, None, None]
+        now = ms_to_datetime(self.engine.clock())
         row = Signal(
             asset_id=asset.id,
+            created_at=now,
             strategy_id=await brepo.ensure_strategy(session, strategy.spec),
             setup_key=f"{SETUP_KEY}:{s.key}:{asset.symbol}:{bar}",
             direction="BUY" if up else "SELL",
@@ -447,10 +450,8 @@ class DecisionService:
             explanation="; ".join(s.reasons) or "Semua aturan terpenuhi.",
             invalidation={"stop": c.stop, "max_hold_hours": plan.max_hold_hours},
             data_as_of=ms_to_datetime(bar + BAR_MS),
-            expires_at=max(
-                until + timedelta(hours=plan.max_hold_hours),
-                ms_to_datetime(self.engine.clock()) + timedelta(minutes=1),
-            ),
+            # never before now (the table requires expires_at > created_at)
+            expires_at=max(until + timedelta(hours=plan.max_hold_hours), now + timedelta(minutes=1)),
             exit_plan=plan.to_dict() | {"strategy_version": strategy.spec.version},
             sizing=c.sizing,
         )
@@ -584,7 +585,7 @@ class DecisionService:
             session,
             f"decision:{market}:{symbol}:{kind}:{ref_id}:{advice.decision}:{now:%Y-%m-%d}",
             "decision",
-            decision_text(symbol, market, advice.decision, price, advice.reasons, advice.risks, note),
+            decision_text(symbol, market, previous, advice, price, note),
             market=market,
             symbol=symbol,
         )
@@ -700,6 +701,7 @@ class DecisionService:
                     price,
                     funding_rate=premium.funding_rate if premium else None,
                     forecast_against=self._turned(forecasts.get(symbol, []), side),
+                    previous=row.details if row else None,
                     previous_decision=row.decision if row else None,
                 )
             except dh.NotEnoughDataError as exc:

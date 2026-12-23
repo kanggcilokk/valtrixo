@@ -11,7 +11,8 @@
 # before changing anything; review them and apply them with deploy/vps/migrate.sh (backup, then confirmation).
 #
 # Installs: PostgreSQL, Python 3.12, Node.js 22, Caddy (automatic HTTPS), three systemd services
-# (valtrixo-api, valtrixo-worker, valtrixo-web), a weekly timer (valtrixo-train) and a daily database backup.
+# (valtrixo-api, valtrixo-worker, valtrixo-web), a weekly timer (valtrixo-train, then valtrixo-evaluate) and a
+# daily database backup.
 # Nothing else is exposed: the API and dashboard listen on 127.0.0.1 and Caddy serves them on ports 80/443.
 set -euo pipefail
 
@@ -294,6 +295,7 @@ if [ $SKIP_SERVICES -eq 0 ]; then
 	systemctl restart valtrixo-api valtrixo-worker valtrixo-web
 	ok "valtrixo-api, valtrixo-worker, valtrixo-web running"
 	ok "forecast model training scheduled for Sundays 19:00 UTC (does nothing unless FORECAST_MODEL_ENABLED=true)"
+	ok "decision engine evaluation runs after it (does nothing unless DECISION_ENGINE_ENABLED=true)"
 
 	sed "s/app\.example\.com/$DOMAIN/" "$APP_DIR/deploy/vps/Caddyfile" >/etc/caddy/Caddyfile
 	caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || die "Caddyfile is invalid"

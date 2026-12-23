@@ -48,6 +48,7 @@ from valtrixo.backtest.positions import (
 )
 from valtrixo.core.config import Settings
 from valtrixo.core.logging import ctx
+from valtrixo.core.text import price_text
 from valtrixo.core.timeframes import HOUR_MS, MINUTE_MS, Timeframe, ms_to_datetime, now_ms
 from valtrixo.db import backtest_repo as brepo
 from valtrixo.db import decision_repo as drepo
@@ -66,7 +67,7 @@ from valtrixo.db.models import (
     SignalEvent,
 )
 from valtrixo.decision import rules as dr
-from valtrixo.decision.messages import LABEL, Messenger
+from valtrixo.decision.messages import LABEL, Messenger, pair
 from valtrixo.decision.service import DecisionService, setup_parts
 from valtrixo.market.binance_futures import Funding, FuturesClient, FuturesError, Premium
 from valtrixo.risk.futures import plan_futures_position
@@ -94,10 +95,6 @@ def _f(x: float | Decimal | None, nd: int = 8) -> Decimal | None:
         return None
     v = float(x)
     return Decimal(str(round(v, nd))) if math.isfinite(v) else None
-
-
-def _px(x: float) -> str:
-    return f"{x:,.8g}" if x < 1 else f"{x:,.6g}"
 
 
 def _pct(x: float, base: float) -> str:
@@ -821,8 +818,8 @@ class SignalEngine:
                             signal,
                             asset.symbol,
                             "entry",
-                            f"<b>{esc(asset.symbol)}</b> {word}masuk di {_px(pos.entry_price)} "
-                            f"(stop {_px(pos.stop)}).",
+                            f"<b>{esc(asset.symbol)}</b> {word}masuk di {price_text(pos.entry_price)} "
+                            f"(stop {price_text(pos.stop)}).",
                         )
                 funded_until = self._settle(pos, funding, funded_until, t, o)
                 fills, reason = step(pos, t, o, h, lo, cl, plan, rules)
@@ -836,7 +833,7 @@ class SignalEngine:
                             new,
                             t,
                             fill.price,
-                            f"{new} terisi di {_px(fill.price)}",
+                            f"{new} terisi di {price_text(fill.price)}",
                         )
                         signal.state = new
                         if notify and reason is None:
@@ -846,7 +843,7 @@ class SignalEngine:
                                 signal,
                                 asset.symbol,
                                 new,
-                                f"<b>{esc(asset.symbol)}</b> {new} tercapai di {_px(fill.price)} "
+                                f"<b>{esc(asset.symbol)}</b> {new} tercapai di {price_text(fill.price)} "
                                 f"({side * (fill.price / pos.entry_price - 1) * 100:+.2f}%)."
                                 + (
                                     " Stop dipindah ke entry."
@@ -866,7 +863,7 @@ class SignalEngine:
                             asset.symbol,
                             "ended",
                             f"<b>{esc(asset.symbol)}</b> {word}ditutup ({esc(_reason_words(reason))}) di "
-                            f"{_px(tr.exit_price)}: {tr.pnl_pct:+.2f}% ({tr.r_multiple:+.2f}R).",
+                            f"{price_text(tr.exit_price)}: {tr.pnl_pct:+.2f}% ({tr.r_multiple:+.2f}R).",
                         )
                     pos = None
                     break
@@ -916,7 +913,7 @@ class SignalEngine:
             session,
             f"signal:{signal.id}:{step_}",
             "exit",
-            f"{LABEL} · {text}",
+            f"{LABEL} · {text.replace(f'<b>{esc(symbol)}</b>', f'<b>{pair(symbol)}</b>')}",
             market=signal.market,
             symbol=symbol,
         )
@@ -1001,7 +998,8 @@ class SignalEngine:
             "TRIGGERED",
             t,
             entry,
-            f"Paper {'beli' if side > 0 else 'short'} di open {_px(o)}, termasuk biaya = {_px(entry)}",
+            f"Paper {'beli' if side > 0 else 'short'} di open {price_text(o)}, "
+            f"termasuk biaya = {price_text(entry)}",
         )
         signal.state = "TRIGGERED"
         if live is None or live.paper_trading:
@@ -1039,7 +1037,7 @@ class SignalEngine:
             final,
             t,
             tr.exit_price,
-            f"Ditutup: {_reason_words(reason)} di {_px(tr.exit_price)} ({tr.r_multiple:+.2f}R)",
+            f"Ditutup: {_reason_words(reason)} di {price_text(tr.exit_price)} ({tr.r_multiple:+.2f}R)",
         )
         signal.state = final
         signal.position = pos.to_state() | {"last_bar": t}
@@ -1100,21 +1098,22 @@ class SignalEngine:
         lines = [
             f"<b>{title}</b>",
             f"{esc(strategy.spec.name)} v{esc(strategy.spec.version)}",
-            f"Entry: market di open berikutnya (sekitar {_px(price)}{', mark price' if futures else ''})",
+            f"Entry: market di open berikutnya (sekitar {price_text(price)}"
+            f"{', mark price' if futures else ''})",
         ]
         if signal.stop_loss and price:
             stop = float(signal.stop_loss)
-            lines.append(f"Stop: {_px(stop)} ({_pct(stop, price)})")
+            lines.append(f"Stop: {price_text(stop)} ({_pct(stop, price)})")
         for n, tp in enumerate((signal.tp1, signal.tp2, signal.tp3), 1):
             if tp is not None and n <= len(plan.take_profits) and price:
                 frac = plan.take_profits[n - 1].fraction * 100
                 word = "jual" if side > 0 else "tutup"
-                lines.append(f"TP{n}: {_px(float(tp))} ({_pct(float(tp), price)}, {word} {frac:g}%)")
+                lines.append(f"TP{n}: {price_text(float(tp))} ({_pct(float(tp), price)}, {word} {frac:g}%)")
         s = signal.sizing or {}
         if futures and s.get("leverage"):
             lines.append(
                 f"Leverage: {s['leverage']}x isolated · margin {s['margin']} USDT · "
-                f"likuidasi ≈ {_px(float(s['liquidation_price']))}"
+                f"likuidasi ≈ {price_text(float(s['liquidation_price']))}"
             )
         if s.get("quantity"):
             note = " (dari modal contoh 1.000 USDT)" if s.get("nominal_capital") else ""

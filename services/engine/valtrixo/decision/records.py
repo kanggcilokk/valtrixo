@@ -196,26 +196,31 @@ def setup_trades(
     b = frames[Timeframe.M15]
     if len(b) < 200 or len(d1) < 60:
         return []
-    keys = dr.sources(market)
-    sets = {k: STRATEGIES[k].evaluate(frames, btc) for k in keys}
     closes = b.open_time + M15
     counted = in_spans(closes, spans)
     traded = np.concatenate([[0.0], np.cumsum(b.volume * b.close)])
+    # one strategy at a time, keeping only what its setups need: all features of three years are ~300 MB
+    entries: dict[int, dict[str, np.ndarray]] = {1: {}, -1: {}}
+    found: list[tuple[str, int, int, dict[str, float]]] = []
+    for k in dr.sources(market):
+        s = STRATEGIES[k].evaluate(frames, btc)
+        entries[s.side][k] = s.entry
+        at = np.flatnonzero(s.entry & counted)
+        columns = {n: s.features[n][at].tolist() for n in (*NEEDED, "structure_stop") if n in s.features}
+        found += [(k, s.side, i, {n: c[j] for n, c in columns.items()}) for j, i in enumerate(at.tolist())]
     out: list[SetupTrade] = []
-    for k, s in sets.items():
-        same = {j: x.entry for j, x in sets.items() if x.side == s.side}
-        stops = s.features.get("structure_stop")
-        for i in np.flatnonzero(s.entry & counted).tolist():
-            feats = {n: float(s.features[n][i]) if n in s.features else math.nan for n in NEEDED}
-            structure = float(stops[i]) if stops is not None else math.nan
-            got = _simulate(b, i, k, s.side, feats["atr"], structure, costs, funding)
+    for side in (1, -1):
+        same = entries[side]
+        for k, i, feats in ((k, i, f) for k, s_, i, f in found if s_ == side):
+            atr, structure = feats.get("atr", math.nan), feats.get("structure_stop", math.nan)
+            got = _simulate(b, i, k, side, atr, structure, costs, funding)
             if got is None:
                 continue
             entry_ms, exit_ms, r, distance, rr = got
             out.append(
                 SetupTrade(
                     k,
-                    s.side,
+                    side,
                     symbol,
                     int(closes[i]),
                     entry_ms,
@@ -224,7 +229,7 @@ def setup_trades(
                     distance,
                     dr.facts_from(
                         feats,
-                        side=s.side,
+                        side=side,
                         tier="unmeasured",
                         mean_r=None,
                         confluence=dr.recent_count(same, k, i),

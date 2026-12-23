@@ -67,7 +67,7 @@ def test_the_owners_invalidation_price_comes_first() -> None:
     d1, h4 = chart(100, 150)
     own = dataclasses.replace(COIN, average_cost=148, last_buy_price=148, invalidation=149.5)
     got = dh.decide_spot(own, d1, h4, 149, NOW)
-    assert got.decision == "FULL_SELL" and "invalidasi yang lu isi" in got.reasons[0]
+    assert got.decision == "FULL_SELL" and "invalidasi yang kamu isi" in got.reasons[0]
     assert got.details["line_source"] == "owner"
 
 
@@ -123,6 +123,19 @@ def test_positions_hold_until_the_stop_the_target_or_liquidation() -> None:
     assert got.decision == "CLOSE_LONG" and "likuidasi" in got.reasons[0]
 
 
+def test_a_stop_that_was_touched_stays_touched() -> None:
+    d1, h4 = chart(100, 150)
+    hit = dh.decide_position(LONG, d1, h4, 139)
+    kw = {"previous": hit.details, "previous_decision": hit.decision}
+    back = dh.decide_position(LONG, d1, h4, 155, **kw)  # type: ignore[arg-type]
+    assert back.decision == "CLOSE_LONG" and "sudah menyentuh stop di Jurnal" in back.reasons[0]
+    moved = dataclasses.replace(LONG, stop=130)  # the owner set another stop: judged anew
+    assert dh.decide_position(moved, d1, h4, 155, **kw).decision == "HOLD_LONG"  # type: ignore[arg-type]
+    target = dh.decide_position(LONG, d1, h4, 161)
+    kw = {"previous": target.details, "previous_decision": target.decision}
+    assert "Target" in dh.decide_position(LONG, d1, h4, 150, **kw).reasons[0]  # type: ignore[arg-type]
+
+
 def test_short_positions_mirror_long_ones() -> None:
     d1, h4 = chart(200, 150)
     short = dh.OpenPosition(side=-1, entry=155, entry_ms=NOW - 5 * DAY_MS, stop=160, target=140)
@@ -139,7 +152,14 @@ def test_a_position_without_a_stop_gets_an_automatic_one_and_a_warning() -> None
     d1, h4 = chart(100, 150)
     bare = dataclasses.replace(LONG, stop=None, target=None)
     got = dh.decide_position(bare, d1, h4, 150)
-    assert got.decision == "HOLD_LONG" and got.details["line_source"] == "auto" and got.details["line"] < 145
+    line = got.details["line"]
+    assert got.decision == "HOLD_LONG" and got.details["line_source"] == "auto" and line < 145
+    # the line was set at the entry: a wilder market later does not move it
+    wild = series(Timeframe.H4, h4.close, 0.03)
+    kw = {"previous": got.details, "previous_decision": got.decision}
+    later = dh.decide_position(bare, d1, wild, line * 1.001, **kw)  # type: ignore[arg-type]
+    assert later.decision == "HOLD_LONG" and later.details["line"] == line
+    assert dh.decide_position(bare, d1, wild, line * 0.999, **kw).decision == "CLOSE_LONG"  # type: ignore[arg-type]
     assert "Stop loss belum diisi" in got.risks[0]
 
 

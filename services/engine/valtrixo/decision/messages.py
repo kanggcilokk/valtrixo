@@ -17,9 +17,11 @@ from valtrixo.ai.crypto import KeyBox, KeyBoxError
 from valtrixo.alerts.telegram import TelegramClient, TelegramError, esc
 from valtrixo.core.config import Settings
 from valtrixo.core.logging import ctx
+from valtrixo.core.text import price_text
 from valtrixo.core.timeframes import ms_to_datetime, now_ms
 from valtrixo.db import decision_repo as drepo
 from valtrixo.db.models import AlertSettings, NotificationLog, Signal
+from valtrixo.decision.holdings import Advice
 from valtrixo.portfolio.ledger import WIB
 from valtrixo.signals.exits import ExitPlan
 
@@ -42,10 +44,6 @@ DECISION_WORDS = {
 }
 
 
-def px(x: float) -> str:
-    return f"{x:,.8g}" if x < 1 else f"{x:,.6g}"
-
-
 def pct(x: float, base: float) -> str:
     return f"{(x / base - 1) * 100:+.2f}%"
 
@@ -61,24 +59,24 @@ def signal_text(symbol: str, strategy: str, record: str, s: Signal) -> str:
     plan = ExitPlan.from_dict(s.exit_plan)
     lines = [
         f"<b>{LABEL} · {word} {pair(symbol)}</b> ({'Futures' if futures else 'Spot'})",
-        f"Zona entry: {px(float(s.entry_low or 0))} - {px(float(s.entry_high or 0))}",
+        f"Zona entry: {price_text(float(s.entry_low or 0))} - {price_text(float(s.entry_high or 0))}",
     ]
     if s.entry_until is not None:
-        lines.append(
-            f"Berlaku sampai {s.entry_until.astimezone(WIB):%d/%m %H:%M} WIB; lewat itu, jangan dikejar"
-        )
-    lines.append(f"Stop loss: {px(stop)} ({pct(stop, price)})")
+        hours = round((s.entry_until - s.data_as_of).total_seconds() / 3600)
+        until = f"{s.entry_until.astimezone(WIB):%d/%m %H:%M} WIB"
+        lines.append(f"Berlaku {hours} jam, sampai {until}; lewat itu, jangan dikejar")
+    lines.append(f"Stop loss: {price_text(stop)} ({pct(stop, price)})")
     for n, tp in enumerate((s.tp1, s.tp2, s.tp3), 1):
         if tp is not None and n <= len(plan.take_profits):
             part = plan.take_profits[n - 1].fraction * 100
-            lines.append(f"TP{n}: {px(float(tp))} ({pct(float(tp), price)}, tutup {part:g}%)")
+            lines.append(f"TP{n}: {price_text(float(tp))} ({pct(float(tp), price)}, tutup {part:g}%)")
     if plan.trails:
         lines.append("Sisanya ikut trailing stop.")
     size: Mapping[str, Any] = s.sizing or {}
     if futures and size.get("leverage"):
         lines.append(
             f"Leverage {size['leverage']}x isolated, margin {size['margin']} USDT, "
-            f"likuidasi ≈ {px(float(size['liquidation_price']))}"
+            f"likuidasi ≈ {price_text(float(size['liquidation_price']))}"
         )
     if size.get("quantity"):
         sample = " (modal contoh 1.000 USDT)" if size.get("nominal_capital") else ""
@@ -104,20 +102,24 @@ def forecast_text(symbol: str, side: str, agreement: str) -> str:
 
 
 def decision_text(
-    symbol: str,
-    market: str,
-    decision: str,
-    price: float,
-    reasons: list[str],
-    risks: list[str],
-    extra: str = "",
+    symbol: str, market: str, previous: str | None, advice: Advice, price: float, extra: str = ""
 ) -> str:
     where = "portfolio Spot" if market == "spot" else "posisi Futures di Jurnal"
-    lines = [f"<b>{DECISION_WORDS[decision]} {pair(symbol)}</b> ({where})", f"Harga {px(price)}{extra}"]
-    lines.append("Alasan: " + esc(" ".join(reasons)))
-    if risks:
-        lines.append("Catatan: " + esc(" ".join(risks)))
-    lines.append("Valtrixo tidak menjual apa pun. Kalau lu eksekusi, catat transaksinya.")
+    lines = [
+        f"<b>{DECISION_WORDS[advice.decision]} {pair(symbol)}</b> ({where})",
+        f"Harga {price_text(price)}{extra}",
+        "Alasan: " + esc(" ".join(advice.reasons)),
+    ]
+    if advice.risks:
+        lines.append("Catatan: " + esc(" ".join(advice.risks)))
+    if advice.decision.startswith("HOLD"):
+        lines.append(f"Saran {DECISION_WORDS[previous or 'HOLD']} sebelumnya tidak berlaku lagi.")
+    elif market == "spot":
+        lines.append("Valtrixo tidak menjual apa pun. Kalau kamu jual, catat SELL-nya di Portfolio.")
+    else:
+        lines.append(
+            "Valtrixo tidak menutup apa pun. Kalau posisinya sudah ditutup di Binance, tutup juga di Jurnal."
+        )
     return "\n".join(lines)
 
 
