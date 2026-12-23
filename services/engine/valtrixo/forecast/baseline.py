@@ -87,6 +87,7 @@ class Regime(StrEnum):
 
 
 BASELINES = ("random_walk", "momentum")
+TRAINED = "lightgbm"  # key of the trained models (forecast/model.py) in the registry
 
 
 @dataclass(frozen=True, slots=True)

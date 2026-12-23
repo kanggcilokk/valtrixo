@@ -256,6 +256,20 @@ class BinanceRestClient:
         end_ms: int | None = None,
         limit: int = KLINES_MAX_LIMIT,
     ) -> list[Candle]:
+        rows = await self.kline_rows(symbol, timeframe, start_ms=start_ms, end_ms=end_ms, limit=limit)
+        now = self._clock_ms()
+        return [Candle.from_rest_kline(symbol, timeframe, row, now) for row in rows]
+
+    async def kline_rows(
+        self,
+        symbol: str,
+        timeframe: Timeframe,
+        *,
+        start_ms: int | None = None,
+        end_ms: int | None = None,
+        limit: int = KLINES_MAX_LIMIT,
+    ) -> list[list[Any]]:
+        """Klines as Binance sends them (open time, OHLCV as text, close time, ...), for bulk history."""
         if not 1 <= limit <= KLINES_MAX_LIMIT:
             raise ValueError(f"limit must be within 1..{KLINES_MAX_LIMIT}")
         params: dict[str, Any] = {"symbol": symbol, "interval": timeframe.binance_interval, "limit": limit}
@@ -263,9 +277,8 @@ class BinanceRestClient:
             params["startTime"] = start_ms
         if end_ms is not None:
             params["endTime"] = end_ms
-        rows = await self._get("/api/v3/klines", params, WEIGHT_KLINES)
-        now = self._clock_ms()
-        return [Candle.from_rest_kline(symbol, timeframe, row, now) for row in rows]
+        rows: list[list[Any]] = await self._get("/api/v3/klines", params, WEIGHT_KLINES)
+        return rows
 
     async def klines_range(
         self, symbol: str, timeframe: Timeframe, start_ms: int, end_ms: int, *, closed_only: bool = True

@@ -46,10 +46,11 @@ Base URL: the `valtrixo-api` service (locally `http://localhost:8000`). Interact
 | GET | `/api/futures/universe` | read | Futures universe (rank, mark, 24h change, volume, funding, basis, open interest, spread, freshness per timeframe) and the futures data service's status |
 | GET | `/api/futures/candles` | read | Stored futures candles (`symbol`, `timeframe` 15m/1h/4h/1d, `limit` ≤ 1000) |
 | GET | `/api/futures/metrics` | read | Metric history of one contract (`symbol`, `hours` ≤ 720) |
-| GET | `/api/forecasts` | read | Newest forecast per coin and horizon (`market` spot/futures), held coins first; `direction` is null while `edge` is false; the forecast service's status |
+| GET | `/api/forecasts` | read | Newest forecast per coin and horizon (`market` spot/futures), held coins first; `validated`: the range comes from a trained model that beat the baseline out of sample; `direction` is null while `edge` is false; the forecast service's status |
 | GET | `/api/forecasts/{symbol}` | read | One coin: current forecasts, facts leaning up or down, finished forecasts of one `horizon` (`limit` ≤ 200) |
-| GET | `/api/forecasts/models` | read | Model registry |
-| GET | `/api/performance/forecasts` | read | Measured results per horizon and model (`market`, `days`, `by` none/regime); percentages are null below 30 distinct times |
+| GET | `/api/forecasts/models` | read | Model registry with validation results (`current=true` leaves out replaced models) |
+| GET | `/api/forecasts/training` | read | Trained models: switched on, how many in use, problems, and the last or running training |
+| GET | `/api/performance/forecasts` | read | Measured results per horizon and kind of model, all versions together (`market`, `days`, `by` none/regime); percentages are null below 30 distinct times |
 | GET | `/api/portfolio/overview` | read | Spot holdings at average cost and market value; capital invested, USDT balance, total value, realized and unrealized P/L, each separate |
 | GET | `/api/portfolio/transactions` | read | Transactions, newest first (`asset`, `include_reversed`, `limit` ≤ 1000), each with its audit history |
 | GET | `/api/portfolio/transactions/{id}` | read | One transaction with its audit history |

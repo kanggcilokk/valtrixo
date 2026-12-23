@@ -133,6 +133,15 @@ class FuturesClient:
             )
         return out
 
+    async def listed(self) -> dict[str, tuple[str, str]]:
+        """Every USDT-margined contract Binance still lists, trading or not: (contract type, status)."""
+        data = await self._get("/fapi/v1/exchangeInfo", weight=W_EXCHANGE_INFO)
+        return {
+            s["symbol"]: (str(s.get("contractType")), str(s.get("status")))
+            for s in data.get("symbols", [])
+            if s.get("quoteAsset") == "USDT"
+        }
+
     async def premium_index(self) -> dict[str, Premium]:
         """Mark price and last funding rate for every contract (one request)."""
         data = await self._get("/fapi/v1/premiumIndex", weight=W_PREMIUM_ALL)
@@ -186,6 +195,14 @@ class FuturesClient:
     ) -> list[Candle]:
         """Full candles (volume, trades, taker volume) with open time in [start_ms, end_ms], oldest first;
         ``is_closed`` is set from ``now_ms``."""
+        rows = await self.kline_rows(symbol, timeframe, start_ms, end_ms, limit)
+        out = [Candle.from_rest_kline(symbol, timeframe, r, now_ms) for r in rows]
+        return [c for c in out if start_ms <= c.open_time <= end_ms]
+
+    async def kline_rows(
+        self, symbol: str, timeframe: Timeframe, start_ms: int, end_ms: int, limit: int
+    ) -> list[list[Any]]:
+        """Klines as Binance sends them (open time, OHLCV as text, close time, ...), for bulk history."""
         params = {
             "symbol": symbol,
             "interval": timeframe.binance_interval,
@@ -193,9 +210,8 @@ class FuturesClient:
             "endTime": end_ms,
             "limit": limit,
         }
-        rows = await self._get("/fapi/v1/klines", params, weight=klines_weight(limit))
-        out = [Candle.from_rest_kline(symbol, timeframe, r, now_ms) for r in rows]
-        return [c for c in out if start_ms <= c.open_time <= end_ms]
+        rows: list[list[Any]] = await self._get("/fapi/v1/klines", params, weight=klines_weight(limit))
+        return rows
 
     async def klines(
         self, symbol: str, start_ms: int, end_ms: int, interval: str = "15m"

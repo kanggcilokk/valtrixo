@@ -865,11 +865,13 @@ export interface FuturesUniverse {
 export type ForecastHorizon = "1H" | "4H" | "24H" | "3D" | "7D";
 export type ForecastDirection = "BULLISH" | "BEARISH" | "NEUTRAL";
 
-/** Without a proven edge (`edge: false`) only the range means anything and `direction` is null. */
+/** `validated`: the range comes from a trained model that beat the baseline on unseen data. `edge`: its direction
+ *  was proven too; without it `direction` is null and only the range means anything. */
 export interface HorizonForecast {
   horizon: ForecastHorizon;
   model: string;
   version: string;
+  validated: boolean;
   edge: boolean;
   direction: ForecastDirection | null;
   reference_at: string;
@@ -885,6 +887,62 @@ export interface HorizonForecast {
   lower_pct: number;
   upper_pct: number;
   uncertainty: "low" | "normal" | "high";
+  reasons: ForecastEvidence[];
+}
+
+export interface ForecastEvidence {
+  lean: "up" | "down";
+  text: string;
+}
+
+/** Trained models: switched on or not, how many are in charge of a horizon, and the last or running training. */
+export interface ModelsStatus {
+  enabled: boolean;
+  active: number;
+  error: string | null;
+  training: {
+    state: "running" | "done" | "failed" | "interrupted";
+    stage: string | null;
+    started_at: string | null;
+    updated_at: string | null;
+    finished_at: string | null;
+    error: string | null;
+  } | null;
+}
+
+/** Out-of-sample results of a trained model. Shares are 0 to 1, the rest is in percent. */
+export interface ModelValidation {
+  passed: boolean;
+  direction_passed: boolean;
+  reasons: string[];
+  direction_reasons: string[];
+  forecasts: number;
+  times: number;
+  test_from: number;
+  test_to: number;
+  skill_pct: number;
+  skill_low_pct: number;
+  coverage: number;
+  base_coverage: number;
+  median_skill_pct: number;
+  median_skill_low_pct: number;
+  claims: number;
+  claim_times: number;
+  direction_accuracy: number | null;
+  always_one_way: number | null;
+}
+
+export interface ForecastModelRow {
+  key: string;
+  version: string;
+  market: "spot" | "futures";
+  horizon: ForecastHorizon;
+  status: "baseline" | "candidate" | "active" | "retired";
+  params: Record<string, unknown>;
+  data_from: string | null;
+  data_to: string | null;
+  validation: ModelValidation | null;
+  created_at: string;
 }
 
 export interface ForecastList {
@@ -892,6 +950,7 @@ export interface ForecastList {
   as_of: string;
   status: {
     enabled: boolean;
+    models: ModelsStatus;
     last_error: string | null;
     reference_at: string | null;
     waiting: number;
@@ -919,7 +978,7 @@ export interface ForecastDetail {
   market: "spot" | "futures";
   regime: string | null;
   forecasts: HorizonForecast[];
-  evidence: { lean: "up" | "down"; text: string }[];
+  evidence: ForecastEvidence[];
   history_horizon: ForecastHorizon;
   history: PastForecast[];
 }

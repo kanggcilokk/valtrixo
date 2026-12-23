@@ -48,7 +48,7 @@ rollback steps. Production migrations run only through `deploy/vps/migrate.sh`, 
 | 1 | Spot portfolio: BUY, SELL, DEPOSIT, WITHDRAW, weighted average cost, USDT balance, BNB fee converted at the trade's time with manual correction, audit history | 3 new tables | numbers match Binance for real transactions |
 | 2 | Separate futures data: universe, candles, funding, basis, open interest; short strategies on futures candles | 2 new tables | futures reachable from the VPS, gap checks pass |
 | 3a | Forecast baselines and their evaluation | 2 new tables | baseline forecasts recorded and scored for a week |
-| 3b | LightGBM quantile models with calibrated ranges; the chart shows the model forecast | none | per horizon, skill above the baseline on at least 300 out-of-sample forecasts |
+| 3b | LightGBM quantile models with calibrated ranges; the chart shows the model forecast | none | per horizon, skill above the baseline on at least 300 out-of-sample forecasts (built stricter: see Step 3b) |
 | 4 | Decision engine and notifications | 3 new tables, new signal columns | costed backtest against the current strategies and buy-and-hold |
 | Paper | 14 days of paper trading: signals labelled PAPER on Telegram, engine logic frozen, report at the end | none | the owner reads the report and decides the fixes |
 | 5 | Dashboard (overview, portfolio, forecasts, performance) and the AI as explainer | none | checked on phone and laptop |
@@ -314,7 +314,30 @@ Database: migration `0009` adds two tables; nothing else changes. Rollback: `FOR
 Checked with unit tests (schedule, no look-ahead, ranges, scoring), integration tests against PostgreSQL (separate
 markets, late data, a coin leaving the universe, frozen rows, API) and 57 simulated hours of the real service on
 random price paths, where the random walk's range covered 76–80% and momentum scored worse than the random walk, as it
-should when there is no pattern. Not yet run on real prices.
+should when there is no pattern. Running on the VPS with real prices since 23 December 2026.
+
+## Step 3b: trained forecast models — complete
+
+| Delivered | Where |
+| --- | --- |
+| Inputs from closed candles with one function for training and live use; a live row equals the training row, later candles cannot change it | `forecast/features.py` |
+| LightGBM quantile models on volatility-scaled returns, conformal calibration, purged walk-forward, separate tests for the forecast and for the direction | `forecast/model.py` |
+| Three years of history with the most liquid coins of each month, delisted ones included; cached, rate-limited, resumable | `forecast/history.py` |
+| Weekly training as a separate low-priority process; the newest verdict decides, a bad live record overrules it | `forecast/train.py`, `forecast/store.py`, `deploy/vps/valtrixo-train.*` |
+| The worker issues model forecasts next to the baselines; missing inputs, a damaged file or an old model leave the baseline in charge | `forecast/service.py` |
+| Forecast range drawn on the coin chart; "model teruji" or "patokan" per range; results and reasons per model on Riset › Performa | `apps/web/src/app/analysis`, `app/forecast`, `app/performance` |
+| Daily backups leave out `futures_candles`, which are downloaded again | `deploy/vps/backup.sh` |
+
+Database: no change. New packages: `lightgbm`, `scipy`, and `libgomp1` on the server. Switch:
+`FORECAST_MODEL_ENABLED`, off by default. Rollback: docs/FORECASTS.md.
+
+Deviations from the design: moving averages instead of EMAs in the model's inputs (exact match between training and
+live), no basis or open interest (too little history), a stricter gate, and direction judged apart from the range.
+
+Checked with unit and integration tests (look-ahead, parity, noise that must not pass, planted patterns that must,
+downloads, registry, API), on real hourly prices of ten Spot coins (results in FORECASTS.md: a better range at 1H and
+4H, no direction anywhere), and with a full-size rehearsal of the training command against a stand-in for Binance
+(150 Spot and 155 futures pairs, 30 and 25 of them delisted). Not yet run against the real Binance archive.
 
 ## Later: one app with Porto (not scheduled)
 

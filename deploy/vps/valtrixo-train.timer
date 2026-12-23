@@ -1,0 +1,11 @@
+# /etc/systemd/system/valtrixo-train.timer — every Sunday 19:00 UTC (Monday 02:00 WIB). A run that was missed
+# because the server was off is made up for at the next start.
+[Unit]
+Description=Weekly Valtrixo forecast model training
+
+[Timer]
+OnCalendar=Sun *-*-* 19:00:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

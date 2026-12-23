@@ -31,6 +31,59 @@ async def models(session: AsyncSession) -> list[ForecastModel]:
     return list((await session.execute(q)).scalars())
 
 
+async def add_trained_model(session: AsyncSession, row: dict[str, Any]) -> int:
+    """Register a newly trained model and retire the earlier ones of the same key, market and horizon."""
+    await session.execute(
+        update(ForecastModel)
+        .where(
+            ForecastModel.key == row["key"],
+            ForecastModel.market == row["market"],
+            ForecastModel.horizon == row["horizon"],
+            ForecastModel.status.in_(("active", "candidate")),
+        )
+        .values(status="retired")
+    )
+    added = await session.execute(pg_insert(ForecastModel).values(row).returning(ForecastModel.id))
+    return int(added.scalar_one())
+
+
+async def trained_models(session: AsyncSession, key: str, since: datetime) -> list[ForecastModel]:
+    """Models in use (active, or candidate for comparison) that were trained after ``since``."""
+    q = select(ForecastModel).where(
+        ForecastModel.key == key,
+        ForecastModel.status.in_(("active", "candidate")),
+        ForecastModel.created_at >= since,
+    )
+    return list((await session.execute(q)).scalars())
+
+
+@dataclass(frozen=True, slots=True)
+class LiveRecord:
+    """How issued forecasts of one kind of model did against the random walk on the same coins and times."""
+
+    times: int
+    skill_pct: float
+    directional_times: int
+    direction_accuracy: float | None
+    always_one_way: float | None
+
+
+async def live_record(
+    session: AsyncSession, market: str, horizon: str, key: str, since: datetime
+) -> LiveRecord | None:
+    for r in await performance(session, market, since, False):
+        if r["horizon"] == horizon and r["model"] == key and r["scored"] and r["base_pinball"]:
+            accuracy, one_way = r["direction_accuracy"], r["always_one_way"]
+            return LiveRecord(
+                int(r["times"]),
+                (1 - float(r["pinball"]) / float(r["base_pinball"])) * 100,
+                int(r["directional_times"]),
+                float(accuracy) if accuracy is not None else None,
+                float(one_way) if one_way is not None else None,
+            )
+    return None
+
+
 async def insert_forecasts(session: AsyncSession, rows: list[dict[str, Any]]) -> int:
     """Store new forecasts. A forecast that exists for the same model, symbol and time is kept as it is."""
     if not rows:
@@ -112,43 +165,55 @@ async def save_outcome(session: AsyncSession, forecast_id: int, values: dict[str
 
 
 async def latest(session: AsyncSession, market: str, symbol: str | None = None) -> list[RowMapping]:
-    """The newest forecast per symbol and horizon from the model in charge of that horizon: the active model
-    when there is one, otherwise the random walk. Only forecasts from the last eight days are looked at."""
+    """The newest forecast per symbol and horizon. Where the horizon has an active model, its forecast is the
+    one; a coin it could not forecast in that round falls back to the random walk's. ``edge`` is about the
+    direction: whether the model's direction was proven out of sample. ``validated`` is about the range. Only
+    forecasts from the last eight days are looked at."""
     q = text(
         """
-        WITH lead AS (
-          SELECT DISTINCT ON (horizon) id, key, version, horizon, status
-          FROM forecast_models
-          WHERE market = :market AND (status = 'active' OR key = 'random_walk')
-          ORDER BY horizon, (status = 'active') DESC, id DESC
-        )
-        SELECT DISTINCT ON (f.symbol, lead.horizon)
-          f.symbol, lead.horizon, lead.key AS model, lead.version, (lead.status = 'active') AS edge,
+        SELECT DISTINCT ON (f.symbol, m.horizon)
+          f.symbol, m.horizon, m.key AS model, m.version, (m.status = 'active') AS validated,
+          (m.status = 'active' AND coalesce((m.validation->>'direction_passed')::boolean, false)) AS edge,
           f.id, f.reference_at, f.target_at, f.valid_until, f.issued_at, f.reference_price,
           f.q10, f.q50, f.q90, f.direction, f.uncertainty, f.regime, f.evidence
-        FROM lead JOIN forecasts f ON f.model_id = lead.id
-        WHERE f.reference_at > now() - interval '8 days'
+        FROM forecast_models m JOIN forecasts f ON f.model_id = m.id
+        WHERE m.market = :market AND (m.status = 'active' OR m.key = 'random_walk')
+          AND f.reference_at > now() - interval '8 days'
           AND (CAST(:symbol AS text) IS NULL OR f.symbol = :symbol)
-        ORDER BY f.symbol, lead.horizon, f.reference_at DESC
+        ORDER BY f.symbol, m.horizon, f.reference_at DESC, (m.status = 'active') DESC
         """
     )
     return list((await session.execute(q, {"market": market, "symbol": symbol})).mappings())
 
 
+async def market_facts(session: AsyncSession, market: str, symbol: str) -> RowMapping | None:
+    """The newest description of the market (regime and facts), which is stored with the random walk."""
+    q = text(
+        """
+        SELECT f.regime, f.evidence, f.reference_at
+        FROM forecasts f JOIN forecast_models m ON m.id = f.model_id
+        WHERE m.market = :market AND m.key = 'random_walk' AND f.symbol = :symbol
+          AND f.reference_at > now() - interval '8 days'
+        ORDER BY f.reference_at DESC LIMIT 1
+        """
+    )
+    return (await session.execute(q, {"market": market, "symbol": symbol})).mappings().first()
+
+
 async def history(
     session: AsyncSession, market: str, symbol: str, horizon: str, limit: int
 ) -> list[RowMapping]:
-    """Finished forecasts of the model in charge, newest first."""
+    """Finished forecasts of the kind of model in charge of the horizon now, newest first. Earlier versions of
+    it are included: they were issued by the same procedure, trained a few weeks earlier."""
     q = text(
         """
         SELECT f.reference_at, f.target_at, f.reference_price, f.q10, f.q50, f.q90, f.direction, f.status,
                f.actual_price, f.actual_return, f.in_range, f.direction_correct
-        FROM forecasts f
-        WHERE f.symbol = :symbol AND f.status <> 'open' AND f.model_id = (
-          SELECT id FROM forecast_models
-          WHERE market = :market AND horizon = :horizon AND (status = 'active' OR key = 'random_walk')
-          ORDER BY (status = 'active') DESC, id DESC LIMIT 1
-        )
+        FROM forecasts f JOIN forecast_models m ON m.id = f.model_id
+        WHERE f.symbol = :symbol AND f.status <> 'open' AND m.market = :market AND m.horizon = :horizon
+          AND m.key = coalesce((SELECT key FROM forecast_models
+                                WHERE market = :market AND horizon = :horizon AND status = 'active'),
+                               'random_walk')
         ORDER BY f.reference_at DESC LIMIT :limit
         """
     )
@@ -159,12 +224,14 @@ async def history(
 async def performance(
     session: AsyncSession, market: str, since: datetime | None, by_regime: bool
 ) -> list[RowMapping]:
-    """Measured results per horizon and model, from scored forecasts only. ``base_pinball`` is the random
+    """Measured results per horizon and kind of model, from scored forecasts only. A trained model is replaced
+    every week by a newer version of itself; its versions count as one record. ``base_pinball`` is the random
     walk's loss on exactly the same symbols and times, so the skill compares like with like."""
     regime = "coalesce(f.regime, 'unknown')" if by_regime else "CAST(NULL AS text)"
     q = text(
         f"""
-        SELECT m.horizon, m.key AS model, m.version, m.status, {regime} AS regime,
+        SELECT r.*, newest.version, newest.status FROM (
+        SELECT m.horizon, m.key AS model, max(m.id) AS newest_id, {regime} AS regime,
           count(*) FILTER (WHERE f.status = 'scored') AS scored,
           count(DISTINCT f.reference_at) FILTER (WHERE f.status = 'scored') AS times,
           count(*) FILTER (WHERE f.status = 'open') AS open,
@@ -187,7 +254,8 @@ async def performance(
         ) ON b.symbol = f.symbol AND b.reference_at = f.reference_at AND b.status = 'scored'
              AND bm.market = m.market AND bm.horizon = m.horizon
         WHERE m.market = :market AND (CAST(:since AS timestamptz) IS NULL OR f.reference_at >= :since)
-        GROUP BY 1, 2, 3, 4, 5
+        GROUP BY 1, 2, 4
+        ) r JOIN forecast_models newest ON newest.id = r.newest_id
         """  # noqa: S608 - the only interpolated text is one of two constants above
     )
     return list((await session.execute(q, {"market": market, "since": since})).mappings())

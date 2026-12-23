@@ -8,8 +8,18 @@ import { CandleChart, toBar, type ChartBar } from "@/components/CandleChart";
 import { useLiveData } from "@/components/LiveData";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorNote, Loading } from "@/components/States";
+import { HORIZON_LABEL, cone, halfWidth, signedPct } from "@/lib/forecast";
 import { bps, compactNumber, decimalsOf, direction, percent, price, utcTime } from "@/lib/format";
-import { type Asset, type CandleRow, type Candles, type FormingCandle, type MarketStreamMessage, type Timeframe } from "@/lib/types";
+import {
+  type Asset,
+  type CandleRow,
+  type Candles,
+  type ForecastDetail,
+  type FormingCandle,
+  type HorizonForecast,
+  type MarketStreamMessage,
+  type Timeframe,
+} from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 import { useMarketStream } from "@/lib/useMarketStream";
 
@@ -17,6 +27,44 @@ interface LiveState {
   key: string;
   closed: Map<number, CandleRow>;
   forming: FormingCandle | null;
+}
+
+const TF_SECONDS: Record<string, number> = { "1m": 60, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14_400, "1d": 86_400, "1w": 604_800 };
+const DIRECTION = { BULLISH: "naik", BEARISH: "turun", NEUTRAL: "netral" } as const;
+
+function ForecastPanel({ symbol, forecasts, shown, onShow }: { symbol: string; forecasts: HorizonForecast[]; shown: boolean; onShow: (v: boolean) => void }) {
+  const edge = forecasts.some((f) => f.edge && f.direction);
+  return (
+    <div className="border-t border-rule pt-4">
+      <h2 className="heading pb-2">Forecast</h2>
+      <dl className="space-y-2">
+        {forecasts.map((f) => (
+          <div key={f.horizon} className={`flex justify-between gap-3 ${f.expired ? "opacity-60" : ""}`}>
+            <dt className="text-muted">{HORIZON_LABEL[f.horizon]}</dt>
+            <dd className="num text-right">
+              {halfWidth(f.lower_pct, f.upper_pct)}
+              <span className="block text-xs text-faint">{f.expired ? "kedaluwarsa" : `${price(f.lower_price)} – ${price(f.upper_price)}`}</span>
+              {f.edge && f.direction ? (
+                <span className="block text-xs">
+                  {DIRECTION[f.direction]} {signedPct(f.expected_pct)}
+                </span>
+              ) : null}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <label className="mt-3 flex items-center gap-2">
+        <input type="checkbox" checked={shown} onChange={(e) => onShow(e.target.checked)} />
+        <span>Gambar di chart</span>
+      </label>
+      <p className="mt-3 text-xs text-faint">
+        Harga diperkirakan tetap di dalam rentang sekitar 8 dari 10 kali.{edge ? "" : " Arah belum terbukti, jadi tidak ditampilkan."}{" "}
+        <Link href={`/forecast?symbol=${symbol}`} className="underline underline-offset-4 hover:text-paper">
+          Detail
+        </Link>
+      </p>
+    </div>
+  );
 }
 
 const FRESH: Record<string, string> = { ok: "terbaru", stale: "telat", missing: "hilang", incomplete: "tidak lengkap" };
@@ -70,6 +118,11 @@ export function AnalysisView() {
     return sorted;
   }, [restData, live, key]);
 
+  const [showCone, setShowCone] = useState(true);
+  const forecast = useApi<ForecastDetail>(`forecasts/${symbol}?market=spot&limit=1`, 60_000);
+  const ranges = useMemo(() => (forecast.data?.symbol === symbol ? forecast.data.forecasts : []), [forecast.data, symbol]);
+  const ahead = useMemo(() => (showCone ? cone(ranges, TF_SECONDS[tf] ?? 3600) : []), [ranges, showCone, tf]);
+
   const asset = assets.data?.find((a) => a.symbol === symbol);
   const ticker = tickers.data?.tickers.find((t) => t.symbol === symbol);
   const precision = decimalsOf(asset?.tick_size, 2);
@@ -118,10 +171,10 @@ export function AnalysisView() {
       {rest.error && !restData ? <ErrorNote message={rest.error} /> : null}
 
       <div className="grid gap-8 xl:grid-cols-[1fr_17rem]">
-        <div className="min-w-0 border border-rule">
+        <div className="min-w-0 self-start border border-rule">
           {restData || bars.length ? (
             bars.length ? (
-              <CandleChart bars={bars} precision={precision} resetKey={`${key}|${restData ? 1 : 0}`} />
+              <CandleChart bars={bars} precision={precision} resetKey={`${key}|${restData ? 1 : 0}`} cone={ahead} />
             ) : (
               <p className="p-6 text-muted">Belum ada candle {tf} yang tersimpan untuk {symbol}.</p>
             )
@@ -159,6 +212,8 @@ export function AnalysisView() {
               <dd className="num">{bps(ticker?.spread_bps)}</dd>
             </div>
           </dl>
+
+          {ranges.length ? <ForecastPanel symbol={symbol} forecasts={ranges} shown={showCone} onShow={setShowCone} /> : null}
 
           <div className="border-t border-rule pt-4">
             <h2 className="heading pb-2">Data {tf}</h2>

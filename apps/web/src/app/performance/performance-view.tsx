@@ -5,8 +5,9 @@ import { Fragment, useState } from "react";
 import { MarketSwitch, type Market } from "@/components/MarketSwitch";
 import { PageHeader } from "@/components/PageHeader";
 import { Empty, ErrorNote, Loading } from "@/components/States";
-import { HORIZONS, HORIZON_LABEL, MODEL_LABEL, REGIME_LABEL, signedPct } from "@/lib/forecast";
-import type { ForecastPerformance, ForecastPerformanceRow } from "@/lib/types";
+import { HORIZONS, HORIZON_LABEL, MODEL_LABEL, REASON_TEXT, REGIME_LABEL, signedPct } from "@/lib/forecast";
+import { when } from "@/lib/format";
+import type { ForecastModelRow, ForecastPerformance, ForecastPerformanceRow, ModelsStatus } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 
 const PERIODS = [
@@ -25,7 +26,11 @@ function Row({ r, min, target, regime }: { r: ForecastPerformanceRow; min: numbe
   const baseline = r.model === "random_walk";
   return (
     <tr>
-      <td className="whitespace-nowrap">{MODEL_LABEL[r.model] ?? r.model}</td>
+      <td className="whitespace-nowrap">
+        {MODEL_LABEL[r.model] ?? r.model}
+        {r.status === "candidate" ? <span className="ml-2 text-xs text-faint">diuji, belum dipakai</span> : null}
+        {r.status === "active" ? <span className="ml-2 text-xs text-muted">dipakai</span> : null}
+      </td>
       {regime ? <td className="whitespace-nowrap text-muted">{r.regime ? (REGIME_LABEL[r.regime] ?? r.regime) : "—"}</td> : null}
       <td className="r num">{r.scored.toLocaleString("en-US")}</td>
       <td className={`r num ${r.enough ? "" : "text-brass"}`}>{r.times}</td>
@@ -61,6 +66,123 @@ function Row({ r, min, target, regime }: { r: ForecastPerformanceRow; min: numbe
         </td>
       )}
     </tr>
+  );
+}
+
+const share = (v: number | null) => (v == null ? "—" : `${(v * 100).toFixed(1)}%`);
+const day = (iso: string | number | null) =>
+  iso == null ? "—" : new Date(iso).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
+const why = (codes: string[]) => codes.map((c) => REASON_TEXT[c] ?? c).join("; ");
+
+function TrainingLine({ status }: { status: ModelsStatus }) {
+  const t = status.training;
+  if (!status.enabled) {
+    return (
+      <p className="text-muted">
+        Model belum dinyalakan. Set <code>FORECAST_MODEL_ENABLED=true</code> di <code>.env</code> backend, restart worker, lalu jalankan training pertama.
+      </p>
+    );
+  }
+  if (!t) return <p className="text-muted">Belum pernah training. Jadwalnya tiap minggu, atau jalankan sendiri di VPS.</p>;
+  if (t.state === "running") {
+    return (
+      <p>
+        Training sedang berjalan: <span className="num">{t.stage}</span>
+        {t.started_at ? <span className="text-muted"> (mulai {when(t.started_at)})</span> : null}
+      </p>
+    );
+  }
+  if (t.state === "done") return <p className="text-muted">Training terakhir selesai {t.finished_at ? when(t.finished_at) : ""}.</p>;
+  return (
+    <p className="text-brass">
+      {t.state === "interrupted" ? `Training terakhir terputus di: ${t.stage}.` : `Training terakhir gagal: ${t.error}`} Model sebelumnya tetap dipakai
+      sampai umurnya 30 hari.
+    </p>
+  );
+}
+
+/** What each trained model scored on data it had not seen, and why it is or is not used. */
+function ModelCheck({ market }: { market: Market }) {
+  const status = useApi<ModelsStatus>("forecasts/training", 15_000);
+  const models = useApi<ForecastModelRow[]>("forecasts/models?current=true", 120_000);
+  const rows = HORIZONS.flatMap((h) => {
+    const m = models.data?.find((x) => x.market === market && x.horizon === h && x.validation);
+    return m?.validation ? [{ m, v: m.validation }] : [];
+  });
+  const blind = rows.some(({ m }) => m.params.delisted_known === false);
+  return (
+    <section aria-labelledby="model-check" className="mt-12 border-t border-rule pt-6">
+      <h2 id="model-check" className="heading pb-2">
+        Uji model sebelum dipakai
+      </h2>
+      {status.error ? <ErrorNote message={status.error} /> : null}
+      {models.error ? <ErrorNote message={models.error} /> : null}
+      {status.data ? <TrainingLine status={status.data} /> : null}
+      {rows.length ? (
+        <>
+          <div className="overflow-x-auto">
+            <table className="grid-table mt-4">
+              <thead>
+                <tr>
+                  <th>Horizon</th>
+                  <th>Hasil</th>
+                  <th className="r" title="Pinball loss dibanding random walk; di dalam kurung batas bawah 95%">
+                    Lebih baik dari patokan
+                  </th>
+                  <th className="r">Masuk rentang</th>
+                  <th>Arah</th>
+                  <th className="r">Diuji pada</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map(({ m, v }) => (
+                  <tr key={m.horizon} className="align-top">
+                    <td className="whitespace-nowrap">{HORIZON_LABEL[m.horizon]}</td>
+                    <td className="min-w-44">
+                      {v.passed ? <span className="text-up">dipakai</span> : <span className="text-brass">tidak dipakai</span>}
+                      {v.reasons.length ? <span className="block text-xs text-muted">{why(v.reasons)}</span> : null}
+                    </td>
+                    <td className="r num whitespace-nowrap">
+                      {signedPct(v.skill_pct)}
+                      <span className="block text-xs text-faint">paling buruk {signedPct(v.skill_low_pct)}</span>
+                    </td>
+                    <td className="r num whitespace-nowrap">
+                      {share(v.coverage)}
+                      <span className="block text-xs text-faint">patokan {share(v.base_coverage)}</span>
+                    </td>
+                    <td className="min-w-52">
+                      {v.direction_passed ? <span className="text-up">terbukti</span> : <span className="text-muted">belum terbukti</span>}
+                      {v.claims ? (
+                        <span className="num block text-xs text-faint">
+                          benar {share(v.direction_accuracy)}, menebak satu arah terus {share(v.always_one_way)}
+                        </span>
+                      ) : null}
+                      {v.direction_reasons.length ? <span className="block text-xs text-muted">{why(v.direction_reasons)}</span> : null}
+                    </td>
+                    <td className="r num whitespace-nowrap">
+                      {v.forecasts.toLocaleString("en-US")} forecast
+                      <span className="block text-xs text-faint">
+                        {day(v.test_from)} – {day(v.test_to)}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-3 max-w-4xl text-xs text-faint">
+            Model dilatih {day(rows[0].m.created_at)} dari {String(rows[0].m.params.coins ?? "—")} koin, termasuk {String(rows[0].m.params.delisted_coins ?? 0)}{" "}
+            yang sudah delisting. Hasil uji berasal dari periode yang tidak dipakai untuk melatih model. &quot;Paling buruk&quot; adalah batas bawah 95%;
+            kalau di bawah 0, keunggulannya bisa jadi kebetulan. Ini hasil uji di masa lalu, bukan jaminan ke depan.
+          </p>
+          {blind ? (
+            <p className="mt-2 max-w-4xl text-xs text-brass">
+              Daftar koin yang sudah delisting tidak bisa diambil saat training, jadi hasil uji ini bisa terlalu bagus.
+            </p>
+          ) : null}
+        </>
+      ) : null}
+    </section>
   );
 }
 
@@ -150,7 +272,7 @@ export function PerformanceView() {
         </div>
       ) : null}
 
-      <dl className="mt-8 grid max-w-4xl gap-x-10 gap-y-4 border-t border-rule pt-5 sm:grid-cols-2">
+      <dl className="mt-8 grid max-w-4xl gap-x-10 gap-y-4 pt-1 sm:grid-cols-2">
         {(
           [
             ["Waktu berbeda", "Koin-koin bergerak bareng di jam yang sama, jadi 50 koin di satu jam bukan 50 bukti. Persentase baru muncul setelah 30 waktu."],
@@ -168,6 +290,8 @@ export function PerformanceView() {
       <p className="mt-5 text-xs text-faint">
         Ini hasil prediksi harga saja. Hasil sinyal dan trade diukur terpisah di Trading › Sinyal dan Jurnal.
       </p>
+
+      <ModelCheck market={market} />
     </div>
   );
 }

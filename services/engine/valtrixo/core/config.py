@@ -121,6 +121,11 @@ class Settings(BaseSettings):
     binance_archive_base_url: str = Field(
         default="https://data.binance.vision", alias="BINANCE_ARCHIVE_BASE_URL"
     )
+    # The archive's bucket, which lists its contents (names of delisted pairs come from here).
+    binance_archive_listing_url: str = Field(
+        default="https://s3-ap-northeast-1.amazonaws.com/data.binance.vision",
+        alias="BINANCE_ARCHIVE_LISTING_URL",
+    )
     data_dir: str = Field(default="data", alias="VALTRIXO_DATA_DIR")
 
     # --- AI analyst (the user's own OpenAI / Anthropic keys) -----------------------------------
@@ -171,6 +176,10 @@ class Settings(BaseSettings):
 
     # --- forecasts: 1H to 7D return ranges, issued and scored by the worker. Off until switched on --------
     forecast_enabled: bool = Field(default=False, alias="FORECAST_ENABLED")
+    # Trained models on top of the baselines: weekly training (deploy/vps/valtrixo-train.timer) and use by
+    # the worker. Off until switched on.
+    forecast_model_enabled: bool = Field(default=False, alias="FORECAST_MODEL_ENABLED")
+    forecast_train_days: int = Field(default=1095, ge=800, le=2200, alias="FORECAST_TRAIN_DAYS")
 
     # --- market data -------------------------------------------------------------------------
     timeframes: Annotated[list[Timeframe], NoDecode] = Field(

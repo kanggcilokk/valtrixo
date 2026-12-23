@@ -85,7 +85,8 @@ For a public repository, skip the key and clone with `git clone https://github.c
   ticket secret, `AI_KEY_ENCRYPTION_SECRET`, dashboard password), mode 600; history is cached in
   `/var/lib/valtrixo/data`;
 - installs the Python packages, runs the database migrations, installs and builds the dashboard;
-- installs and starts `valtrixo-api`, `valtrixo-worker` and `valtrixo-web` (systemd), writes the Caddy config
+- installs and starts `valtrixo-api`, `valtrixo-worker` and `valtrixo-web` (systemd) and the weekly
+  `valtrixo-train.timer`, writes the Caddy config
   for your domain (HTTPS certificate obtained and renewed automatically), and a daily backup job;
 - checks that the API and dashboard answer, that Binance and data.binance.vision are reachable from the
   server, and that your domain points at it.
@@ -191,6 +192,7 @@ started by hand there with the generated settings and answered correctly.
 | Live signals | Dashboard → Riset › Strategi → *Dipantau live*: tick a strategy (it starts with the next closed 15m candle). The top of Trading › Sinyal shows the last processed candle and any error; the worker log has `signals.processed` and `signals.process_failed`. |
 | Futures data and signals | Need the server to reach `fapi.binance.com` (the installer checks it). The worker keeps its own futures universe, candles and metrics while the scanner runs; Pasar › Scanner › Futures shows them, any error and the backfill progress (about a minute for the universe, a few minutes for the history). Choose *Futures* for a strategy under Riset › Strategi; the leverage cap and futures fees are under Pengaturan › Modal & risiko. `FUTURES_ENABLED=false` in the backend `.env` (then `systemctl restart valtrixo-worker`) switches futures data off; futures signals then wait. |
 | Forecasts | Off by default. Set `FORECAST_ENABLED=true` in `/opt/valtrixo/services/engine/.env`, then `systemctl restart valtrixo-worker valtrixo-api`. The first round appears a few minutes after the next full hour under Pasar › Forecast; results under Riset › Performa. About 2 GB a year. |
+| Trained forecast models | Off by default. Needs forecasts on. Set `FORECAST_MODEL_ENABLED=true` in the same file, `systemctl restart valtrixo-worker valtrixo-api`, then start the first training with `systemctl start --no-block valtrixo-train`. Follow it on Riset › Performa or with `journalctl -u valtrixo-train -f`. After that it runs every Sunday 19:00 UTC. The server needs `data.binance.vision` and `s3-ap-northeast-1.amazonaws.com` for delisted coins (docs/FORECASTS.md). |
 | Telegram alerts | Dashboard → Pengaturan › Telegram: paste the token from @BotFather, send your bot a message, press *Cari chat saya*, then *Kirim pesan tes*. The server must be able to reach `api.telegram.org` (outbound HTTPS). |
 | Live data check | From the server: `cd services/engine && VALTRIXO_LIVE_TESTS=1 .venv/bin/pytest tests/live -v` (needs `pip install -e ".[dev]"`). |
 

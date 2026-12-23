@@ -11,8 +11,8 @@
 # before changing anything; review them and apply them with deploy/vps/migrate.sh (backup, then confirmation).
 #
 # Installs: PostgreSQL, Python 3.12, Node.js 22, Caddy (automatic HTTPS), three systemd services
-# (valtrixo-api, valtrixo-worker, valtrixo-web), a daily database backup. Nothing else is exposed: the API and
-# dashboard listen on 127.0.0.1 and Caddy serves them on ports 80/443.
+# (valtrixo-api, valtrixo-worker, valtrixo-web), a weekly timer (valtrixo-train) and a daily database backup.
+# Nothing else is exposed: the API and dashboard listen on 127.0.0.1 and Caddy serves them on ports 80/443.
 set -euo pipefail
 
 APP_DIR=/opt/valtrixo
@@ -134,7 +134,8 @@ install_packages() {
 	export DEBIAN_FRONTEND=noninteractive
 	log "System packages"
 	apt-get update -q
-	apt-get install -y -q ca-certificates curl gnupg git rsync openssl postgresql \
+	# libgomp1: OpenMP, which LightGBM (forecast models) needs
+	apt-get install -y -q ca-certificates curl gnupg git rsync openssl postgresql libgomp1 \
 		debian-keyring debian-archive-keyring apt-transport-https >/dev/null
 	ok "postgresql $(psql --version | awk '{print $3}')"
 
@@ -286,10 +287,13 @@ if [ $SKIP_SERVICES -eq 0 ]; then
 	for unit in "$APP_DIR"/deploy/vps/valtrixo-*.service; do
 		sed "s|/usr/bin/node |$NODE |" "$unit" >"/etc/systemd/system/$(basename "$unit")"
 	done
+	install -m 644 "$APP_DIR"/deploy/vps/valtrixo-*.timer /etc/systemd/system/
 	systemctl daemon-reload
 	systemctl enable valtrixo-api valtrixo-worker valtrixo-web >/dev/null 2>&1
+	systemctl enable --now valtrixo-train.timer >/dev/null 2>&1
 	systemctl restart valtrixo-api valtrixo-worker valtrixo-web
 	ok "valtrixo-api, valtrixo-worker, valtrixo-web running"
+	ok "forecast model training scheduled for Sundays 19:00 UTC (does nothing unless FORECAST_MODEL_ENABLED=true)"
 
 	sed "s/app\.example\.com/$DOMAIN/" "$APP_DIR/deploy/vps/Caddyfile" >/etc/caddy/Caddyfile
 	caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || die "Caddyfile is invalid"

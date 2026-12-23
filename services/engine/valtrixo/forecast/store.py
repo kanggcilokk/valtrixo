@@ -1,0 +1,65 @@
+"""Model files and the training status file. The registry row in the database holds a model file's name and
+fingerprint; a file that is missing or was changed is refused.
+
+LightGBM is imported only when a model is saved or loaded, so the worker and the API run without it."""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import json
+import re
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from valtrixo.forecast.model import QuantileModel
+
+
+class ModelFileError(RuntimeError):
+    pass
+
+
+class ModelStore:
+    def __init__(self, data_dir: str | Path) -> None:
+        self.root = Path(data_dir) / "forecast" / "models"
+
+    def save(self, name: str, model: QuantileModel, extra: dict[str, Any]) -> dict[str, str]:
+        """Write the model; returns what the registry needs to find and check it."""
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", name):
+            raise ValueError(f"bad model name {name!r}")
+        body = gzip.compress(json.dumps(model.dump() | extra).encode(), mtime=0)
+        self.root.mkdir(parents=True, exist_ok=True)
+        path = self.root / f"{name}.json.gz"
+        tmp = path.with_suffix(".part")
+        tmp.write_bytes(body)
+        tmp.replace(path)
+        return {"file": path.name, "sha256": hashlib.sha256(body).hexdigest()}
+
+    def load(self, file: str, sha256: str) -> tuple[QuantileModel, dict[str, Any]]:
+        try:
+            from valtrixo.forecast.model import QuantileModel
+        except (ImportError, OSError) as exc:  # OSError: the OpenMP library it needs is not installed
+            raise ModelFileError(f"LightGBM tidak bisa dimuat: {exc}") from exc
+        path = self.root / Path(file).name
+        try:
+            body = path.read_bytes()
+        except OSError as exc:
+            raise ModelFileError(f"file model {path.name} tidak ada") from exc
+        if hashlib.sha256(body).hexdigest() != sha256:
+            raise ModelFileError(f"file model {path.name} berubah sejak disimpan")
+        data = json.loads(gzip.decompress(body))
+        return QuantileModel.restore(data), data
+
+
+def status_path(data_dir: str | Path) -> Path:
+    return Path(data_dir) / "forecast" / "training.json"
+
+
+def read_status(data_dir: str | Path) -> dict[str, Any] | None:
+    """What the last or running training reported; None when there never was one."""
+    try:
+        data = json.loads(status_path(data_dir).read_text())
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
