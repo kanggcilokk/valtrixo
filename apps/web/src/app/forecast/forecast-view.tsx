@@ -4,6 +4,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 
 import { Button, Message, Search } from "@/components/Form";
+import { SideBar, SideRecord, SideWord } from "@/components/SideCall";
 import { Panel, Segments } from "@/components/ui";
 import { MarketSwitch, type Market } from "@/components/MarketSwitch";
 import { PageHeader } from "@/components/PageHeader";
@@ -14,7 +15,7 @@ import type { ForecastDetail, ForecastHorizon, ForecastList, HorizonForecast } f
 import { useApi } from "@/lib/useApi";
 
 /** The horizons a phone has room for in the list; a coin's own page has them all. */
-const ON_PHONE = new Set<string>(["4H", "24H", "7D"]);
+const ON_PHONE = new Set<string>(["1H", "4H", "24H"]);
 const UNCERTAINTY = {
   low: { text: "lebih tenang dari biasanya", tone: "text-muted" },
   normal: { text: "normal", tone: "text-muted" },
@@ -47,12 +48,30 @@ function RangeBar({ f, limit }: { f: HorizonForecast; limit: number }) {
 }
 
 function Edge({ f }: { f: HorizonForecast }) {
-  if (!f.edge || !f.direction) return <span className="text-faint">belum ada edge</span>;
-  const d = DIRECTION[f.direction];
+  const s = f.side;
+  const d = f.edge && f.direction ? DIRECTION[f.direction] : null;
   return (
-    <span className={d.tone}>
-      {d.text} {signedPct(f.expected_pct)}
-    </span>
+    <>
+      {d ? (
+        <span className={`block ${d.tone}`}>
+          {d.text} {signedPct(f.expected_pct)}
+        </span>
+      ) : null}
+      {s ? (
+        <span className="block min-w-36 space-y-1">
+          <span className="num font-medium">
+            <SideWord s={s} />
+          </span>
+          <SideBar s={s} />
+          <span className="num block text-xs text-faint">
+            <SideRecord s={s} />
+            <span className={`block ${s.proven ? "text-up" : ""}`}>{s.proven ? "terbukti" : "belum ada edge"}</span>
+          </span>
+        </span>
+      ) : d ? null : (
+        <span className="text-faint">belum ada edge</span>
+      )}
+    </>
   );
 }
 
@@ -63,7 +82,10 @@ function Detail({ symbol, market, onClose }: { symbol: string; market: Market; o
   const limit = Math.max(0.01, ...(d?.forecasts ?? []).flatMap((f) => [Math.abs(f.lower_pct), Math.abs(f.upper_pct)]));
   const scored = d?.history.filter((h) => h.in_range !== null) ?? [];
   const inside = scored.filter((h) => h.in_range).length;
-  const reasoned = d?.forecasts.filter((f) => f.reasons.length) ?? [];
+  const reasoned = (d?.forecasts ?? []).flatMap((f) => {
+    const reasons = f.reasons.length ? f.reasons : (f.side?.reasons ?? []);
+    return reasons.length ? [{ horizon: f.horizon, text: reasons.map((r) => r.text).join("; ") }] : [];
+  });
   const leans = { up: d?.evidence.filter((e) => e.lean === "up") ?? [], down: d?.evidence.filter((e) => e.lean === "down") ?? [] };
 
   return (
@@ -130,12 +152,12 @@ function Detail({ symbol, market, onClose }: { symbol: string; market: Market; o
 
       {reasoned.length ? (
         <div>
-          <h3 className="font-medium">Alasan model</h3>
+          <h3 className="font-medium">Yang mendorong tebakannya</h3>
           <dl className="mt-1 space-y-1">
             {reasoned.map((f) => (
               <div key={f.horizon} className="flex gap-3">
                 <dt className="w-16 shrink-0 text-muted">{HORIZON_LABEL[f.horizon]}</dt>
-                <dd>{f.reasons.map((r) => r.text).join("; ")}</dd>
+                <dd>{f.text}</dd>
               </div>
             ))}
           </dl>
@@ -233,13 +255,14 @@ export function ForecastView() {
   const st = data?.status;
   const rows = (data?.assets ?? []).filter((a) => a.symbol.includes(query.trim().toUpperCase()));
   const all = (data?.assets ?? []).flatMap((a) => a.forecasts);
-  const directed = HORIZONS.filter((h) => all.some((f) => f.horizon === h && f.edge)).map((h) => HORIZON_LABEL[h]);
+  const directed = HORIZONS.filter((h) => all.some((f) => f.horizon === h && (f.edge || f.side?.proven))).map((h) => HORIZON_LABEL[h]);
+  const guessed = all.some((f) => f.side);
   const validated = HORIZONS.filter((h) => all.some((f) => f.horizon === h && f.validated)).map((h) => HORIZON_LABEL[h]);
   const skipped = Object.entries(st?.skipped ?? {});
 
   return (
     <div className="space-y-5">
-      <PageHeader title="Forecast" lead="Rentang harga yang wajar untuk tiap koin. Bukan sinyal beli atau jual.">
+      <PageHeader title="Forecast" lead="Naik atau turun, dan rentang harga yang wajar untuk tiap koin. Bukan sinyal beli atau jual.">
         <MarketSwitch value={market} onChange={(m) => go({ market: m, symbol: null })} />
       </PageHeader>
 
@@ -254,7 +277,11 @@ export function ForecastView() {
       {st?.models.error ? <Message tone="warn">Model tidak dipakai, patokan yang tampil: {st.models.error}</Message> : null}
       {all.length ? (
         <Message tone={directed.length ? "ok" : "warn"}>
-          {directed.length ? `Arah hanya ditampilkan untuk ${listed(directed)}, yang sudah terbukti di data uji.` : "Arah naik atau turun belum terbukti, jadi tidak ditampilkan. Yang ada cuma rentangnya."}
+          {directed.length
+            ? `Arah ${listed(directed)} sudah terbukti di data uji. Horizon lain masih tebakan.`
+            : guessed
+              ? "Naik atau turun di sini masih tebakan: belum ada horizon yang terbukti di data uji."
+              : "Arah naik atau turun belum terbukti, jadi tidak ditampilkan. Yang ada cuma rentangnya."}
         </Message>
       ) : null}
 
@@ -287,6 +314,12 @@ export function ForecastView() {
           }
           help={
             <>
+              {guessed ? (
+                <p>
+                  Naik 56% artinya model melihat peluang 56% harga lebih tinggi saat waktunya habis. Berwarna hijau atau merah kalau horizon itu sudah terbukti di data uji,
+                  putih kalau masih tebakan.
+                </p>
+              ) : null}
               <p>
                 ±3.8% artinya harga diperkirakan tetap di antara 3.8% di bawah dan 3.8% di atas harga acuan, sekitar 8 dari 10 kali. Warna kuning berarti koin itu sedang lebih
                 liar dari biasanya. Klik koinnya untuk rincian.
@@ -336,15 +369,20 @@ export function ForecastView() {
                         const f = by.get(h);
                         const phone = ON_PHONE.has(h) ? "" : "desk";
                         if (!f) return <td key={h} className={`r text-faint ${phone}`}>—</td>;
-                        const tone = f.expired ? "text-faint" : f.uncertainty === "high" ? "text-brass" : "";
+                        const wild = !f.expired && f.uncertainty === "high" ? "text-brass" : "";
                         return (
-                          <td key={h} className={`r num whitespace-nowrap ${tone} ${phone}`} title={f.expired ? "kedaluwarsa" : UNCERTAINTY[f.uncertainty].text}>
+                          <td key={h} className={`r num whitespace-nowrap ${f.expired ? "opacity-60" : ""} ${phone}`} title={f.expired ? "kedaluwarsa" : UNCERTAINTY[f.uncertainty].text}>
                             {f.edge && f.direction ? (
                               <span className={`block text-xs ${DIRECTION[f.direction].tone}`}>
                                 {DIRECTION[f.direction].text} {signedPct(f.expected_pct)}
                               </span>
                             ) : null}
-                            {halfWidth(f.lower_pct, f.upper_pct)}
+                            {f.side ? (
+                              <span className="block max-sm:text-xs">
+                                <SideWord s={f.side} short />
+                              </span>
+                            ) : null}
+                            <span className={f.side ? `text-xs ${wild || "text-faint"}` : wild}>{halfWidth(f.lower_pct, f.upper_pct)}</span>
                           </td>
                         );
                       })}

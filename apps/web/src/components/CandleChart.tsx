@@ -55,7 +55,15 @@ const LEVEL_STYLE = {
   invalidation: { color: "#deb45c", lineStyle: LineStyle.Dotted },
 } as const;
 
+const EDGE = "#c9ccd1";
+const EDGE_WEAKER = "#7b828d";
 const NO_CONE: ConePoint[] = [];
+
+function edgeColor(lean: ConePoint["lean"], edge: "lower" | "upper"): string {
+  if (!lean) return EDGE;
+  if ((lean.side === "up") !== (edge === "upper")) return EDGE_WEAKER;
+  return `${lean.side === "up" ? UP : DOWN}${lean.proven ? "" : "b3"}`;
+}
 
 /** The most recent candles and the forecast ahead of them fill the view; older ones are a scroll away. */
 function showNewest(chart: IChartApi | null, bars: number, ahead: number) {
@@ -64,7 +72,7 @@ function showNewest(chart: IChartApi | null, bars: number, ahead: number) {
 }
 
 /** Candlestick + volume panes. `bars` must be sorted by time; the last bar may be forming. `cone` draws the
- *  forecast range as two dashed lines ahead of the last candle. */
+ *  forecast range as two dashed lines ahead of the last candle; the likelier side is coloured. */
 export function CandleChart({
   bars,
   precision,
@@ -114,8 +122,8 @@ export function CandleChart({
       borderVisible: false,
     });
     const edge = {
-      color: "#c9ccd1",
-      lineWidth: 1,
+      color: EDGE,
+      lineWidth: 2,
       lineStyle: LineStyle.Dashed,
       priceLineVisible: false,
       lastValueVisible: true,
@@ -177,7 +185,8 @@ export function CandleChart({
 
   useEffect(() => {
     if (!edges.current) return;
-    const line = (side: "lower" | "upper") => cone.map((p) => ({ time: p.time as UTCTimestamp, value: p[side] }));
+    const line = (side: "lower" | "upper") =>
+      cone.map((p) => ({ time: p.time as UTCTimestamp, value: p[side], color: edgeColor(p.lean, side) }));
     edges.current.upper.setData(line("upper"));
     edges.current.lower.setData(line("lower"));
     const appeared = ahead.current === 0 && cone.length > 1;

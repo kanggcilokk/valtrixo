@@ -2,7 +2,11 @@
 
 ``validated`` says that the range comes from a trained model that beat the random walk on data it had not
 seen; otherwise the random walk's own range is reported. ``edge`` says that the model's direction was proven
-too. Without it no direction is reported."""
+too. Without it no direction is reported.
+
+``side`` answers a smaller question, whether the price ends higher or lower, and is reported for every horizon
+with how often answers of that strength were right on unseen data and whether that was enough to call it
+proven."""
 
 from __future__ import annotations
 
@@ -14,6 +18,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import RowMapping
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from valtrixo.api.deps import ReadRole, SessionDep, SettingsDep
 from valtrixo.api.schemas import DecimalStr
@@ -22,7 +27,7 @@ from valtrixo.db import forecast_repo as fcrepo
 from valtrixo.db import futures_repo as frepo
 from valtrixo.db import portfolio_repo as prepo
 from valtrixo.db import repositories as repo
-from valtrixo.forecast.baseline import Horizon
+from valtrixo.forecast.baseline import SIDE, Horizon
 
 router = APIRouter(tags=["forecasts"])
 Market = Annotated[Literal["spot", "futures"], Query()]
@@ -60,6 +65,18 @@ class EvidenceOut(BaseModel):
     text: str
 
 
+class SideOut(BaseModel):
+    """Higher or lower than the reference price at the end of the horizon."""
+
+    lean: Literal["up", "down"]
+    chance_up_pct: float
+    proven: bool  # right often enough on data the model had not seen
+    right_pct: float | None  # how often answers of this strength were right there; None: too few of them
+    gain_pct: float | None  # what those moves were worth on average, before costs
+    cost_pct: float | None  # what buying and selling costs
+    reasons: list[EvidenceOut]
+
+
 class ForecastOut(BaseModel):
     horizon: HorizonName
     model: str
@@ -81,6 +98,7 @@ class ForecastOut(BaseModel):
     upper_pct: float
     uncertainty: Literal["low", "normal", "high"]
     reasons: list[EvidenceOut]  # what moved the model's median; empty without an edge
+    side: SideOut | None  # None when no model answered in this round
 
 
 class AssetForecasts(BaseModel):
@@ -209,7 +227,33 @@ def _price(reference: Decimal, log_return: float) -> Decimal:
     return Decimal(str(round(value, min(digits, 12))))
 
 
-def _forecast(r: RowMapping, now: datetime) -> ForecastOut:
+Sides = dict[tuple[str, str, datetime], SideOut]
+
+
+async def _sides(session: AsyncSession, market: str, symbol: str | None = None) -> Sides:
+    rows = await fcrepo.latest_sides(session, market, symbol)
+    checked = await fcrepo.validations(session, {r["model_id"] for r in rows})
+    return {(r["symbol"], r["horizon"], r["reference_at"]): _side(r, checked[r["model_id"]]) for r in rows}
+
+
+def _side(r: RowMapping, checked: dict[str, Any]) -> SideOut:
+    up = float(r["chance_up"])
+    strength = max(up, 1 - up)
+    # an answer stronger than any that were tested often enough counts as the strongest of those
+    known = [b for b in checked.get("bands") or [] if b["low"] <= strength]
+    band = max(known, key=lambda b: b["low"], default=None)
+    return SideOut(
+        lean="up" if up > 0.5 else "down",
+        chance_up_pct=round(up * 100, 1),
+        proven=bool(checked.get("passed")),
+        right_pct=round(band["right"] * 100, 1) if band else None,
+        gain_pct=round(band["gain_pct"], 3) if band else None,
+        cost_pct=checked.get("cost_pct"),
+        reasons=_evidence(r["evidence"]),
+    )
+
+
+def _forecast(r: RowMapping, now: datetime, sides: Sides) -> ForecastOut:
     ref: Decimal = r["reference_price"]
     return ForecastOut(
         horizon=r["horizon"],
@@ -232,6 +276,7 @@ def _forecast(r: RowMapping, now: datetime) -> ForecastOut:
         upper_pct=_pct(r["q90"]),
         uncertainty=r["uncertainty"],
         reasons=_evidence(r["evidence"]) if r["edge"] else [],
+        side=sides.get((r["symbol"], r["horizon"], r["reference_at"])),
     )
 
 
@@ -281,6 +326,7 @@ async def forecasts(
         ranks = {a.symbol: a.universe_rank for a in await repo.list_assets(session)}
     else:
         ranks = {c.symbol: c.universe_rank for c in await frepo.universe(session)}
+    sides = await _sides(session, market)
     grouped: dict[str, list[RowMapping]] = {}
     for r in await fcrepo.latest(session, market):
         if r["symbol"] in ranks:  # a coin that left the universe gets no new forecasts
@@ -291,7 +337,7 @@ async def forecasts(
             rank=ranks[sym],
             held=sym in held,
             regime=max(rows, key=lambda r: r["reference_at"])["regime"],
-            forecasts=[_forecast(r, now) for r in sorted(rows, key=lambda r: ORDER[r["horizon"]])],
+            forecasts=[_forecast(r, now, sides) for r in sorted(rows, key=lambda r: ORDER[r["horizon"]])],
         )
         for sym, rows in grouped.items()
     ]
@@ -345,13 +391,14 @@ async def forecast_detail(
     now = datetime.now(UTC)
     symbol = symbol.upper()
     rows = sorted(await fcrepo.latest(session, market, symbol), key=lambda r: ORDER[r["horizon"]])
+    sides = await _sides(session, market, symbol)
     facts = await fcrepo.market_facts(session, market, symbol)
     past = await fcrepo.history(session, market, symbol, horizon, limit)
     return ForecastDetailOut(
         symbol=symbol,
         market=market,
         regime=facts["regime"] if facts else None,
-        forecasts=[_forecast(r, now) for r in rows],
+        forecasts=[_forecast(r, now, sides) for r in rows],
         evidence=_evidence(facts["evidence"]) if facts else [],
         history_horizon=horizon,
         history=[
@@ -393,6 +440,9 @@ async def forecast_performance(
         enough = r["times"] >= MIN_TIMES
         sure = r["directional_times"] >= MIN_TIMES
         own, base = r["pinball"], r["base_pinball"]
+        if r["model"] == SIDE:  # these have no range of their own: only the direction is measured
+            own = base = None
+            enough = False
         skill = (1 - float(own) / float(base)) * 100 if own is not None and base else None
         out.append(
             PerformanceRow(

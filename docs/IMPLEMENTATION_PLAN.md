@@ -591,6 +591,21 @@ Database: migration `0016` adds one empty column and two tables. Rollback: `migr
 Not tested here: Coin Metrics from the server itself. Its answers were read once by hand on 24 December 2026, and the tests use a
 stand-in with the same shape.
 
+## Step 3c: higher or lower for every horizon — complete
+
+| Work | Where |
+| --- | --- |
+| A model per market and horizon that gives the chance of ending higher, judged on unseen data with a stricter test than "above 50%" | `forecast/side.py` |
+| Trained every week next to the range model; a bad live record takes "terbukti" away | `forecast/train.py` |
+| Answers issued with every forecast and scored like it, protected against later changes | `forecast/service.py`, migration `0017` |
+| Naik or turun per horizon with its own record, the likelier side coloured on the chart | `side` in `/api/forecasts`, `components/SideCall.tsx`, Analisis koin, Forecast, Performa |
+
+Signals, modes, PAPER trades and advice did not change: none of them reads these answers. Results on real prices, and why
+this is no trading signal: [FORECASTS.md](FORECASTS.md), "Higher or lower".
+
+Database: migration `0017` adds one empty column. Rollback: `FORECAST_MODEL_ENABLED=false`, or
+`migrate.sh --rollback <commit>`.
+
 ## Later: one app with Porto (not scheduled)
 
 Signal history and indicators in Asset analysis, a watchlist, and integration with the Porto portfolio

@@ -1317,6 +1317,19 @@ export interface HorizonForecast {
   upper_pct: number;
   uncertainty: "low" | "normal" | "high";
   reasons: ForecastEvidence[];
+  side: SideCall | null;
+}
+
+/** Whether the price ends the horizon higher or lower. `right_pct`: how often answers of this strength were right on
+ *  data the model had not seen. `proven`: that was often enough. */
+export interface SideCall {
+  lean: "up" | "down";
+  chance_up_pct: number;
+  proven: boolean;
+  right_pct: number | null;
+  gain_pct: number | null;
+  cost_pct: number | null;
+  reasons: ForecastEvidence[];
 }
 
 export interface ForecastEvidence {
@@ -1361,6 +1374,23 @@ export interface ModelValidation {
   always_one_way: number | null;
 }
 
+/** Out-of-sample results of a model that says higher or lower. */
+export interface SideValidation {
+  passed: boolean;
+  reasons: string[];
+  cases: number;
+  times: number;
+  test_from: number;
+  test_to: number;
+  right: number;
+  right_low: number;
+  always_one_way: number;
+  skill_pct: number;
+  gain_pct: number;
+  cost_pct: number;
+  bands: { low: number; high: number; cases: number; times: number; right: number; gain_pct: number }[];
+}
+
 export interface ForecastModelRow {
   key: string;
   version: string;
@@ -1370,7 +1400,7 @@ export interface ForecastModelRow {
   params: Record<string, unknown>;
   data_from: string | null;
   data_to: string | null;
-  validation: ModelValidation | null;
+  validation: ModelValidation | SideValidation | null;
   created_at: string;
 }
 

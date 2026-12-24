@@ -7,9 +7,9 @@ import { MarketSwitch, type Market } from "@/components/MarketSwitch";
 import { PageHeader } from "@/components/PageHeader";
 import { Panel, Segments } from "@/components/ui";
 import { Empty, ErrorNote, Loading } from "@/components/States";
-import { HORIZONS, HORIZON_LABEL, MODEL_LABEL, REASON_TEXT, REGIME_LABEL, signedPct } from "@/lib/forecast";
+import { HORIZONS, HORIZON_LABEL, MODEL_LABEL, RANGE_MODEL, REASON_TEXT, REGIME_LABEL, SIDE_MODEL, signedPct } from "@/lib/forecast";
 import { when } from "@/lib/format";
-import type { ForecastModelRow, ForecastPerformance, ForecastPerformanceRow, ModelsStatus } from "@/lib/types";
+import type { ForecastModelRow, ForecastPerformance, ForecastPerformanceRow, ModelsStatus, ModelValidation, SideValidation } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 
 import { ModesView } from "./modes";
@@ -111,13 +111,13 @@ function ModelCheck({ market }: { market: Market }) {
   const status = useApi<ModelsStatus>("forecasts/training", 15_000);
   const models = useApi<ForecastModelRow[]>("forecasts/models?current=true", 120_000);
   const rows = HORIZONS.flatMap((h) => {
-    const m = models.data?.find((x) => x.market === market && x.horizon === h && x.validation);
-    return m?.validation ? [{ m, v: m.validation }] : [];
+    const m = models.data?.find((x) => x.market === market && x.horizon === h && x.key === RANGE_MODEL && x.validation);
+    return m?.validation ? [{ m, v: m.validation as ModelValidation }] : [];
   });
   const blind = rows.some(({ m }) => m.params.delisted_known === false);
   return (
     <Panel
-      title="Uji model sebelum dipakai"
+      title="Uji model rentang sebelum dipakai"
       help={
         rows.length ? (
           <p>
@@ -151,7 +151,7 @@ function ModelCheck({ market }: { market: Market }) {
                 {rows.map(({ m, v }) => (
                   <tr key={m.horizon} className="align-top">
                     <td className="whitespace-nowrap">{HORIZON_LABEL[m.horizon]}</td>
-                    <td data-label="Hasil" className="min-w-44">
+                    <td data-label="Hasil" className="min-w-44 !whitespace-normal">
                       {v.passed ? <span className="text-up">dipakai</span> : <span className="text-brass">tidak dipakai</span>}
                       {v.reasons.length ? <span className="block text-xs text-muted">{why(v.reasons)}</span> : null}
                     </td>
@@ -163,7 +163,7 @@ function ModelCheck({ market }: { market: Market }) {
                       {share(v.coverage)}
                       <span className="block text-xs text-faint">patokan {share(v.base_coverage)}</span>
                     </td>
-                    <td data-label="Arah" className="min-w-52">
+                    <td data-label="Arah" className="min-w-52 !whitespace-normal">
                       {v.direction_passed ? <span className="text-up">terbukti</span> : <span className="text-muted">belum terbukti</span>}
                       {v.claims ? (
                         <span className="num block text-xs text-faint">
@@ -189,6 +189,104 @@ function ModelCheck({ market }: { market: Market }) {
             </p>
           ) : null}
         </>
+      ) : null}
+    </Panel>
+  );
+}
+
+/** The answers "higher or lower": right how often on unseen history, and since they went live. */
+function SideCheck({ market }: { market: Market }) {
+  const models = useApi<ForecastModelRow[]>("forecasts/models?current=true", 120_000);
+  const perf = useApi<ForecastPerformance>(`performance/forecasts?market=${market}&days=90&by=none`, 120_000);
+  const rows = HORIZONS.flatMap((h) => {
+    const m = models.data?.find((x) => x.market === market && x.horizon === h && x.key === SIDE_MODEL && x.validation);
+    if (!m?.validation) return [];
+    const v = m.validation as SideValidation;
+    return [{ h, v, strongest: v.bands.at(-1), live: perf.data?.rows.find((r) => r.horizon === h && r.model === SIDE_MODEL) }];
+  });
+  if (models.loading && !models.data) return null;
+  return (
+    <Panel
+      title="Naik atau turun"
+      flush={rows.length > 0}
+      help={
+        rows.length ? (
+          <>
+            <p>
+              Asal tebak benar 50%. Terbukti kalau batas bawahnya di atas 50%, lebih sering benar daripada menebak satu arah terus, dan benar di kedua paruh masa uji.
+            </p>
+            <p>
+              <span className="text-paper">Benar di harga live.</span> Dari 90 hari terakhir. Muncul setelah 30 waktu yang berbeda, karena koin-koin bergerak bareng.
+            </p>
+            <p>
+              <span className="text-paper">Gerak rata-rata.</span> Untung kotor kalau tebakannya diikuti. Selama di bawah biaya beli lalu jual, menebak arah saja tidak menghasilkan
+              profit.
+            </p>
+          </>
+        ) : null
+      }
+    >
+      {models.error ? <ErrorNote message={models.error} /> : null}
+      {!rows.length ? <p className="text-muted">Belum ada. Muncul setelah training mingguan berikutnya di server.</p> : null}
+      {rows.length ? (
+        <div className="overflow-x-auto">
+          <table className="grid-table stack">
+            <thead>
+              <tr>
+                <th>Horizon</th>
+                <th>Hasil</th>
+                <th className="r">Benar di data uji</th>
+                <th className="r">Tebakan paling yakin</th>
+                <th className="r">Benar di harga live</th>
+                <th className="r">Gerak rata-rata</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(({ h, v, strongest, live }) => (
+                <tr key={h} className="align-top">
+                  <td className="whitespace-nowrap">{HORIZON_LABEL[h]}</td>
+                  <td data-label="Hasil" className="min-w-48 !whitespace-normal">
+                    {v.passed ? <span className="text-up">terbukti</span> : <span className="text-muted">belum ada edge</span>}
+                    {v.reasons.length ? <span className="block text-xs text-muted">{why(v.reasons)}</span> : null}
+                  </td>
+                  <td data-label="Benar di data uji" className="r num whitespace-nowrap">
+                    {share(v.right)}
+                    <span className="block text-xs text-faint">paling buruk {share(v.right_low)}</span>
+                    <span className="block text-xs text-faint">satu arah terus {share(v.always_one_way)}</span>
+                  </td>
+                  <td data-label="Tebakan paling yakin" className="r num whitespace-nowrap">
+                    {strongest ? (
+                      <>
+                        {share(strongest.right)}
+                        <span className="block text-xs text-faint">yakin {Math.round(strongest.low * 100)}% ke atas</span>
+                        <span className="block text-xs text-faint">{strongest.cases.toLocaleString("en-US")} kali</span>
+                      </>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                  <td data-label="Benar di harga live" className="r num whitespace-nowrap">
+                    {live?.direction_enough ? (
+                      <>
+                        {num(live.direction_accuracy_pct)}
+                        <span className="block text-xs text-faint">satu arah terus {num(live.always_one_way_pct)}</span>
+                        <span className="block text-xs text-faint">{live.directional.toLocaleString("en-US")} kali</span>
+                      </>
+                    ) : (
+                      <span className="text-brass">
+                        belum cukup ({live?.directional_times ?? 0}/{perf.data?.min_times ?? 30})
+                      </span>
+                    )}
+                  </td>
+                  <td data-label="Gerak rata-rata" className="r num whitespace-nowrap">
+                    {signedPct(v.gain_pct)}
+                    <span className="block text-xs text-faint">biaya {v.cost_pct.toFixed(2)}%</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       ) : null}
     </Panel>
   );
@@ -245,6 +343,7 @@ function ForecastPerformanceView({ market }: { market: Market }) {
 
   return (
     <div className="space-y-5">
+      <SideCheck market={market} />
       <Panel
         title="Forecast yang sudah selesai"
         flush={Boolean(p?.rows.length)}
@@ -302,7 +401,7 @@ function ForecastPerformanceView({ market }: { market: Market }) {
             </thead>
             <tbody>
               {HORIZONS.map((h) => {
-                const rows = p.rows.filter((r) => r.horizon === h);
+                const rows = p.rows.filter((r) => r.horizon === h && r.model !== SIDE_MODEL);
                 if (!rows.length) return null;
                 return (
                   <Fragment key={h}>

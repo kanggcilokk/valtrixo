@@ -111,6 +111,50 @@ So a better range for the next hours, and no direction at any horizon. The serve
 a month per market and includes futures and delisted coins, so its numbers will differ; they are shown under Riset ›
 Performa. None of this says that trading on it makes money.
 
+### Higher or lower
+
+The quantile model names a direction only when its median beats "no change" and pays for a round trip, which it never
+did. "Does the price end higher or lower than now?" is a smaller question, and it has its own model per market and
+horizon (`forecast/side.py`): the average of a ridge logistic regression and 80 small boosted trees, on the same inputs,
+coins and test periods. It answers with a chance, for example 54% higher.
+
+An answer is shown for every horizon, proven or not, on Pasar › Analisis koin, Pasar › Forecast and Riset › Performa.
+Next to it stands how often answers of the same strength (50–52%, 52–55%, 55–60%, above 60%) were right in the test
+periods, and "terbukti" or "belum ada edge". On the chart the edge of the range on the likelier side is coloured, paler
+while it is not proven, and neither side when the chance is below 52%.
+
+"Terbukti" needs all of:
+
+- at least 300 answers at 30 distinct times;
+- right more often than half the time, with the lower 95% bound (blocks of a week, 14 days for 7D) above 50%;
+- right more often than always naming the side that turned out commoner;
+- chances that are better than a flat 50% (squared error, lower bound above 0);
+- right more often than not in both halves of the test;
+- and once there are 30 distinct times of live answers in the last 60 days, the same first and third condition there.
+
+The settings were chosen on real prices of ten large Spot coins up to June 2025. The latest 540 days were then
+looked at once:
+
+| Horizon | Right, January 2024 to June 2025 (lower bound) | Right, July 2025 to December 2026 (lower bound) | Answers of 55–60% there | Result |
+| --- | --- | --- | --- | --- |
+| 1H | 52.8% (51.8%) | 52.0% (50.9%) | 56% | close: only the chances were not better by enough |
+| 4H | 52.6% (51.6%) | 51.1% (50.1%) | 56% | close, for the same reason |
+| 24H | 52.5% (50.9%) | 51.7% (49.8%) | 50% | not proven |
+| 3D | 52.5% (49.2%) | 51.0% (47.5%) | 44% | not proven |
+| 7D | 52.8% (48.6%) | 49.1% (45.1%) | 49% | not proven |
+
+So there is probably something small in the next hours and nothing visible beyond a day. The server's training has five
+times as many coins and also judges futures; its verdicts are the ones that count.
+
+**It is not a trading signal.** Following every 1H or 4H answer would have earned about 0.01% per trade before costs,
+and buying and selling costs 0.30% on Spot. The decision engine, the trading modes and the PAPER trades do not read these
+answers. Taking the general rise or fall of the market out of the answers, or correcting the chances on the last 90 days,
+made them no better on later data.
+
+Each answer is a row of its own in `forecasts` with the chance in `chance_up`; the range columns repeat the random
+walk's, and the results leave them out. In the registry the model has the key `side` and is always `candidate`, because
+the one active place per horizon belongs to the range.
+
 ### Training
 
 `FORECAST_MODEL_ENABLED=true` in the backend `.env` (with `FORECAST_ENABLED=true`) switches both training and use on.
@@ -124,9 +168,9 @@ cd /opt/valtrixo/services/engine && runuser -u valtrixo -- .venv/bin/python -m v
 ```
 
 In a rehearsal with 305 pairs over both markets the computing took about 8 minutes on two cores and 0.6 GB of memory
-at its peak. The first run also downloads three years, at a pace that leaves most of Binance's request limits to the
-scanner: about an hour by calculation. Later runs fetch only the new week. Disk: about 0.2 GB of history and 1 MB of
-models a week.
+at its peak; the models for higher or lower add a few minutes. The first run also downloads three years, at a pace that
+leaves most of Binance's request limits to the scanner: about an hour by calculation. Later runs fetch only the new week.
+Disk: about 0.2 GB of history and 1 MB of models a week.
 
 If a run fails (Binance unreachable, more than 10% of the coins missing), nothing changes: the models in use stay
 until they are 30 days old.
@@ -163,8 +207,8 @@ by default. Turning it off again stops both; the record stays.
 
 Coins are handled eight at a time per pass of the worker's loop (about a second per market in a sandbox with two
 cores), so signals are not held up. A row takes about 520 bytes with indexes. With 50 Spot and 50 futures coins that
-is roughly 11,400 rows a day, or about 2 GB a year; with the trained models recorded as well, 17,000 rows and about
-3 GB. Nothing is pruned. The daily backup includes them, so 14 backups grow along.
+is roughly 11,400 rows a day, or about 2 GB a year; with the trained models recorded as well, 23,000 rows and about
+4.5 GB. Nothing is pruned. The daily backup includes them, so 14 backups grow along.
 
 ## Rollback
 
@@ -173,4 +217,5 @@ training then does nothing. `FORECAST_ENABLED=false` stops forecasts altogether.
 trained models (`migrate.sh --rollback <commit>`) needs no database change: the older version ignores `lightgbm` rows
 except that a horizon with an `active` model would show no new forecasts, so first run
 `sudo -u postgres psql valtrixo -c "UPDATE forecast_models SET status = 'retired' WHERE key = 'lightgbm'"`. Going back
-before the baselines drops both tables with their data after a backup.
+before the baselines drops both tables with their data after a backup. Going back to before the answers "higher or lower"
+(migration `0017`) drops the column with the chances; the older version keeps scoring the open rows and does not show them.

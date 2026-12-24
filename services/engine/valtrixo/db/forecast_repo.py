@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from valtrixo.core.timeframes import Timeframe, ms_to_datetime
 from valtrixo.db.models import Asset, Forecast, ForecastModel, FuturesCandle, MarketCandle
+from valtrixo.forecast.baseline import SIDE
 
 
 async def ensure_models(session: AsyncSession, rows: list[dict[str, Any]]) -> dict[tuple[str, str, str], int]:
@@ -184,6 +185,28 @@ async def latest(session: AsyncSession, market: str, symbol: str | None = None) 
         """
     )
     return list((await session.execute(q, {"market": market, "symbol": symbol})).mappings())
+
+
+async def latest_sides(session: AsyncSession, market: str, symbol: str | None = None) -> list[RowMapping]:
+    """The newest answer to "higher or lower" per symbol and horizon, proven or not."""
+    q = text(
+        """
+        SELECT DISTINCT ON (f.symbol, m.horizon)
+          f.symbol, m.horizon, f.model_id, f.reference_at, f.chance_up, f.evidence
+        FROM forecast_models m JOIN forecasts f ON f.model_id = m.id
+        WHERE m.market = :market AND m.key = :key AND f.chance_up IS NOT NULL
+          AND f.reference_at > now() - interval '8 days'
+          AND (CAST(:symbol AS text) IS NULL OR f.symbol = :symbol)
+        ORDER BY f.symbol, m.horizon, f.reference_at DESC, m.id DESC
+        """
+    )
+    args = {"market": market, "symbol": symbol, "key": SIDE}
+    return list((await session.execute(q, args)).mappings())
+
+
+async def validations(session: AsyncSession, ids: set[int]) -> dict[int, dict[str, Any]]:
+    q = select(ForecastModel.id, ForecastModel.validation).where(ForecastModel.id.in_(ids))
+    return {i: v or {} for i, v in (await session.execute(q)).all()} if ids else {}
 
 
 async def market_facts(session: AsyncSession, market: str, symbol: str) -> RowMapping | None:

@@ -10,6 +10,9 @@ trained unless FORECAST_MODEL_ENABLED is on; ``--dry-run`` works without it.
 The newest verdict decides. A model that passes becomes ``active``; one that fails is kept as ``candidate``:
 the worker records its forecasts for comparison, but the baseline stays in charge. Either way the previous
 model of that market and horizon is retired.
+
+Next to it a second model is trained that only says higher or lower (``forecast.side``). It never takes a
+horizon over, so it is always ``candidate``; whether its direction was proven is in its validation results.
 """
 
 from __future__ import annotations
@@ -39,7 +42,8 @@ from valtrixo.db import forecast_repo as fcrepo
 from valtrixo.db.session import create_engine, session_factory
 from valtrixo.forecast import features as ft
 from valtrixo.forecast import model as fm
-from valtrixo.forecast.baseline import TRAINED, Horizon
+from valtrixo.forecast import side as sd
+from valtrixo.forecast.baseline import SIDE, TRAINED, Horizon
 from valtrixo.forecast.history import BTC, Collected, History, HistoryError, in_spans
 from valtrixo.forecast.store import ModelStore, status_path
 
@@ -144,6 +148,45 @@ def train_horizon(
     return Result(market, horizon, verdict, model, data_from, data_to, len(samples))
 
 
+@dataclass(frozen=True, slots=True)
+class SideResult:
+    market: str
+    horizon: Horizon
+    verdict: sd.SideVerdict
+    model: sd.SideModel
+    data_from: int
+    data_to: int
+    rows: int
+
+
+def train_side(
+    coins: Sequence[Coin],
+    market: str,
+    horizon: Horizon,
+    end: int,
+    *,
+    threads: int = 0,
+    progress: Callable[[str], None] = lambda _t: None,
+) -> SideResult:
+    samples = assemble(coins, horizon)
+    names = ft.names(market)
+    oos = sd.walk_forward(samples, horizon, names, end, threads=threads, progress=progress)
+    verdict = sd.judge(oos, horizon, market)
+    progress("model arah akhir")
+    model, data_from, data_to = sd.final_fit(samples, horizon, names, end, threads=threads)
+    return SideResult(market, horizon, verdict, model, data_from, data_to, len(samples))
+
+
+def side_with_live_record(verdict: sd.SideVerdict, live: fcrepo.LiveRecord | None) -> sd.SideVerdict:
+    """A direction that was proven on history counts as unproven again when the predictions issued since
+    are not right more often than half the time and than the commoner side."""
+    if live is None or live.directional_times < LIVE_MIN_TIMES or live.direction_accuracy is None:
+        return verdict
+    if live.direction_accuracy > max(0.5, live.always_one_way or 0.5):
+        return verdict
+    return replace(verdict, passed=False, reasons=[*verdict.reasons, "live_not_right"])
+
+
 def with_live_record(verdict: fm.Verdict, live: fcrepo.LiveRecord | None) -> fm.Verdict:
     """A model that does worse than the baseline on real, already issued forecasts is not used, whatever the
     history says."""
@@ -210,6 +253,46 @@ async def register(
     return verdict
 
 
+async def register_side(
+    sessions: async_sessionmaker[AsyncSession], store: ModelStore, r: SideResult, found: Collected, run: str
+) -> sd.SideVerdict:
+    version = f"{sd.SPEC_VERSION}-{run}"
+    names = list(ft.names(r.market))
+    async with sessions() as session, session.begin():
+        since = ms_to_datetime(now_ms() - LIVE_DAYS * DAY_MS)
+        live = await fcrepo.live_record(session, r.market, r.horizon.value, SIDE, since)
+        verdict = side_with_live_record(r.verdict, live)
+        saved = store.save(f"{r.market}-{r.horizon.value}-side-{version}", r.model, {"features": names})
+        await fcrepo.add_trained_model(
+            session,
+            {
+                "key": SIDE,
+                "version": version,
+                "market": r.market,
+                "horizon": r.horizon.value,
+                "status": "candidate",  # the one active place per horizon is for the range
+                "params": saved
+                | {
+                    "spec": sd.SPEC_VERSION,
+                    "rounds": sd.ROUNDS,
+                    "leaves": sd.PARAMS["num_leaves"],
+                    "learning_rate": sd.PARAMS["learning_rate"],
+                    "ridge": sd.RIDGE,
+                    "rows": r.rows,
+                    "coins": len(found.spans),
+                    "delisted_coins": len(found.delisted),
+                    "delisted_known": found.delisted_known,
+                },
+                "features": names,
+                "data_from": ms_to_datetime(r.data_from),
+                "data_to": ms_to_datetime(r.data_to),
+                "validation": verdict.to_dict(),
+                "activated_at": None,
+            },
+        )
+    return verdict
+
+
 # ------------------------------------------------------------------------------------------------- run
 class Status:
     """Progress for the dashboard and the journal, in a small file next to the models."""
@@ -259,6 +342,16 @@ def describe(r: Result, verdict: fm.Verdict) -> str:
     )
 
 
+def describe_side(r: SideResult, v: sd.SideVerdict) -> str:
+    bands = ", ".join(f"{b.low * 100:.0f}%+ benar {b.right * 100:.1f}%" for b in v.bands)
+    return (
+        f"{r.market:<7} {r.horizon.value:<3} naik/turun benar {v.right * 100:.1f}% (batas bawah "
+        f"{v.right_low * 100:.1f}%, satu arah terus {v.always_one_way * 100:.1f}%) dari {v.cases} tebakan, "
+        f"{v.times} waktu | {bands} | gerak rata-rata {v.gain_pct:+.3f}%, biaya {v.cost_pct:.2f}% | "
+        f"{'TERBUKTI' if v.passed else 'belum terbukti: ' + ', '.join(v.reasons)}"
+    )
+
+
 async def train(
     settings: Settings,
     sessions: async_sessionmaker[AsyncSession] | None,
@@ -270,10 +363,12 @@ async def train(
     threads: int = 0,
     status: Status | None = None,
 ) -> list[tuple[Result, fm.Verdict]]:
-    """Train and validate; with ``sessions`` also register. Returns the results with the final verdicts."""
+    """Train and validate; with ``sessions`` also register. Returns the results of the
+    range models with their final verdicts."""
     end = end if end is not None else now_ms() // DAY_MS * DAY_MS
     start = end - settings.forecast_train_days * DAY_MS
-    version = f"{fm.SPEC_VERSION}-{datetime.now(UTC):%Y%m%d%H%M%S}"
+    run = f"{datetime.now(UTC):%Y%m%d%H%M%S}"
+    version = f"{fm.SPEC_VERSION}-{run}"
     status = status or Status(settings.data_dir, write=False)
     store = ModelStore(settings.data_dir)
     own = history is None
@@ -292,6 +387,10 @@ async def train(
             for h in horizons:
                 label = f"{market} {h.value}"
                 release_memory()
+
+                def report(text: str, at: str = label) -> None:
+                    status.stage(f"{at}: {text}")
+
                 try:
                     r = await asyncio.to_thread(
                         train_horizon,
@@ -300,7 +399,7 @@ async def train(
                         h,
                         end,
                         threads=threads,
-                        progress=lambda text, at=label: status.stage(f"{at}: {text}"),  # type: ignore[misc]
+                        progress=report,
                     )
                 except fm.TooFewRowsError as exc:
                     log.warning("train.too_little_history", extra=ctx(slot=label, error=str(exc)))
@@ -310,6 +409,18 @@ async def train(
                     verdict = await register(sessions, store, r, found, version)
                 out.append((r, verdict))
                 print(describe(r, verdict), flush=True)
+                release_memory()
+                try:
+                    side = await asyncio.to_thread(
+                        train_side, coins, market, h, end, threads=threads, progress=report
+                    )
+                except fm.TooFewRowsError as exc:
+                    log.warning("train.too_little_history", extra=ctx(slot=f"{label} side", error=str(exc)))
+                    continue
+                checked = side.verdict
+                if sessions is not None:
+                    checked = await register_side(sessions, store, side, found, run)
+                print(describe_side(side, checked), flush=True)
             del coins
     finally:
         if own:
