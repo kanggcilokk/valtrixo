@@ -79,7 +79,7 @@ async def sessions(migrated_db: str) -> AsyncIterator[async_sessionmaker[AsyncSe
             text(
                 "UPDATE alert_settings SET telegram_token_encrypted=NULL, telegram_token_hint=NULL, "
                 "telegram_chat_id=NULL, enabled=false, notify_signals=true, notify_exits=true, "
-                "notify_decisions=true, notify_weekly=true"
+                "notify_decisions=true, notify_weekly=true, notify_trial=true"
             )
         )
         await conn.execute(

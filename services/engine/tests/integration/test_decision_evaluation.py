@@ -139,6 +139,24 @@ async def test_the_older_years_are_measured_once_and_kept_apart(
     _none, again = await ev.evaluate(s, sessions, **options)
     assert [r.get("older") for r in again] == [r.get("older") for r in modes]
 
+    # a rule that is added later is measured on its own; the others keep what they have
+    async with sessions() as session, session.begin():
+        one = text("DELETE FROM setup_records WHERE strategy_key = 'mode:spot_hours_weak@2020'")
+        await session.execute(one)
+    older.fail = None
+    measured: list[Any] = []
+    whole = ev.evaluate_modes
+
+    async def spy(*args: Any) -> Any:
+        measured.append(args[6] if len(args) > 6 else None)
+        return await whole(*args)
+
+    monkeypatch.setattr(ev, "evaluate_modes", spy)
+    _none, added = await ev.evaluate(s, sessions, **options)
+    assert {"spot_hours_weak"} in measured
+    assert [r.get("older") for r in added] == [r.get("older") for r in modes]
+    older.fail = "must not be asked again"
+
     # without it the weekly test goes on
     async with sessions() as session, session.begin():
         await session.execute(text("DELETE FROM setup_records WHERE strategy_key LIKE '%@2020'"))

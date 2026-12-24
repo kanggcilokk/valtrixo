@@ -97,6 +97,10 @@ def test_a_busy_week() -> None:
         assert all(len(x) <= layout.WIDTH for x in box.split("</pre>")[0].split("\n"))
     ready = w.text(replace(week, modes=[replace(ROWS[0], ready=True), *ROWS[1:]]))
     assert "<b>Spot pendek</b> sudah memenuhi semua syarat" in ready
+    assert "tanpa filter" not in said
+    trial = w.text(replace(week, trials=[w.Row("Spot pendek", True, 5, -1.3)]))
+    assert "<b>Uji tanpa filter BTC</b>" in trial and "Spot pendek 5 -1.3%" in " ".join(trial.split())
+    assert "tidak dihitung ke syarat uang asli" in trial
     off = w.text(replace(week, modes=None))
     assert "PAPER" not in off
     none = w.text(replace(week, modes=[ROWS[3]]))

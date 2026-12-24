@@ -313,3 +313,48 @@ def test_later_messages_say_what_happened() -> None:
     down = text.start_text(["Spot jangka pendek"], False, -30.2)
     assert "BTC 30% di bawah rata-rata 200 harinya" in down and "tidak ada sinyal baru" in down
     assert "sehat lagi" in text.market_text(True, 1.4) and "melemah" in text.market_text(False, -0.5)
+
+
+def test_a_trial_never_reads_as_a_signal_to_follow() -> None:
+    until, by = datetime(2026, 12, 24, 4, tzinfo=UTC), datetime(2026, 12, 31, 4, tzinfo=UTC)
+    t = row(mode="spot_hours_weak")
+    said = text.signal_text(t, "days", until=until, close_by=by, usual=-0.1)
+    for words in (
+        "🧪 <b>BUY SOL</b> (PAPER, uji tanpa filter)\nSpot, jangka pendek.",
+        "Stop   90   -10.0%",
+        "Mode utama tidak ambil ini, karena BTC di bawah rata-rata 200 harinya.",
+        "Catatannya ditutup paling lambat 31 Des 11:00 WIB.",
+        "di histori rata-ratanya kurang lebih impas (-0.1% per trade)",
+        "Jangan pakai uang asli.",
+    ):
+        assert words in said, words
+    for words in ("Masuk paling lambat", "Makin cepat", "Kalau berhasil", "Jual 30%"):
+        assert words not in said, words
+    assert "Trade seperti ini" not in text.signal_text(t, "days", until=until, close_by=by)
+    same = text.same_text(row(mode="futures_hours_long_weak", market="futures"), "days")
+    assert "uji tanpa filter" in same and "Pilih salah satu" not in same
+    for later in (
+        text.missed_text(t, "days", "zone"),
+        text.target_text(t, "days", "tp1"),
+        text.closed_text(row(mode="spot_hours_weak", exit_price=88.0, result=-0.1), "days"),
+    ):
+        assert "(PAPER, uji tanpa filter)" in later
+    assert "(PAPER)" in text.closed_text(row(exit_price=88.0, result=-0.1), "days")
+
+
+def test_the_start_of_the_trials_gives_their_history() -> None:
+    said = text.trial_text(
+        [
+            ("Spot jangka pendek", {"trades": 87, "average_pct": 0.1}),
+            ("Futures LONG", {"trades": 90, "average_pct": -1.2}),
+            ("Lain", {"trades": 0, "average_pct": None}),
+        ]
+    )
+    for words in (
+        "Uji tanpa filter BTC dimulai",
+        "Spot jangka pendek: 87 trade di histori, rata-ratanya kurang lebih impas (+0.1% per trade)",
+        "Futures LONG: 90 trade di histori, rata-ratanya rugi (-1.2% per trade)",
+        "Lain: belum ada trade di histori",
+        "tidak dihitung ke syarat uang asli",
+    ):
+        assert words in said, words

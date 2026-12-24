@@ -11,6 +11,10 @@ it: other tables, other messages, no influence on its signals. Per mode:
 Each short-term mode has a daily version as a spare. Of the two, the first that passed its test opens trades;
 the other only follows the ones it still has.
 
+The trials (``modes.TRIALS``) buy what the market filter of the short-term buys holds back. They have an
+account of their own, need no passed test (only one, for its figures) and count for nothing: no mode looks
+at them.
+
 It never places an order and never touches the portfolio or the journal. Spot modes read Spot candles, the
 futures mode the contracts' own. An error in one mode undoes that mode's step only and is tried again with
 the next candle.
@@ -70,6 +74,8 @@ NAMES = {
     "spot_weeks": "Spot jangka panjang (dicek tiap hari)",
     "futures_hours_fade": "Futures SHORT (dicek tiap jam)",
     "futures_days_fade": "Futures SHORT (dicek tiap hari)",
+    "spot_hours_weak": "Spot jangka pendek",
+    "futures_hours_long_weak": "Futures LONG",
 }
 DAILY_BARS = 300
 RECENT = {Timeframe.M15: 24, Timeframe.H1: 60, Timeframe.H4: 60}  # what the modes' rules need of a coin
@@ -85,6 +91,11 @@ def late_limit(m: mo.Mode) -> int:
 def selected() -> list[mo.Mode]:
     by_key = {m.key: m for m in mo.MODES}
     return [by_key[k] for k in PAPER_MODES]
+
+
+def trials() -> list[mo.Mode]:
+    by_key = {m.key: m for m in mo.MODES}
+    return [by_key[k] for k in mo.TRIALS]
 
 
 def active(passed: Container[str]) -> list[str]:
@@ -123,16 +134,25 @@ class ModesPaper:
         self._days_of.clear()
         self._followed = await mrepo.followed(session)
         reports = await mrepo.passed_reports(session, mo.MODES_VERSION)
+        tested = await mrepo.tests(session, mo.MODES_VERSION, [mo.row_key(m) for m in trials()])
         states = await mrepo.states(session)
-        for m in selected():
+        apart = trials() if self.settings.trial_modes_enabled else []
+        for m in (*selected(), *apart):
             if m.market == "futures" and not self.settings.futures_enabled:
                 continue
             try:
                 async with session.begin_nested():
-                    summary[m.key] = await self._mode(session, run, m, reports, states)
+                    known = tested if m.key in mo.TRIALS else reports
+                    summary[m.key] = await self._mode(session, run, m, known, states)
             except Exception as exc:  # the decision engine's work in this transaction is kept
                 summary[m.key] = {"error": f"{type(exc).__name__}: {exc}"}
                 log.exception("modes.failed", extra=ctx(mode=m.key))
+        begun = [m for m in apart if summary.get(m.key, {}).get("started")]
+        if begun:  # one message for all of them
+            body = text.trial_text([(NAMES[m.key], tested[mo.row_key(m)].details) for m in begun])
+            await drepo.queue_message(
+                session, f"modes:trial:{mo.MODES_VERSION}:{begun[0].key}", "trial", body
+            )
 
     async def _mode(
         self,
@@ -146,7 +166,10 @@ class ModesPaper:
         for t in await mrepo.running(session, m.key):
             await self._follow(session, run, m, t, costs)
         report = reports.get(mo.row_key(m))
-        chosen = self._chosen(reports)
+        trial = m.key in mo.TRIALS
+        chosen = [m.key] if trial else self._chosen(reports)
+        if report is None and trial:
+            return {"waiting": "belum diukur di histori"}
         if report is None or m.key not in chosen:
             return {"waiting": "belum lolos uji histori" if report is None else "versi lain yang dipakai"}
         now = run.bar + BAR_MS
@@ -175,8 +198,12 @@ class ModesPaper:
         state.strong, state.distance_pct = market["strong"], market["distance_pct"]
         state.since = ms_to_datetime(market["since"])
         await session.flush()
-        started = [k for k, s in states.items() if s.version == mo.MODES_VERSION and k != m.key]
-        if fresh and started:  # it passed its test after the others had started
+        started = [
+            k for k, s in states.items() if s.version == mo.MODES_VERSION and k in PAPER_MODES and k != m.key
+        ]
+        if trial:
+            pass  # ``run`` tells of all trials at once, and the market's turns are the modes' to tell
+        elif fresh and started:  # it passed its test after the others had started
             stops = None
             if any(k in started for k in siblings(m.key)):
                 stops = "harian" if m.every < DAY_MS else "per jam"
@@ -196,7 +223,7 @@ class ModesPaper:
         run.summary["new_signals"] += new
         if new or m.every == DAY_MS:
             log.info("modes.decided", extra=ctx(mode=m.key, at=at, strong=state.strong, new=new))
-        return {"at": at, "strong": state.strong, "new": new}
+        return {"at": at, "strong": state.strong, "new": new} | ({"started": True} if trial and fresh else {})
 
     def _chosen(self, reports: dict[str, SetupRecord]) -> list[str]:
         """The modes that may open trades now."""
@@ -314,8 +341,9 @@ class ModesPaper:
             return  # the owner's own position gets its own messages, from their entry (decision/linked.py)
 
         async def tell(step: str, body: str) -> None:
+            kind = "trial" if m.key in mo.TRIALS else "exit"
             await drepo.queue_message(
-                session, f"mode:{t.id}:{step}", "exit", body, market=t.market, symbol=t.symbol
+                session, f"mode:{t.id}:{step}", kind, body, market=t.market, symbol=t.symbol
             )
 
         if t.state == "missed":
@@ -369,7 +397,9 @@ class ModesPaper:
     ) -> int:
         day = at // DAY_MS * DAY_MS
         coins = await self._coins(session, m, at)
-        busy = {t.symbol for k in siblings(m.key) for t in await mrepo.running(session, k)}
+        # a trial leaves out what its mode still holds as well; the modes do not look at the trials
+        same = (m.key, *siblings(m.of or "")) if m.key in mo.TRIALS else siblings(m.key)
+        busy = {t.symbol for k in same for t in await mrepo.running(session, k)}
         late = [x for x, b in coins.items() if int(b.open_time[-1]) != day - DAY_MS]
         ready = {x: b for x, b in coins.items() if x not in busy and x not in late}
         found = self._weeks(ready) if m.term == "weeks" else await self._days(session, m, ready, at)
@@ -416,10 +446,13 @@ class ModesPaper:
             body = (
                 text.same_text(row, m.term)
                 if c.symbol in on_spot
-                else text.signal_text(row, m.term, until=until, close_by=close_by)
+                else text.signal_text(
+                    row, m.term, until=until, close_by=close_by, usual=report.details.get("average_pct")
+                )
             )
+            kind = "trial" if m.key in mo.TRIALS else "signal"
             await drepo.queue_message(
-                session, f"mode:{row.id}:new", "signal", body, market=m.market, symbol=c.symbol
+                session, f"mode:{row.id}:new", kind, body, market=m.market, symbol=c.symbol
             )
         return new
 
@@ -427,7 +460,8 @@ class ModesPaper:
         """Coins whose short-term Spot trade is running: a futures long on them is the same trade again."""
         if m.market != "futures" or m.side < 0:
             return set()
-        return {t.symbol for k in PAPER_GROUPS[0] for t in await mrepo.running(session, k) if t.taken}
+        spot = (*PAPER_GROUPS[0], mo.TRIALS[0]) if m.key in mo.TRIALS else PAPER_GROUPS[0]
+        return {t.symbol for k in spot for t in await mrepo.running(session, k) if t.taken}
 
     @staticmethod
     def _levels(m: mo.Mode, c: _Candidate, at: int, now: int, costs: ExecutionRules) -> pp.Trade:

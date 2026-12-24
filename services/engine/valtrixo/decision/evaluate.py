@@ -21,7 +21,7 @@ import logging
 import math
 import shutil
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Container, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -208,10 +208,17 @@ def _costs(market: str, a: Assumptions) -> ExecutionRules:
 
 
 async def evaluate_modes(
-    history: History, market: str, term: str, end: int, days: int, a: Assumptions
+    history: History,
+    market: str,
+    term: str,
+    end: int,
+    days: int,
+    a: Assumptions,
+    only: Container[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Test the modes of one market and term, with their comparisons, on the same coins."""
-    modes = [m for m in mo.MODES if (m.market, m.term) == (market, term)]
+    """Test the modes of one market and term, with their comparisons, on the same coins. ``only`` names the
+    modes to test; None: all of them."""
+    modes = [m for m in mo.MODES if (m.market, m.term) == (market, term) and (only is None or m.key in only)]
     if not modes:
         return []
     weeks = term == "weeks"
@@ -295,23 +302,26 @@ async def evaluate_modes(
 async def older_years(
     history: History, sessions: async_sessionmaker[AsyncSession] | None, market: str, a: Assumptions
 ) -> dict[str, dict[str, Any]]:
-    """The short-term modes on the years before the weekly test, by mode. Measured once: neither the days nor
-    the rules change, and ``MODES`` gets new keys when a rule does."""
+    """The short-term modes on the years before the weekly test, by mode. Measured once each: neither the days
+    nor the rules change, and ``MODES`` gets new keys when a rule does."""
     modes = [m for m in mo.MODES if (m.market, m.term) == (market, "days")]
+    known: dict[str, dict[str, Any]] = {}
     if sessions is not None:
         async with sessions() as session:
             stored = await drepo.newest_records(session, market, mo.MODES_VERSION)
-        known = {m.key: stored[mo.older_key(m)].details for m in modes if mo.older_key(m) in stored}
-        if len(known) == len(modes) and all(
-            (d["from"], d["to"]) == (mo.OLDER_FROM, mo.OLDER_TO) for d in known.values()
-        ):
-            return known
+        for m in modes:
+            details = stored[mo.older_key(m)].details if mo.older_key(m) in stored else {}
+            if (details.get("from"), details.get("to")) == (mo.OLDER_FROM, mo.OLDER_TO):
+                known[m.key] = details
+    new = {m.key for m in modes} - set(known)
+    if not new:
+        return known
     days = (mo.OLDER_TO - mo.OLDER_FROM) // DAY_MS
-    found = await evaluate_modes(history, market, "days", mo.OLDER_TO, days, a)
+    found = await evaluate_modes(history, market, "days", mo.OLDER_TO, days, a, new)
     if sessions is not None:
         async with sessions() as session, session.begin():
             await drepo.add_records(session, mode_rows(found, mo.older_key))
-    return {r["mode"]: r for r in found}
+    return known | {r["mode"]: r for r in found}
 
 
 def mode_rows(

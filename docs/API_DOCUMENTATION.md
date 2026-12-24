@@ -53,8 +53,8 @@ Base URL: the `valtrixo-api` service (locally `http://localhost:8000`). Interact
 | GET | `/api/performance/forecasts` | read | Measured results per horizon and kind of model, all versions together (`market`, `days`, `by` none/regime); percentages are null below 30 distinct times |
 | GET | `/api/decisions` | read | Current decisions (`market` optional; `held=true` leaves out the pairs): held coins and futures positions first, then pairs; each with reasons, risks, score parts and whether its data is late |
 | GET | `/api/decisions/records` | read | Every strategy's record in history per market, the walk-forward test of the engine, and the last or running evaluation |
-| GET | `/api/decisions/paper` | read | PAPER trades of the modes that passed: the market filter now, running and finished trades with their potential, results next to the history test, and per mode what is still missing before real money (`ready`, `needs`) |
-| GET | `/api/decisions/linkable` | read | Signals a trade can say it follows (`market` = `spot` or `futures`): the last 14 days and older ones still held, with what is held |
+| GET | `/api/decisions/paper` | read | PAPER trades of the modes that passed: the market filter now, running and finished trades with their potential, results next to the history test, and per mode what is still missing before real money (`ready`, `needs`). `trials`: the same for the buys that the BTC filter holds back, always with empty `needs` |
+| GET | `/api/decisions/linkable` | read | Signals a trade can say it follows (`market` = `spot` or `futures`): the last 14 days and older ones still held, with what is held. Not those of the trial |
 | GET | `/api/decisions/modes` | read | The test of the two trading modes: per mode the verdict, conditions, results next to BTC, random entries and variants, years, equity curve and potential |
 | GET | `/api/decisions/{symbol}/history` | read | How the decisions for one symbol changed (`market`, `limit` ≤ 200) |
 | GET | `/api/performance/signals` | read | Paper results of the current engine version's signals per market; rates and averages are null below 30 finished trades |
@@ -364,9 +364,9 @@ recommended `leverage`, `max_safe_leverage`, `max_leverage`, `margin`, `margin_b
 ### PUT /api/alerts/telegram
 ```json
 { "token": "123456789:AA…", "chat_id": "518204417", "enabled": true, "notify_signals": true, "notify_exits": true,
-  "notify_decisions": true, "notify_weekly": true }
+  "notify_decisions": true, "notify_weekly": true, "notify_trial": true }
 ```
-`token`, `chat_id`, `notify_decisions` and `notify_weekly` are optional; left out, they keep their value. A new token is checked with Telegram's `getMe` before it is stored
+`token`, `chat_id`, `notify_decisions`, `notify_weekly` and `notify_trial` are optional; left out, they keep their value. A new token is checked with Telegram's `getMe` before it is stored
 (AES-256-GCM with `AI_KEY_ENCRYPTION_SECRET`; 503 when that is not set) and is never returned. 422 when the token
 is malformed or rejected, or when alerts are switched on with no token saved. `detect-chat` returns 404 until
 the bot has received a message.

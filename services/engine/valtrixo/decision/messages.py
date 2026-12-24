@@ -175,6 +175,8 @@ class Messenger:
             return cfg.notify_signals
         if kind == "weekly":
             return cfg.notify_weekly
+        if kind == "trial":
+            return cfg.notify_trial
         return cfg.notify_exits if kind == "exit" else cfg.notify_decisions
 
     async def flush(self) -> int:
@@ -206,7 +208,8 @@ class Messenger:
             return "muted", "notif mesin lama dimatikan"
         if not self._wanted(cfg, m.kind):
             return "muted", "jenis pesan ini dimatikan"
-        if m.kind == "signal" and ms_to_datetime(now) - m.created_at > LATE:
+        new = m.kind == "signal" or (m.kind == "trial" and m.fingerprint.endswith(":new"))
+        if new and ms_to_datetime(now) - m.created_at > LATE:
             return "muted", "terlambat dikirim, sinyalnya sudah lewat"
         try:
             token = KeyBox(self.settings.ai_key_encryption_secret).decrypt(

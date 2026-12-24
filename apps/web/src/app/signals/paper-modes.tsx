@@ -6,7 +6,7 @@ import { Empty, ErrorNote } from "@/components/States";
 import { ActionLink, Chip, Figure, Figures, gainTone, More, Panel, PaperChip } from "@/components/ui";
 import { when } from "@/lib/format";
 import { priceFromResult } from "@/lib/ladder";
-import { EXIT_WORDS, MODE_NAMES, between, cadence, days, paperMarket, percent0, waitingNote } from "@/lib/paper";
+import { EXIT_WORDS, MODE_NAMES, between, cadence, days, paperMarket, percent0, trialState, waitingNote } from "@/lib/paper";
 import type { PaperMode, PaperResponse, PaperTrade } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 
@@ -59,7 +59,7 @@ function Running({ t, term }: { t: PaperTrade; term: PaperMode["term"] }) {
 }
 
 /** PAPER so far, with what the history test said next to it: the comparison this test is for. */
-function Results({ modes }: { modes: PaperMode[] }) {
+function Results({ modes, trial = false }: { modes: PaperMode[]; trial?: boolean }) {
   return (
     <div className="overflow-x-auto">
       <table className="grid-table stack">
@@ -82,7 +82,7 @@ function Results({ modes }: { modes: PaperMode[] }) {
                 <td>
                   <span className="font-medium">{MODE_NAMES[m.mode] ?? m.mode}</span>
                   <span className="block text-xs text-muted">
-                    {m.active ? cadence(m) : m.passed ? "versi lama, tidak membuka trade baru" : "belum lolos uji histori"}
+                    {m.active ? cadence(m) : m.passed ? "versi lama, tidak membuka trade baru" : trial ? "belum diukur di histori" : "belum lolos uji histori"}
                     {m.active ? (m.started_at ? `, sejak ${when(m.started_at)}` : ", belum mulai") : null}
                   </span>
                 </td>
@@ -121,13 +121,13 @@ function Results({ modes }: { modes: PaperMode[] }) {
 }
 
 /** The newest finished trades, folded away. */
-function Finished({ modes }: { modes: PaperMode[] }) {
+function Finished({ modes, label = "" }: { modes: PaperMode[]; label?: string }) {
   const rows = modes
     .flatMap((m) => m.finished.map((t) => ({ t, m })))
     .sort((a, b) => (b.t.exit_at ?? b.t.signal_at).localeCompare(a.t.exit_at ?? a.t.signal_at));
   if (!rows.length) return null;
   return (
-    <More label={`Lihat ${rows.length} trade terakhir yang selesai`}>
+    <More label={`Lihat ${rows.length} trade ${label ? `${label} ` : ""}terakhir yang selesai`}>
       <Panel flush>
         <div className="max-h-[32rem] overflow-auto">
           <table className="grid-table stack">
@@ -167,6 +167,77 @@ function Finished({ modes }: { modes: PaperMode[] }) {
         </div>
       </Panel>
     </More>
+  );
+}
+
+/** What the trial holds now, one line each: it is there to look at, so without the sheet and buttons of a signal. */
+function Holding({ modes }: { modes: PaperMode[] }) {
+  const rows = modes.flatMap((m) => m.running.map((t) => ({ t, m })));
+  if (!rows.length) return null;
+  return (
+    <Panel title="Trade uji yang jalan" flush>
+      <div className="overflow-x-auto">
+        <table className="grid-table stack">
+          <thead>
+            <tr>
+              <th>Koin</th>
+              <th>Mode</th>
+              <th>Sinyal</th>
+              <th>Status</th>
+              <th className="r">Harga</th>
+              <th className="r">Stop</th>
+              <th className="r">Hasil sejauh ini</th>
+            </tr>
+          </thead>
+          <tbody className="num">
+            {rows.map(({ t, m }) => (
+              <tr key={t.id}>
+                <td className="font-medium">{t.symbol.replace(/USDT$/, "")}</td>
+                <td className="text-muted" data-label="Mode">
+                  {MODE_NAMES[m.mode] ?? m.mode}
+                </td>
+                <td data-label="Sinyal">{when(t.signal_at)}</td>
+                <td data-label="Status">{t.state === "waiting" ? "Menunggu harga" : waitingNote(t, m.term)}</td>
+                <td className="r" data-label="Harga">
+                  {px(t.entry_price ?? t.price)}
+                </td>
+                <td className="r" data-label="Stop">
+                  {px(t.stop)}
+                </td>
+                <td className={`r font-medium ${tone(t.result_pct)}`} data-label="Hasil sejauh ini">
+                  {pct1(t.result_pct)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Panel>
+  );
+}
+
+/** The buys that the BTC filter holds back, on an account of their own. */
+function Trial({ modes }: { modes: PaperMode[] }) {
+  if (!modes.length) return null;
+  return (
+    <>
+      <Panel
+        title="Uji tanpa filter BTC"
+        aside={<Chip tone="brass">Buat dilihat saja</Chip>}
+        flush
+        help={
+          <p>
+            Selama BTC di bawah rata-rata 200 harinya, mode utama tidak membuka trade. Di sini trade yang ditahan itu tetap dicatat, supaya kelihatan apakah filternya
+            memang berguna. Hasilnya tidak dihitung ke syarat uang asli.
+          </p>
+        }
+      >
+        <p className="max-w-3xl px-4 py-3 text-muted md:px-5">{trialState(modes)} Jangan ikuti pakai uang asli.</p>
+        <Results modes={modes} trial />
+      </Panel>
+      <Holding modes={modes} />
+      <Finished modes={modes} label="uji tanpa filter" />
+    </>
   );
 }
 
@@ -216,6 +287,7 @@ export function PaperModes() {
         <Results modes={d.modes} />
       </Panel>
       <Finished modes={d.modes} />
+      <Trial modes={d.trials} />
     </>
   );
 }

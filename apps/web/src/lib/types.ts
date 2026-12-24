@@ -779,6 +779,7 @@ export interface AlertSettings {
   notify_exits: boolean;
   notify_decisions: boolean;
   notify_weekly: boolean;
+  notify_trial: boolean;
   encryption_ready: boolean;
   chat_name?: string;
 }
@@ -1079,6 +1080,8 @@ export interface PaperResponse {
   enabled: boolean;
   version: string;
   modes: PaperMode[];
+  /** The buys that the BTC filter holds back, followed apart from the modes. */
+  trials: PaperMode[];
 }
 
 export interface ModesResponse {
@@ -1117,7 +1120,7 @@ export interface NotificationRow {
   id: number;
   created_at: string;
   sent_at: string | null;
-  kind: "signal" | "exit" | "decision" | "health" | "weekly";
+  kind: "signal" | "exit" | "decision" | "health" | "weekly" | "trial";
   market: string | null;
   symbol: string | null;
   text: string;

@@ -9,6 +9,7 @@ from typing import Any
 from valtrixo.alerts import layout
 from valtrixo.core.text import price_text
 from valtrixo.db.models import ModeTrade
+from valtrixo.decision import modes as mo
 from valtrixo.decision import rules as dr
 from valtrixo.decision.messages import LABEL, coin, pct, shares
 
@@ -40,6 +41,20 @@ def _days(span: Sequence[float]) -> str:
     return f"{a} hari" if a == b else f"{a} sampai {b} hari"
 
 
+TRIAL = f"{LABEL}, uji tanpa filter"
+TRIAL_ONLY = "Ini uji filternya, bukan sinyal buat diikuti. Jangan pakai uang asli."
+
+
+def _tag(t: ModeTrade) -> str:
+    return TRIAL if t.mode in mo.TRIALS else LABEL
+
+
+def usual_words(average_pct: float) -> str:
+    """What a trade earned on average in history: "rata-ratanya kurang lebih impas (-0.1% per trade)"."""
+    what = "kurang lebih impas" if abs(average_pct) < 0.5 else "untung" if average_pct > 0 else "rugi"
+    return f"rata-ratanya {what} ({_pct(average_pct, 1)} per trade)"
+
+
 def _where(t: ModeTrade, term: str) -> str:
     return f"{'Spot' if t.market == 'spot' else 'Futures 1x'}, {TERM[term]}"
 
@@ -50,7 +65,7 @@ def _side(t: ModeTrade) -> str:
 
 def _title(t: ModeTrade, term: str, more: str = "") -> str:
     sign = layout.BUY if t.side == "long" else layout.SHORT
-    return layout.title(sign, f"{_side(t)} {coin(t.symbol)}", LABEL, f"{_where(t, term)}.{more}")
+    return layout.title(sign, f"{_side(t)} {coin(t.symbol)}", _tag(t), f"{_where(t, term)}.{more}")
 
 
 def _sell(t: ModeTrade) -> str:
@@ -68,8 +83,18 @@ def potential_lines(p: Mapping[str, Any] | None) -> list[str]:
     ]
 
 
-def signal_text(t: ModeTrade, term: str, *, until: datetime | None, close_by: datetime | None) -> str:
-    """A new trade. ``until`` ends the entry and ``close_by`` the trade, of a short-term one."""
+def signal_text(
+    t: ModeTrade,
+    term: str,
+    *,
+    until: datetime | None,
+    close_by: datetime | None,
+    usual: float | None = None,
+) -> str:
+    """A new trade. ``until`` ends the entry and ``close_by`` the trade, of a short-term one. ``usual`` is the
+    average result in history, said of a trial only: a mode has passed its test, a trial has not."""
+    if t.mode in mo.TRIALS:
+        return _trial_signal(t, term, close_by, usual)
     if until is not None:
         zone = dr.entry_zone(t.price, t.atr, 1 if t.side == "long" else -1)
         rows = [("Entry", f"{price_text(zone.low)} - {price_text(zone.high)}", "")]
@@ -100,8 +125,31 @@ def signal_text(t: ModeTrade, term: str, *, until: datetime | None, close_by: da
     )
 
 
+def _trial_signal(t: ModeTrade, term: str, close_by: datetime | None, usual: float | None) -> str:
+    """Says what is being recorded, not what to do: the main mode leaves this trade out."""
+    rows = [("Harga", price_text(t.price), "")]
+    if t.stop is not None:
+        rows.append(("Stop", price_text(t.stop), pct(t.stop, t.price)))
+    rows += [(f"TP{n}", price_text(x), pct(x, t.price)) for n, x in enumerate(t.targets, 1)]
+    how = "Mode utama tidak ambil ini, karena BTC di bawah rata-rata 200 harinya."
+    if close_by is not None:
+        how += f" Catatannya ditutup paling lambat {layout.clock(close_by)}."
+    history = [f"Trade seperti ini di histori {usual_words(usual)}."] if usual is not None else []
+    return layout.message(
+        layout.title(layout.TRIAL, f"{_side(t)} {coin(t.symbol)}", _tag(t), f"{_where(t, term)}."),
+        "\n".join([layout.levels(rows), how, *history]),
+        layout.small(TRIAL_ONLY),
+    )
+
+
 def same_text(t: ModeTrade, term: str) -> str:
     """The futures version of a Spot signal that was just sent."""
+    if t.mode in mo.TRIALS:
+        return layout.message(
+            layout.title(layout.TRIAL, f"{_side(t)} {coin(t.symbol)}", _tag(t), f"{_where(t, term)}."),
+            "Sama dengan BUY Spot dari uji ini yang sedang jalan, dicatat sendiri.",
+            layout.small(TRIAL_ONLY),
+        )
     stop = f", stop {price_text(t.stop)}" if t.stop is not None else ""
     return layout.message(
         _title(t, term),
@@ -117,7 +165,7 @@ def missed_text(t: ModeTrade, term: str, reason: str | None) -> str:
         else "Harga menyentuh stop sebelum entry."
     )
     return layout.message(
-        layout.title(layout.OFF, f"{_side(t)} {coin(t.symbol)} batal", LABEL, _where(t, term)), why
+        layout.title(layout.OFF, f"{_side(t)} {coin(t.symbol)} batal", _tag(t), _where(t, term)), why
     )
 
 
@@ -127,7 +175,7 @@ def target_text(t: ModeTrade, term: str, label: str) -> str:
     part = dr.TREND_PLAN.take_profits[n - 1].fraction * 100
     rest = "stop sisanya dipindah ke harga entry" if n == 1 else "sisanya ikut trailing stop"
     return layout.message(
-        layout.title(layout.GOOD, f"{coin(t.symbol)}: TP{n} tercapai", LABEL, _where(t, term)),
+        layout.title(layout.GOOD, f"{coin(t.symbol)}: TP{n} tercapai", _tag(t), _where(t, term)),
         (f"Harga {price_text(target)}. " if target else "") + f"{_sell(t)} {part:g}%, {rest}.",
     )
 
@@ -136,7 +184,7 @@ def closed_text(t: ModeTrade, term: str) -> str:
     result = _pct((t.result or 0) * 100, 1)
     sign = layout.OFF if result == "0%" else layout.GOOD if (t.result or 0) > 0 else layout.BAD
     return layout.message(
-        layout.title(sign, f"{_sell(t).upper()} {coin(t.symbol)}, hasil {result}", LABEL, _where(t, term)),
+        layout.title(sign, f"{_sell(t).upper()} {coin(t.symbol)}, hasil {result}", _tag(t), _where(t, term)),
         f"Harga {price_text(t.exit_price or 0)}. Alasannya: "
         f"{REASONS.get(t.exit_reason or '', 'semua target tercapai')}.",
         layout.small(f"Hasil setelah biaya, ukuran {t.share * 100:.0f}% modal akun PAPER."),
@@ -165,6 +213,26 @@ def joined_text(name: str, replaces: str | None = None) -> str:
     return layout.message(
         layout.title(layout.TRIAL, "Mode baru ikut uji coba", LABEL, f"{name}."),
         f"Lolos uji histori dan ikut uji coba mulai sekarang.{more}",
+    )
+
+
+def trial_text(tested: Sequence[tuple[str, Mapping[str, Any]]]) -> str:
+    """The first message of the trials that start: name and history test of each."""
+    points = []
+    for name, d in tested:
+        average = d.get("average_pct")
+        points.append(
+            f"{name}: {d.get('trades', 0)} trade di histori, {usual_words(average)}"
+            if average is not None
+            else f"{name}: belum ada trade di histori"
+        )
+    return layout.message(
+        layout.title(layout.TRIAL, "Uji tanpa filter BTC dimulai", LABEL),
+        "Selama BTC di bawah rata-rata 200 harinya, mode utama diam. Trade yang ditahan itu sekarang dicatat "
+        "sendiri, supaya kelihatan apakah filternya memang berguna.",
+        layout.points(points),
+        "Hasilnya tidak dihitung ke syarat uang asli, dan mode utama tidak berubah.",
+        layout.small(TRIAL_ONLY),
     )
 
 

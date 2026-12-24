@@ -200,9 +200,14 @@ async def test_the_page_can_send_it_now(monday: World) -> None:
         assert off.json()["notify_weekly"] is False and off.json()["notify_decisions"] is True
         kept = await api.put("/api/alerts/telegram", headers=write, json={"enabled": True})
         assert kept.json()["notify_weekly"] is False
+        assert kept.json()["notify_trial"] is True
+        silent = await api.put(
+            "/api/alerts/telegram", headers=write, json={"enabled": True, "notify_trial": False}
+        )
+        assert silent.json()["notify_trial"] is False and silent.json()["notify_signals"] is True
 
 
-def test_the_downgrade_keeps_the_recaps_that_were_sent(migrated_db: str) -> None:
+def test_the_downgrade_keeps_the_messages_that_were_sent(migrated_db: str) -> None:
     async def run(sql: str) -> list[Any]:
         engine = create_engine(Settings(DATABASE_URL=migrated_db))
         try:
@@ -214,13 +219,16 @@ def test_the_downgrade_keeps_the_recaps_that_were_sent(migrated_db: str) -> None
 
     asyncio.run(run("DELETE FROM notification_log"))
     asyncio.run(
-        run("INSERT INTO notification_log (fingerprint, kind, text) VALUES ('weekly:x','weekly','x')")
+        run(
+            "INSERT INTO notification_log (fingerprint, kind, text) "
+            "VALUES ('weekly:x','weekly','x'), ('mode:1:new','trial','x')"
+        )
     )
     cfg = Config(str(ENGINE_ROOT / "alembic.ini"))
     cfg.attributes["database_url"] = migrated_db
     try:
         command.downgrade(cfg, "0013")
-        assert asyncio.run(run("SELECT kind FROM notification_log")) == [("decision",)]
+        assert asyncio.run(run("SELECT kind FROM notification_log")) == [("decision",)] * 2
     finally:
         command.upgrade(cfg, "head")
         asyncio.run(run("DELETE FROM notification_log"))

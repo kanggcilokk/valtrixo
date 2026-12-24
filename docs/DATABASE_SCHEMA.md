@@ -73,7 +73,7 @@ transactions on every read (docs/PORTFOLIO.md).
 | `decision_events` | Every change of a decision; `to_decision` is null when the subject is gone | `id` | append-only (trigger) |
 | `mode_trades` | PAPER trades of the trading modes (TRADING_MODES.md), also those their account had no room for (`taken` false) | `id`; unique (`mode`, `symbol`, `signal_at`) | state `waiting`, `open`, `closed` or `missed`; worked out again from the candles at every step |
 | `mode_state` | Per mode: the newest day decided on and BTC against its 200-day average | `mode` | `version` changes start a new comparison |
-| `notification_log` | Outbox and log of the engine's Telegram messages | `id`; unique `fingerprint` | kind `signal`, `exit`, `decision`, `health`, `weekly`; status `queued`, `sent`, `failed`, `muted` |
+| `notification_log` | Outbox and log of the engine's Telegram messages | `id`; unique `fingerprint` | kind `signal`, `exit`, `decision`, `health`, `weekly`, `trial`; status `queued`, `sent`, `failed`, `muted` |
 
 `signals` gains `source` (`strategy` or `engine`), `engine_version`, `entry_until`, `forecast` and `risks`, and the
 states `PENDING_ENTRY` and `INVALIDATED`. `alert_settings` gains `notify_decisions`. A futures contract without a Spot
@@ -145,7 +145,7 @@ alembic downgrade -1          # roll back one revision
 alembic check                 # fail if models and migrations differ
 alembic revision --autogenerate -m "describe change"   # then review the generated file by hand
 ```
-Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0014`
+Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0015`
 (`0002` journal checks, `0003` backtest jobs, `0004` AI analyst, `0005` live signals and alerts, `0006` futures:
 market and side on signals, live strategies and journal trades; leverage and funding on journal trades; futures
 risk settings; `futures_symbols`; short backtest trades; `0007` Spot portfolio: three new tables, nothing else
@@ -158,7 +158,8 @@ were waiting or cancelled before an entry become EXPIRED; `0011` PAPER trades of
 follows: `mode_trade_id` on `portfolio_transactions` (BUY and SELL only) and `trading_journal`, both empty for existing
 rows; its downgrade drops the columns, so only the links are lost; `0013` `ai_explanations`,
 a new table, nothing else changed; its downgrade drops it with the texts; `0014` the weekly recap: a switch on
-`alert_settings` and one more kind in `notification_log`; its downgrade files sent recaps under `decision`).
+`alert_settings` and one more kind in `notification_log`; its downgrade files sent recaps under `decision`; `0015` the trial
+without the BTC filter: another switch and kind in the same two tables, with the same downgrade).
 
 On the VPS, migrations run only through `deploy/vps/migrate.sh` (backup and confirmation first; see
 DEPLOYMENT_GUIDE.md).

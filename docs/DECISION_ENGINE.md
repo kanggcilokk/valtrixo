@@ -174,6 +174,7 @@ can). A failed send is retried up to six times over half an hour; a new signal o
 | SELL or CLOSE advice, at most once a day per decision (HOLD is sent only when it replaces such advice); a proven forecast turning on an open signal, at most every four hours; one health warning when most pairs had no new data for two hours, repeated after six hours at the earliest | Aset dan posisimu |
 | A position that follows a signal: recorded, target reached, sell or close | Aset dan posisimu |
 | The weekly recap | Rekap mingguan |
+| The trial without the BTC filter: start, trades and how they ended | Uji tanpa filter BTC |
 
 Every message is built from the same parts (`alerts/layout.py`): a first line that says on its own what happened,
 because that is all a phone's notification shows; prices under each other in a box narrow enough for a phone; short

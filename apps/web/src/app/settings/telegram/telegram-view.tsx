@@ -36,6 +36,7 @@ function Telegram({ a, onSaved }: { a: AlertSettings; onSaved: () => void }) {
       notify_exits: a.notify_exits,
       notify_decisions: a.notify_decisions,
       notify_weekly: a.notify_weekly,
+      notify_trial: a.notify_trial,
       ...body,
     });
 
@@ -166,6 +167,7 @@ function Telegram({ a, onSaved }: { a: AlertSettings; onSaved: () => void }) {
               ["notify_exits", "Perkembangan sinyal", "Entry, target tercapai, exit dan sinyal batal"],
               ["notify_decisions", "Aset dan posisimu", "Saran JUAL atau TUTUP, dan peringatan kalau data telat"],
               ["notify_weekly", "Rekap mingguan", "Tiap Senin pagi: pasar, hasil PAPER, dan perubahan portfolio"],
+              ["notify_trial", "Uji tanpa filter BTC", "Trade yang ditahan filter. Buat dilihat saja, bukan buat diikuti"],
             ] as const
           ).map(([k, label, about]) => (
             <li key={k}>

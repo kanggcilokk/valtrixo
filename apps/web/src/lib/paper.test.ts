@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { between, cadence, days, paperMarket, percent0, waitingNote } from "./paper.ts";
+import { between, cadence, days, paperMarket, percent0, trialState, waitingNote } from "./paper.ts";
 import type { PaperMode } from "./types.ts";
 
 const mode = (x: Partial<PaperMode>): PaperMode => ({
@@ -49,4 +49,11 @@ test("a trade says what it waits for", () => {
   assert.match(waitingNote({ state: "waiting", until: "2026-12-24T04:00:00Z", hits: [] }, "days"), /zona entry, sampai/);
   assert.equal(waitingNote({ state: "waiting", until: null, hits: [] }, "weeks"), "Dibeli di candle berikutnya");
   assert.equal(waitingNote({ state: "open", until: null, hits: ["tp1"] }, "days"), "TP1 tercapai");
+});
+
+test("the trial without the filter says whether it runs, waits or has nothing to do", () => {
+  assert.match(trialState([mode({ passed: false })]), /setelah uji histori berikutnya/);
+  assert.match(trialState([mode({ strong: null })]), /candle berikutnya/);
+  assert.match(trialState([mode({ strong: false })]), /uji ini jalan/);
+  assert.match(trialState([mode({ strong: true })]), /tidak membuka trade/);
 });

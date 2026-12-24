@@ -563,3 +563,21 @@ def test_the_short_mode_sells_the_bounce_of_a_weak_coin_in_a_healthy_market() ->
     by_key = {m.key: m for m in mo.MODES}
     assert by_key["futures_days_fade"].regime == 1 and by_key["futures_days_short"].regime == -1
     assert by_key["futures_hours_long"].regime == by_key["spot_weeks"].regime == 1
+
+
+def test_a_trial_buys_exactly_what_the_filter_of_its_mode_leaves_out() -> None:
+    by_key = {m.key: m for m in mo.MODES}
+    for key in mo.TRIALS:
+        trial, mode = by_key[key], by_key[str(by_key[key].of)]
+        assert trial.market_filter and (trial.regime, mode.regime) == (-1, 1) and mode.of is None
+        same = ("market", "side", "term", "strategies", "coins", "every", "late_days")
+        assert all(getattr(trial, x) == getattr(mode, x) for x in same)
+        assert not trial.full and not trial.spare  # a comparison: it raises no other mode's bar
+    ends = T0 + np.arange(1, 5, dtype=np.int64) * DAY_MS
+    old, mo.MARKET_DAYS = mo.MARKET_DAYS, 1
+    try:
+        market = mo.Market(ends, np.array([True, False, True, False]))
+        at = ends + HOUR_MS
+        assert (market.at(at, 1) ^ market.at(at, -1)).all()
+    finally:
+        mo.MARKET_DAYS = old

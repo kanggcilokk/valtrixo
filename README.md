@@ -40,6 +40,7 @@ keys, never places orders and never requests withdrawal permissions. Leverage is
 | Step 5b | The AI as explainer: a button that puts a decision into plain words; an answer with a number, promise or advice that is not in the engine's data is refused | **Complete**; needs your own AI key |
 | Step 5c | Clearer pages: one sheet per subject, larger text, explanations folded away, a price line for every trade, and a phone layout of its own | **Complete** |
 | Step 5d | Telegram messages that read well on a phone, and a recap every Monday morning: the market, the PAPER trades, what is still missing before real money, and what the portfolio did | **Complete** |
+| Step 5e | A PAPER trial of the buys that the BTC filter holds back, apart from the modes and never counted for real money, to judge the filter on new days | **Complete** |
 | Next | 14 days of paper trading, hardening | Planned, one pull request per step |
 | Later | One app with the Porto portfolio dashboard | Not scheduled |
 

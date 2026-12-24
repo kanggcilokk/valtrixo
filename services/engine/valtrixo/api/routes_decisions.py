@@ -23,7 +23,7 @@ from valtrixo.db.models import AssetDecision, ModeTrade, SetupRecord, SignalEngi
 from valtrixo.decision import modes as mo
 from valtrixo.decision import records as rec
 from valtrixo.decision import rules as dr
-from valtrixo.decision.progress import progress
+from valtrixo.decision.progress import Progress, progress, trials
 from valtrixo.paper.live import OPEN_STATES
 from valtrixo.signals.strategies import STRATEGIES
 
@@ -196,6 +196,7 @@ class PaperOut(BaseModel):
     enabled: bool
     version: str
     modes: list[PaperModeOut]
+    trials: list[PaperModeOut]  # what the market filter holds back; part of no mode
 
 
 class ResultsOut(BaseModel):
@@ -381,45 +382,50 @@ def _paper_trade(t: ModeTrade, term: str, followed: Container[int] = ()) -> Pape
     )
 
 
+def _paper_mode(p: Progress, followed: Container[int]) -> PaperModeOut:
+    m, state = p.mode, p.state
+    shown = [t for t in p.trades if t.taken]
+    ended = sorted(
+        (t for t in shown if t.state in ("closed", "missed")),
+        key=lambda t: (t.exit_at or t.signal_at, t.id),
+        reverse=True,
+    )
+    return PaperModeOut.model_validate(
+        {
+            "mode": m.key,
+            "market": m.market,
+            "term": m.term,
+            "every_hours": m.every // HOUR_MS,
+            "active": p.active,
+            "passed": p.report is not None,
+            "started_at": state.started_at if state else None,
+            "checked": state.day if state else None,
+            "strong": state.strong if state else None,
+            "distance_pct": state.distance_pct if state else None,
+            "since": state.since if state else None,
+            "note": state.note if state else None,
+            "results": asdict(p.results),
+            "expected": p.expected or None,
+            "ready": p.ready,
+            "needs": [asdict(x) for x in p.needs],
+            "running": [_paper_trade(t, m.term, followed) for t in shown if t.state in mrepo.RUNNING],
+            "finished": [_paper_trade(t, m.term) for t in ended[:FINISHED_SHOWN]],
+        }
+    )
+
+
 @router.get("/api/decisions/paper", response_model=PaperOut)
 async def paper(session: SessionDep, settings: SettingsDep, _: ReadRole) -> PaperOut:
-    """PAPER trades of the modes that passed their history test, next to what that test promised."""
+    """PAPER trades of the modes that passed their history test, next to what that test promised.
+    ``trials`` are the buys the market filter holds back, which belong to no mode."""
     followed = await mrepo.followed(session)
-    out = []
-    for p in await progress(session, settings, datetime.now(UTC)):
-        m, state = p.mode, p.state
-        shown = [t for t in p.trades if t.taken]
-        ended = sorted(
-            (t for t in shown if t.state in ("closed", "missed")),
-            key=lambda t: (t.exit_at or t.signal_at, t.id),
-            reverse=True,
-        )
-        out.append(
-            PaperModeOut.model_validate(
-                {
-                    "mode": m.key,
-                    "market": m.market,
-                    "term": m.term,
-                    "every_hours": m.every // HOUR_MS,
-                    "active": p.active,
-                    "passed": p.report is not None,
-                    "started_at": state.started_at if state else None,
-                    "checked": state.day if state else None,
-                    "strong": state.strong if state else None,
-                    "distance_pct": state.distance_pct if state else None,
-                    "since": state.since if state else None,
-                    "note": state.note if state else None,
-                    "results": asdict(p.results),
-                    "expected": p.expected or None,
-                    "ready": p.ready,
-                    "needs": [asdict(x) for x in p.needs],
-                    "running": [_paper_trade(t, m.term, followed) for t in shown if t.state in mrepo.RUNNING],
-                    "finished": [_paper_trade(t, m.term) for t in ended[:FINISHED_SHOWN]],
-                }
-            )
-        )
-    enabled = settings.decision_engine_enabled and settings.modes_paper_enabled
-    return PaperOut(enabled=enabled, version=mo.MODES_VERSION, modes=out)
+    now = datetime.now(UTC)
+    return PaperOut(
+        enabled=settings.decision_engine_enabled and settings.modes_paper_enabled,
+        version=mo.MODES_VERSION,
+        modes=[_paper_mode(p, followed) for p in await progress(session, settings, now)],
+        trials=[_paper_mode(p, followed) for p in await trials(session, settings, now)],
+    )
 
 
 @router.get("/api/decisions/linkable", response_model=list[LinkableOut])
@@ -427,7 +433,7 @@ async def linkable(session: SessionDep, _: ReadRole, market: Annotated[Market, Q
     """Signals of the last two weeks, and older ones the owner still holds something of. Newest first."""
     since = datetime.now(UTC) - LINKABLE_FOR
     held = await mrepo.followed(session)
-    found = {t.id: t for t in await mrepo.recent(session, mo.MODES_VERSION, market, since)}
+    found = {t.id: t for t in await mrepo.recent(session, mo.MODES_VERSION, market, since, mo.TRIALS)}
     found |= {k: t for k, t in (await mrepo.by_id(session, set(held))).items() if t.market == market}
     return [
         LinkableOut(

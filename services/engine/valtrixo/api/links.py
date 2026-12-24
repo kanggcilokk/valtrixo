@@ -8,6 +8,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from valtrixo.db.models import ModeTrade
+from valtrixo.decision.modes import TRIALS
 
 EARLY = timedelta(minutes=15)  # clocks differ a little, and a signal is timed by its candle
 
@@ -26,6 +27,8 @@ async def check_link(
     if (signal.symbol, signal.market, signal.side) != (symbol, market, side):
         where = "Spot" if signal.market == "spot" else f"Futures {signal.side.upper()}"
         raise refuse(f"sinyal itu untuk {signal.symbol} {where}, bukan untuk trade ini")
+    if signal.mode in TRIALS:
+        raise refuse("itu dari uji tanpa filter BTC, bukan sinyal buat diikuti")
     if at < signal.signal_at - EARLY:
         raise refuse("waktu trade ini sebelum sinyalnya keluar, jadi tidak mungkin mengikutinya")
     return signal
