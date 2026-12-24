@@ -56,6 +56,7 @@ function fromDecision(d: Decision): Todo {
   const parts = [...d.reasons];
   if (sell && d.decision === "PARTIAL_SELL") parts.push(`Jual ${sell} ${c}.`);
   if (d.late) parts.push("Datanya telat, cek harga di Binance dulu.");
+  if (spot && d.details.purpose === null) parts.push("Kalau koin ini buat jangka panjang, pilih tujuannya dulu.");
   return {
     key: `${d.market}-${d.symbol}-${d.ref_id}`,
     rank: "act",
@@ -64,7 +65,7 @@ function fromDecision(d: Decision): Todo {
     text: parts.join(" "),
     ladder: ladderOf(d),
     href: spot ? `/portfolio?asset=${c}` : "/journal",
-    link: spot ? "Buka di Portfolio" : "Buka Jurnal",
+    link: spot ? (d.details.purpose === null ? "Pilih tujuannya" : "Buka di Portfolio") : "Buka Jurnal",
     subject: `held:${d.market}:${d.symbol}:${d.ref_id}`,
     tone: d.decision === "PARTIAL_SELL" ? "brass" : "down",
   };
@@ -133,6 +134,9 @@ export function todos(k: Known, now: number): Todo[] {
     if (noCapital && a.message.startsWith("Isi modal")) tidy("capital", a.message, "/settings", "Isi modal");
     else tidy(a.message, a.message, "/journal", "Buka Jurnal");
   }
+  // with advice to sell, the coin's own item already asks for it
+  const unset = k.decisions.decisions.filter((d) => d.kind === "holding" && d.details.purpose === null && !needsAction(d)).map((d) => coin(d.symbol));
+  if (unset.length) tidy("purpose", `Pilih tujuan buat ${unset.join(", ")}: jangka pendek, jangka panjang atau simpan. Sarannya ikut menyesuaikan.`, "/portfolio", "Pilih");
   if (k.alerts && !(k.alerts.telegram_configured && k.alerts.enabled)) {
     tidy("telegram", "Telegram belum nyambung, jadi sinyal dan saran jual cuma muncul di sini.", "/settings/telegram", "Sambungkan");
   }

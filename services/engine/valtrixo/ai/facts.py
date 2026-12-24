@@ -181,7 +181,17 @@ def held(d: Mapping[str, Any]) -> Facts:
         lines.append(f"Garis stop {price_text(float(line))}{away}. Kalau harga lewat situ, sarannya berubah.")
     if x.get("result_pct") is not None:
         lines.append(f"Hasil posisi ini sekarang {_pct(float(x['result_pct']))}.")
-    if x.get("mode"):
+    if x.get("purpose") == "keep":
+        lines.append(
+            "Pemiliknya memilih Simpan: koin ini tidak pernah disarankan dijual, cuma diberi catatan."
+        )
+    elif x.get("purpose") == "long":
+        lines.append(
+            "Pemiliknya memilih jangka panjang. Aturannya cuma melihat BTC: pegang selama BTC di atas rata-"
+            "rata 200 harinya atau lebih murah dari harga beli rata-rata pemiliknya (MVRV di bawah 1), dan "
+            "di luar pasar kalau dua-duanya tidak terpenuhi."
+        )
+    elif x.get("mode"):
         lines += [f"Posisi ini ikut sinyal {mode_name(x['mode'])}.", exit_rule(x["mode"])]
     else:
         lines.append(

@@ -191,6 +191,11 @@ class Settings(BaseSettings):
     modes_paper_enabled: bool = Field(default=True, alias="MODES_PAPER_ENABLED")
     # The buys that the modes' market filter holds back, followed apart from them to judge the filter --------
     trial_modes_enabled: bool = Field(default=True, alias="TRIAL_MODES_ENABLED")
+    # Fundamentals from the Coin Metrics community API (free, no key), for coins held for the long term ------
+    onchain_enabled: bool = Field(default=True, alias="ONCHAIN_ENABLED")
+    coinmetrics_base_url: str = Field(
+        default="https://community-api.coinmetrics.io/v4", alias="COINMETRICS_BASE_URL"
+    )
     # Telegram messages about the signals of engine v1.0, whose history test lost money. They are still made,
     # followed and logged ------------------------------------------------------------------------------------
     old_engine_messages_enabled: bool = Field(default=False, alias="OLD_ENGINE_MESSAGES_ENABLED")

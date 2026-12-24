@@ -42,17 +42,20 @@ from valtrixo.db.models import (
     AssetDecision,
     MarketSnapshot,
     ModeTrade,
+    PortfolioAsset,
     SetupRecord,
     Signal,
     TradingJournal,
 )
 from valtrixo.decision import holdings as dh
 from valtrixo.decision import linked as lk
+from valtrixo.decision import longterm as lt
 from valtrixo.decision import modes as mo
+from valtrixo.decision import outlook
 from valtrixo.decision import paper as pp
 from valtrixo.decision import rules as dr
 from valtrixo.decision.messages import coin as coin_name
-from valtrixo.decision.messages import decision_text, forecast_text, late_text, signal_text
+from valtrixo.decision.messages import decision_text, forecast_text, late_text, long_term_text, signal_text
 from valtrixo.portfolio.ledger import QUOTE, Kind, replay
 from valtrixo.portfolio.lots import DUST, Coin, split
 from valtrixo.risk.futures import liquidation_price
@@ -69,6 +72,8 @@ RECORD_MAX_AGE = timedelta(days=30)
 REGIME_SYMBOL = "BTCUSDT"
 SETUP_KEY = "engine"  # first part of an engine signal's setup key
 LEFTOVER = Decimal("0.005")  # a free part this small next to followed ones is rounding, not a holding
+TURN_NEWS = timedelta(days=2)  # an older change of the long-term rule is no news
+NO_PURPOSE = "Tujuan koin ini belum kamu pilih, jadi dinilai sebagai jangka pendek. Pilih di Portfolio."
 FORECAST_HORIZONS = ("24H", "3D", "7D")  # those that matter for a trade of days
 HEALTH_EVERY_MS = 6 * HOUR_MS  # a warning about late data is repeated this often at most
 Frames = dict[Timeframe, Bars]
@@ -617,6 +622,12 @@ class DecisionService:
         late: list[str] = []
         kept: set[tuple[str, int]] = set()
         forecasts = await self._forecasts(session, "spot") if state.holdings else {}
+        market = supported = None
+        if any(a.tracked and a.purpose in ("long", "keep") for a in tracked.values()):
+            market = await outlook.market(session, run.bar + BAR_MS)
+            supported = outlook.supported(await outlook.test_report(session))
+            held = {c for c, h in state.holdings.items() if h.quantity > 0}
+            await self._long_term_turn(session, market, bool(supported), tracked, held, now)
         for coin, h in sorted(state.holdings.items()):
             info = tracked.get(coin)
             if h.quantity <= 0 or h.avg_cost is None or (info is not None and not info.tracked):
@@ -656,7 +667,7 @@ class DecisionService:
                 late.append(symbol)
                 continue
             price = float(frames[Timeframe.M15].close[-1])
-            held = dh.HeldCoin(
+            held_coin = dh.HeldCoin(
                 average_cost=float(h.avg_cost),
                 last_buy_ms=int(last.executed_at.timestamp() * 1000),
                 last_buy_price=float(last.price or 0),
@@ -664,20 +675,33 @@ class DecisionService:
                 invalidation=own,
             )
             row = before.get((symbol, 0))
-            try:
-                advice = dh.decide_spot(
-                    held,
-                    frames[Timeframe.D1],
-                    frames[Timeframe.H4],
-                    price,
-                    run.bar + BAR_MS,
-                    forecast_down=self._turned(forecasts.get(symbol, []), 1),
-                    previous=row.details if row else None,
-                    previous_decision=row.decision if row else None,
-                )
-            except dh.NotEnoughDataError as exc:
-                late.append(f"{symbol} ({exc})")
-                continue
+            purpose = info.purpose if info else None
+            if purpose == "keep":
+                advice = lt.decide_keep(held_coin, market, price)
+            elif purpose == "long":
+                was_long = row is not None and row.details.get("purpose") == "long"
+                if was_long and (market is None or market.kind == "unknown"):
+                    late.append(f"{symbol} (data BTC telat)")  # the advice there is stays
+                    continue
+                advice = lt.decide_long(held_coin, market, price, bool(supported))
+            else:
+                try:
+                    advice = dh.decide_spot(
+                        held_coin,
+                        frames[Timeframe.D1],
+                        frames[Timeframe.H4],
+                        price,
+                        run.bar + BAR_MS,
+                        forecast_down=self._turned(forecasts.get(symbol, []), 1),
+                        previous=row.details if row else None,
+                        previous_decision=row.decision if row else None,
+                    )
+                except dh.NotEnoughDataError as exc:
+                    late.append(f"{symbol} ({exc})")
+                    continue
+                advice.details["purpose"] = purpose
+                if purpose is None:
+                    advice.risks.append(NO_PURPOSE)
             await self._advise(
                 session,
                 before,
@@ -697,6 +721,30 @@ class DecisionService:
                     why = "Posisi dari sinyal ini sudah habis terjual atau tracking dimatikan."
                 await drepo.retire(session, row, now, why)
         summary["holdings"] = {"count": len(kept), "stale": late}
+
+    async def _long_term_turn(
+        self,
+        session: AsyncSession,
+        market: lt.MarketNow | None,
+        supported: bool,
+        assets: dict[str, PortfolioAsset],
+        held: set[str],
+        now: datetime,
+    ) -> None:
+        """Tell once that the long-term rule changed sides, where the advice on the coins themselves does not:
+        coins that were sold have none, and a rule without a passed test gives none to sell."""
+        if market is None or market.kind == "unknown" or now - ms_to_datetime(market.since) > TURN_NEWS:
+            return
+        coins = sorted(c for c, a in assets.items() if a.purpose == "long" and a.tracked)
+        about = [c for c in coins if c not in held] if market.hold else [] if supported else coins
+        if about:
+            side = "hold" if market.hold else "out"
+            await drepo.queue_message(
+                session,
+                f"longterm:{side}:{ms_to_datetime(market.since):%Y-%m-%d}",
+                "decision",
+                long_term_text(market, about, supported),
+            )
 
     async def _linked(
         self,

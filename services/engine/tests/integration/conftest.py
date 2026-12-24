@@ -72,6 +72,8 @@ async def sessions(migrated_db: str) -> AsyncIterator[async_sessionmaker[AsyncSe
         await conn.execute(text("DELETE FROM asset_decisions"))
         await conn.execute(text("DELETE FROM notification_log"))
         await conn.execute(text("DELETE FROM setup_records"))
+        await conn.execute(text("DELETE FROM coin_days"))
+        await conn.execute(text("DELETE FROM coin_sources"))
         await conn.execute(text("DELETE FROM signals"))
         await conn.execute(text("DELETE FROM live_strategies"))
         await conn.execute(text("DELETE FROM futures_symbols"))

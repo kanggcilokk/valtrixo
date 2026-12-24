@@ -41,6 +41,7 @@ keys, never places orders and never requests withdrawal permissions. Leverage is
 | Step 5c | Clearer pages: one sheet per subject, larger text, explanations folded away, a price line for every trade, and a phone layout of its own | **Complete** |
 | Step 5d | Telegram messages that read well on a phone, and a recap every Monday morning: the market, the PAPER trades, what is still missing before real money, and what the portfolio did | **Complete** |
 | Step 5e | A PAPER trial of the buys that the BTC filter holds back, apart from the modes and never counted for real money, to judge the filter on new days | **Complete** |
+| Step 6 | What each coin in the portfolio is held for: short term, long term or to keep. A rule of its own for the long term, a tested price range for 3 to 12 months, and the fundamentals of a coin | **Complete**; the rule gives advice to sell only once it passed its test on the server ([LONG_TERM.md](docs/LONG_TERM.md)) |
 | Next | 14 days of paper trading, hardening | Planned, one pull request per step |
 | Later | One app with the Porto portfolio dashboard | Not scheduled |
 

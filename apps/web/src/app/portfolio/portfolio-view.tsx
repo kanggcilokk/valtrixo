@@ -8,10 +8,11 @@ import { Button, Field, Message } from "@/components/Form";
 import { PageHeader } from "@/components/PageHeader";
 import { Ladder } from "@/components/Ladder";
 import { ErrorNote, Loading } from "@/components/States";
-import { DecisionChip, Figure, Figures, More, Panel } from "@/components/ui";
+import { DecisionChip, Figure, Figures, More, Panel, Segments } from "@/components/ui";
 import { DECISION_LABEL, sellQuantity } from "@/lib/decisions";
 import { byCoin, followed, signalName } from "@/lib/follow";
 import { avgPrice, day, price, usdt, when } from "@/lib/format";
+import { afterChoice, PURPOSES, PURPOSES_SHORT, PURPOSE_TEXT } from "@/lib/purpose";
 import { apiSend } from "@/lib/send";
 import { ladderOf } from "@/lib/summary";
 import type {
@@ -25,9 +26,11 @@ import type {
   PortfolioOverview,
   PortfolioTransaction,
   PortfolioTransactionList,
+  Purpose,
 } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 
+import { Outlook } from "./outlook";
 import { TransactionForm } from "./tx-form";
 
 function signed(v: string | null | undefined, suffix = ""): { text: string; tone: string } {
@@ -85,6 +88,7 @@ function CoinDecision({ d, alone, cost }: { d: Decision; alone: boolean; cost: s
   const events = (past.data ?? []).filter((e) => e.kind === "holding" && e.ref_id === d.ref_id).slice(0, 8);
   const sell = sellQuantity(d);
   const coin = d.symbol.replace(/USDT$/, "");
+  const risks = d.risks.filter((x) => !x.startsWith("Tujuan koin ini belum")); // the panel asks for it above
   return (
     <div className="space-y-3">
       <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
@@ -94,7 +98,7 @@ function CoinDecision({ d, alone, cost }: { d: Decision; alone: boolean; cost: s
         </span>
         <span className="num text-xs text-faint">sejak {when(d.since)}</span>
       </p>
-      <Ladder {...ladderOf(d, alone ? cost : null)} />
+      {d.details.purpose === "long" || d.details.purpose === "keep" ? null : <Ladder {...ladderOf(d, alone ? cost : null)} />}
       <p className="max-w-3xl text-muted">{d.reasons.join(" ")}</p>
       {sell ? (
         <p className="max-w-3xl">
@@ -102,7 +106,7 @@ function CoinDecision({ d, alone, cost }: { d: Decision; alone: boolean; cost: s
           sini{followed(d) ? " dan pilih sinyalnya" : ""}.
         </p>
       ) : null}
-      {d.risks.length ? <p className="max-w-3xl text-brass">{d.risks.join(" ")}</p> : null}
+      {risks.length ? <p className="max-w-3xl text-brass">{risks.join(" ")}</p> : null}
       {d.late ? <p className="text-brass">Datanya telat: keputusan ini dari {when(d.data_as_of)}.</p> : null}
       <div className="flex flex-wrap items-center gap-2">
         <Explain subject={`held:${d.market}:${d.symbol}:${d.ref_id}`} />
@@ -122,13 +126,24 @@ function CoinDecision({ d, alone, cost }: { d: Decision; alone: boolean; cost: s
   );
 }
 
-function Holdings({ rows, advice, onOpen }: { rows: PortfolioHolding[]; advice: Advice | null; onOpen: (asset: string) => void }) {
+function Holdings({
+  rows,
+  advice,
+  onOpen,
+  onPurpose,
+}: {
+  rows: PortfolioHolding[];
+  advice: Advice | null;
+  onOpen: (asset: string) => void;
+  onPurpose: (asset: string, purpose: Purpose) => void;
+}) {
   return (
     <div className="overflow-x-auto">
       <table className="grid-table stack">
         <thead>
           <tr>
             <th>Aset</th>
+            <th>Tujuan</th>
             {advice ? <th>Saran</th> : null}
             <th className="r">Jumlah</th>
             <th className="r">Harga rata-rata</th>
@@ -148,6 +163,25 @@ function Holdings({ rows, advice, onOpen }: { rows: PortfolioHolding[]; advice: 
                     {h.asset}
                   </button>
                   {!h.tracked ? <span className="block text-xs text-faint">tidak dipantau</span> : null}
+                </td>
+                <td data-label="Tujuan">
+                  <select
+                    aria-label={`Tujuan ${h.asset}`}
+                    value={h.purpose ?? ""}
+                    onChange={(e) => onPurpose(h.asset, e.target.value as Purpose)}
+                    className={`rounded-sm border bg-ground px-2 py-1.5 ${h.purpose ? "border-rule-strong" : "border-brass text-brass"}`}
+                  >
+                    {h.purpose ? null : (
+                      <option value="" disabled>
+                        Pilih dulu
+                      </option>
+                    )}
+                    {PURPOSES.map(([k, name]) => (
+                      <option key={k} value={k}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
                 </td>
                 {advice ? (
                   <td data-label="Saran" className="wide">
@@ -394,7 +428,24 @@ function AssetPanel({
           <Figure name="Dipegang sejak" value={day(h.first_at)} note={`fee ${usdt(h.fees_usdt)}`} />
         </Figures>
       ) : null}
+      {h ? (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <h3 className="font-semibold">Tujuan</h3>
+            <Segments
+              label={`Tujuan ${asset}`}
+              options={PURPOSES_SHORT}
+              value={h.purpose ?? ("" as Purpose)}
+              onChange={(purpose) => void patch({ purpose }, "Tujuan disimpan. Sarannya dihitung ulang di candle 15 menit berikutnya.")}
+            />
+          </div>
+          <p className={`max-w-3xl ${h.purpose ? "text-muted" : "text-brass"}`}>
+            {h.purpose ? PURPOSE_TEXT[h.purpose] : "Belum dipilih, jadi sementara dinilai sebagai jangka pendek."}
+          </p>
+        </div>
+      ) : null}
       {h ? decisions.map((d) => <CoinDecision key={d.ref_id} d={d} alone={decisions.length === 1} cost={h.avg_cost} />) : null}
+      {h ? <Outlook asset={asset} cost={h.avg_cost ? Number(h.avg_cost) : null} said={decisions.some((d) => d.details.purpose === "long")} /> : null}
       {h ? (
         <div className="space-y-3">
           <div className="grid gap-4 sm:grid-cols-[2fr_1fr]">
@@ -439,9 +490,7 @@ export function PortfolioView() {
   const overview = useApi<PortfolioOverview>("portfolio/overview", 60_000);
   const txs = useApi<PortfolioTransactionList>("portfolio/transactions?limit=300");
   const decisions = useApi<DecisionList>("decisions?market=spot", 60_000);
-  const advice: Advice | null = decisions.data?.enabled
-    ? byCoin(decisions.data.decisions)
-    : null;
+  const advice: Advice | null = decisions.data?.enabled ? byCoin(afterChoice(decisions.data.decisions, overview.data?.holdings ?? [])) : null;
   const [opened, setForm] = useState<{ editing: PortfolioTransaction | null; asset?: string; signal?: number } | null>(null);
   // "?catat=12" comes from a signal's card: a purchase that follows that signal
   const wanted = /^\d+$/.test(params.get("catat") ?? "") ? Number(params.get("catat")) : null;
@@ -473,6 +522,15 @@ export function PortfolioView() {
       reload();
     } catch (err) {
       setNotice({ tone: "error", text: err instanceof Error ? err.message : "Gagal membatalkan transaksi." });
+    }
+  };
+  const choose = async (asset: string, purpose: Purpose) => {
+    try {
+      await apiSend("PATCH", `portfolio/assets/${asset}`, { purpose });
+      setNotice({ tone: "ok", text: `Tujuan ${asset} disimpan. Sarannya dihitung ulang di candle 15 menit berikutnya.` });
+      reload();
+    } catch (err) {
+      setNotice({ tone: "error", text: err instanceof Error ? err.message : "Gagal menyimpan tujuan." });
     }
   };
   const edit = (t: PortfolioTransaction) => {
@@ -535,15 +593,15 @@ export function PortfolioView() {
         flush={Boolean(o?.holdings.length)}
         help={
           <p>
-            Klik nama koinnya untuk rincian. Saran dicek tiap 15 menit: yang ikut sinyal memakai aturan jual sinyal itu, sisanya garis stop umum. Itu saran, Valtrixo
-            tidak pernah menjual sendiri.
+            Klik nama koinnya untuk rincian. Saran dicek tiap 15 menit: yang ikut sinyal memakai aturan jual sinyal itu, sisanya sesuai tujuan yang kamu pilih. Itu saran,
+            Valtrixo tidak pernah menjual sendiri.
           </p>
         }
       >
         {o && o.holdings.length === 0 ? (
           <p className="text-muted">Belum ada koin. Catat BUY pertama, dan deposit USDT kalau mau saldonya ikut benar.</p>
         ) : o ? (
-          <Holdings rows={o.holdings} advice={advice} onOpen={openAsset} />
+          <Holdings rows={o.holdings} advice={advice} onOpen={openAsset} onPurpose={(asset, purpose) => void choose(asset, purpose)} />
         ) : null}
       </Panel>
 

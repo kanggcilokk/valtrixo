@@ -3,13 +3,14 @@ modes (``modes.py``), for both markets.
 
     python -m valtrixo.decision.evaluate                 # everything
     python -m valtrixo.decision.evaluate --market spot
-    python -m valtrixo.decision.evaluate --only modes    # or: engine
+    python -m valtrixo.decision.evaluate --only modes    # or: engine, holdings
     python -m valtrixo.decision.evaluate --dry-run       # print the results, store nothing
 
 Runs after the forecast training in the same low-priority service and reads the same cached history: three
 years of the most liquid pairs of every month, delisted ones included. The weeks mode needs only daily candles
 and goes back to 2019; the first run downloads them. The short-term modes are also tested once on July 2020 to
-November 2023; that history is kept apart and removed when its results are stored. Does nothing unless
+November 2023; that history is kept apart and removed when its results are stored. The rule for coins held for
+the long term (``longterm.py``) is tested on the same daily candles since 2019. Does nothing unless
 DECISION_ENGINE_ENABLED is on; ``--dry-run`` works without it.
 """
 
@@ -21,7 +22,7 @@ import logging
 import math
 import shutil
 import sys
-from collections.abc import Callable, Container, Sequence
+from collections.abc import Awaitable, Callable, Container, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,7 @@ from valtrixo.core.timeframes import DAY_MS, Timeframe, ms_to_datetime, now_ms
 from valtrixo.db import decision_repo as drepo
 from valtrixo.db import trading_repo as trepo
 from valtrixo.db.session import create_engine, session_factory
+from valtrixo.decision import longterm as lt
 from valtrixo.decision import modes as mo
 from valtrixo.decision import records as rec
 from valtrixo.decision import rules as dr
@@ -49,6 +51,7 @@ from valtrixo.forecast.train import (
     lock_history,
     release_memory,
 )
+from valtrixo.market.onchain import CoinMetrics, OnchainError
 from valtrixo.signals.bars import Bars
 from valtrixo.signals.strategies import STRATEGIES
 
@@ -324,6 +327,80 @@ async def older_years(
     return known | {r["mode"]: r for r in found}
 
 
+async def btc_mvrv(settings: Settings) -> dict[int, float]:
+    """BTC's MVRV on every day since 2018, by the start of the day in ms."""
+    client = CoinMetrics(settings.coinmetrics_base_url)
+    try:
+        start = ms_to_datetime(mo.WEEKS_START - DAILY_WARMUP_DAYS * DAY_MS)
+        days = await client.days(["BTC"], start, {"mvrv": "CapMVRVCur"})
+    finally:
+        await client.aclose()
+    return {int(d.day.timestamp() * 1000): d.mvrv for d in days if d.mvrv is not None}
+
+
+async def evaluate_holdings(
+    history: History, end: int, a: Assumptions, mvrv: dict[int, float]
+) -> dict[str, Any]:
+    """The long-term rule against holding and against the general advice, and how often prices ended inside
+    the ranges the page shows."""
+    start = mo.WEEKS_START
+    daily_from = start - DAILY_WARMUP_DAYS * DAY_MS
+    found = await history.collect("spot", start, end, daily_from)
+    if len(found.spans) < MIN_COINS:
+        raise HistoryError(f"hanya {len(found.spans)} koin spot yang punya histori cukup")
+    btc = await history.bars("spot", BTC, Timeframe.D1, daily_from, end, False)
+    dead = set(found.delisted)
+    daily: dict[str, Bars] = {}
+
+    async def load(symbol: str) -> None:
+        daily[symbol] = await history.bars("spot", symbol, Timeframe.D1, daily_from, end, symbol in dead)
+
+    symbols = sorted(found.spans)
+    failed = await history.each("uji simpanan", symbols, load, 2)
+    if len(failed) > 0.1 * len(symbols):
+        raise HistoryError(f"{len(failed)} dari {len(symbols)} koin gagal diunduh")
+    history.progress("menilai hasil")
+    top = {n: largest(found.places, n) for n in (lt.TEST_COINS, lt.RANGE_COINS)}
+    cost = (a.spot_fee_pct + a.slippage_bps / 100) / 100
+    told = await asyncio.to_thread(lt.history_test, daily, top, btc, mvrv, start, end, cost)
+    coins = {
+        "coins": len(top[lt.TEST_COINS]),
+        "delisted_coins": len(dead & set(top[lt.TEST_COINS])),
+        "delisted_known": found.delisted_known,
+    }
+    out: dict[str, Any] = _clean(told | coins)
+    return out
+
+
+def holding_row(r: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "strategy_key": lt.KEY,
+        "market": "spot",
+        "side": "long",
+        "engine_version": lt.VERSION,
+        "tier": "report",
+        "trades": r["buys"],
+        "weeks": (r["to"] - r["from"]) // (7 * DAY_MS),
+        "win_rate": r["ways"]["long"]["won"] if r["ways"] else None,
+        "data_from": ms_to_datetime(int(r["from"])),
+        "data_to": ms_to_datetime(int(r["to"])),
+        "details": r,
+    }
+
+
+def describe_holding(r: dict[str, Any]) -> str:
+    ways = ", ".join(
+        f"{name} {w['average_pct']:+.0f}% (tengah {w['middle_pct']:+.0f}%, sepersepuluh terburuk "
+        f"{w['worst_tenth_pct']:+.0f}%)"
+        for name, w in r["ways"].items()
+    )
+    failed = [c["code"] for c in r["checks"] if not c["passed"]]
+    ranges = ", ".join(f"{x['days']}h {x['inside']:.0%}" for x in r["ranges"] if x["inside"] is not None)
+    return f"{lt.KEY:<26} {r['verdict']:<7} {r['buys']} pembelian: {ways}; di dalam rentang: {ranges}" + (
+        f"; tidak lolos: {', '.join(failed)}" if failed else ""
+    )
+
+
 def mode_rows(
     reports: Sequence[dict[str, Any]], key: Callable[[mo.Mode], str] = mo.row_key
 ) -> list[dict[str, Any]]:
@@ -378,7 +455,9 @@ async def evaluate(
     status: Status | None = None,
     only: str = "all",
     older_history: History | None = None,
+    mvrv: Callable[[], Awaitable[dict[int, float]]] | None = None,
 ) -> tuple[list[Evaluation], list[dict[str, Any]]]:
+    """``mvrv`` replaces the download of BTC's MVRV, in tests."""
     end = end if end is not None else now_ms() // DAY_MS * DAY_MS
     status = status or Status(settings.data_dir, write=False)
     own = history is None
@@ -390,7 +469,7 @@ async def evaluate(
     reports: list[dict[str, Any]] = []
     markets = [m for m in markets if m != "futures" or settings.futures_enabled]
     try:
-        for market in markets if only != "modes" else ():
+        for market in markets if only in ("all", "engine") else ():
             history.progress = lambda text, m=market: status.stage(f"{m}: {text}")  # type: ignore[misc]
             e = await evaluate_market(history, market, end, settings.forecast_train_days, assumptions)
             if sessions is not None:
@@ -399,7 +478,7 @@ async def evaluate(
             out.append(e)
             print(describe(e), flush=True)
             release_memory()
-        for market, term in ((m, t) for t in ("days", "weeks") for m in markets if only != "engine"):
+        for market, term in ((m, t) for t in ("days", "weeks") for m in markets if only in ("all", "modes")):
             label = "jangka panjang" if term == "weeks" else "jangka pendek"
             older: dict[str, dict[str, Any]] = {}
             if term == "days" and before is not None:
@@ -423,6 +502,20 @@ async def evaluate(
             for r in found:
                 print(describe_mode(r), flush=True)
             release_memory()
+        if only in ("all", "holdings") and "spot" in markets and settings.onchain_enabled:
+            history.progress = lambda text: status.stage(f"uji simpanan jangka panjang: {text}")
+            try:
+                values = await (mvrv() if mvrv is not None else btc_mvrv(settings))
+                held = await evaluate_holdings(history, end, assumptions, values)
+            except (OnchainError, HistoryError) as exc:  # last week's result stays
+                log.warning("evaluate.holdings_failed", extra=ctx(error=str(exc)))
+                print(f"{lt.KEY}: tidak bisa diuji sekarang ({exc})", flush=True)
+            else:
+                if sessions is not None:
+                    async with sessions() as session, session.begin():
+                        await drepo.add_records(session, [holding_row(held)])
+                print(describe_holding(held), flush=True)
+            release_memory()
     finally:
         if own:
             await history.aclose()
@@ -430,7 +523,7 @@ async def evaluate(
                 await before.aclose()
     if (
         complete
-        and only != "engine"
+        and only in ("all", "modes")
         and set(markets) == {m for m in MARKETS if m != "futures" or settings.futures_enabled}
     ):
         shutil.rmtree(folder, ignore_errors=True)  # its results are stored and its days never change
@@ -483,7 +576,7 @@ def main(argv: list[str] | None = None) -> int:
     configure_logging(settings.log_level, settings.log_format)
     p = argparse.ArgumentParser(prog="python -m valtrixo.decision.evaluate")
     p.add_argument("--market", choices=("all", *MARKETS), default="all")
-    p.add_argument("--only", choices=("all", "engine", "modes"), default="all")
+    p.add_argument("--only", choices=("all", "engine", "modes", "holdings"), default="all")
     p.add_argument("--dry-run", action="store_true", help="print the results and store nothing")
     args = p.parse_args(argv)
     if not settings.decision_engine_enabled and not args.dry_run:

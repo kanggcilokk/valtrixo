@@ -50,7 +50,9 @@ Conventions:
 
 | Table | Purpose | Key | Notable constraints |
 | --- | --- | --- | --- |
-| `portfolio_assets` | Coins in the Spot portfolio: tracked or not (off stops personal HOLD/SELL advice; transactions stay), the owner's note and optional invalidation price | PK `asset` | code `^[A-Z0-9]{1,20}$`; invalidation > 0 |
+| `portfolio_assets` | Coins in the Spot portfolio: tracked or not (off stops personal HOLD/SELL advice; transactions stay), the owner's note, optional invalidation price, and what it is held for (`purpose`, empty until chosen) | PK `asset` | code `^[A-Z0-9]{1,20}$`; invalidation > 0; purpose `short`, `long` or `keep` |
+| `coin_days` | Fundamentals per coin and day from Coin Metrics: price, market value, MVRV, active addresses. Measures it does not have are empty | PK (`asset`, `day`) | |
+| `coin_sources` | Coins whose fundamentals were asked for, also those Coin Metrics does not have | PK `asset` | |
 | `portfolio_transactions` | BUY, SELL, DEPOSIT and WITHDRAW the owner recorded: quantity, USDT price, fee, fee coin, the fee's USDT value and where it came from (`usdt`, `coin`, `auto` from Binance at the trade's minute, `manual`), time, note, status | `id` | cash moves are USDT only; price for BUY/SELL only; quantity > 0; fee >= 0 with its coin; `status IN ('active','reversed')` with `reversed_at`; indexes `(asset, executed_at)` and `executed_at`; optional FK `mode_trade_id`, the signal it follows (restrict, BUY and SELL only) |
 | `portfolio_transaction_audit` | Every create, edit and reversal with the row before and after, and the reason | `id`; FK transaction (restrict) | `action IN ('create','edit','reverse')`; append-only (trigger) |
 
@@ -68,7 +70,7 @@ transactions on every read (docs/PORTFOLIO.md).
 
 | Table | Purpose | Key | Notable constraints |
 | --- | --- | --- | --- |
-| `setup_records` | How each strategy's setups did in history by the engine's rules, per market and engine version; `strategy_key = 'engine'` holds the walk-forward test (`details`), `mode:…` the test of a trading mode (TRADING_MODES.md). A row per evaluation, the newest counts | `id` | tier `proven`, `trial`, `losing`, `unmeasured` or `report`; index (market, strategy_key, id desc) |
+| `setup_records` | How each strategy's setups did in history by the engine's rules, per market and engine version; `strategy_key = 'engine'` holds the walk-forward test (`details`), `mode:…` the test of a trading mode (TRADING_MODES.md), `holding:long` that of the long-term rule (LONG_TERM.md). A row per evaluation, the newest counts | `id` | tier `proven`, `trial`, `losing`, `unmeasured` or `report`; index (market, strategy_key, id desc) |
 | `asset_decisions` | The current decision per subject: a pair, a held coin (`ref_id` = the signal a part of it follows, 0 for the rest) or a journal position (`ref_id` = journal id), with reasons, risks, score and the data's time | `id`; unique (market, symbol, kind, ref_id) | decision and kind lists; FK signal (set null) |
 | `decision_events` | Every change of a decision; `to_decision` is null when the subject is gone | `id` | append-only (trigger) |
 | `mode_trades` | PAPER trades of the trading modes (TRADING_MODES.md), also those their account had no room for (`taken` false) | `id`; unique (`mode`, `symbol`, `signal_at`) | state `waiting`, `open`, `closed` or `missed`; worked out again from the candles at every step |
@@ -145,7 +147,7 @@ alembic downgrade -1          # roll back one revision
 alembic check                 # fail if models and migrations differ
 alembic revision --autogenerate -m "describe change"   # then review the generated file by hand
 ```
-Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0015`
+Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0016`
 (`0002` journal checks, `0003` backtest jobs, `0004` AI analyst, `0005` live signals and alerts, `0006` futures:
 market and side on signals, live strategies and journal trades; leverage and funding on journal trades; futures
 risk settings; `futures_symbols`; short backtest trades; `0007` Spot portfolio: three new tables, nothing else
@@ -159,7 +161,9 @@ follows: `mode_trade_id` on `portfolio_transactions` (BUY and SELL only) and `tr
 rows; its downgrade drops the columns, so only the links are lost; `0013` `ai_explanations`,
 a new table, nothing else changed; its downgrade drops it with the texts; `0014` the weekly recap: a switch on
 `alert_settings` and one more kind in `notification_log`; its downgrade files sent recaps under `decision`; `0015` the trial
-without the BTC filter: another switch and kind in the same two tables, with the same downgrade).
+without the BTC filter: another switch and kind in the same two tables, with the same downgrade; `0016` coins held for the long
+term: `purpose` on `portfolio_assets`, empty for existing coins, and the tables `coin_days` and `coin_sources`; its downgrade
+drops them, so the choices are lost and the fundamentals are downloaded again).
 
 On the VPS, migrations run only through `deploy/vps/migrate.sh` (backup and confirmation first; see
 DEPLOYMENT_GUIDE.md).

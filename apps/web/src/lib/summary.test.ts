@@ -133,3 +133,15 @@ test("a condition says how far it is, or that it cannot be judged yet", () => {
   assert.equal(needText({ code: "average", met: true, have: 1.24, need: 0 }), "+1.2%, minimal di atas 0%");
   assert.equal(needText({ code: "fall", met: true, have: 6.4, need: 24.1 }), "-6.4%, batas -24%");
 });
+
+test("a coin without a purpose asks for one, once", () => {
+  const quiet = todos(known({}, [advice({ details: { purpose: null } }), advice({ details: { purpose: "long" } })]), NOW);
+  assert.deepEqual(ranks(quiet), ["tidy"]);
+  assert.match(quiet[0].text, /Pilih tujuan buat ETH:/);
+  const sell = todos(known({}, [advice({ decision: "FULL_SELL", details: { purpose: null, quantity: "2", sell_pct: 1 } })]), NOW);
+  assert.deepEqual(ranks(sell), ["act"]);
+  assert.match(sell[0].text, /jangka panjang, pilih tujuannya dulu/);
+  assert.equal(sell[0].link, "Pilih tujuannya");
+  const chosen = todos(known({}, [advice({ decision: "FULL_SELL", details: { purpose: "short" } })]), NOW);
+  assert.equal(chosen[0].link, "Buka di Portfolio");
+});
