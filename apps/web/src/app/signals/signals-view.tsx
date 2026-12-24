@@ -345,7 +345,7 @@ export function SignalsView() {
 
   return (
     <div className="space-y-5">
-      <PageHeader title="Sinyal" lead="Trade PAPER dari mode yang lolos uji histori. Sinyal artinya semua aturan terpenuhi di candle yang sudah tutup, bukan ramalan.">
+      <PageHeader title="Sinyal" lead="Trade PAPER, tanpa uang asli. Sinyal artinya semua aturan terpenuhi di candle yang sudah tutup, bukan ramalan.">
         <span className="text-xs">{live.data ? <EngineStatus engine={live.data.engine} /> : null}</span>
       </PageHeader>
       <PaperModes />

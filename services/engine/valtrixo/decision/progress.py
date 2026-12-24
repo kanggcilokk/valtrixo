@@ -19,7 +19,7 @@ from valtrixo.db.models import ModeState, ModeTrade, SetupRecord
 from valtrixo.decision import modes as mo
 from valtrixo.decision import paper as pp
 from valtrixo.decision import ready as rd
-from valtrixo.decision.paper_service import PAPER_MODES, active, selected, siblings
+from valtrixo.decision.paper_service import PAPER_MODES, active, selected, siblings, usable_reports
 from valtrixo.decision.paper_service import trials as paper_trials
 from valtrixo.forecast.history import BTC
 from valtrixo.signals.bars import Bars
@@ -40,7 +40,10 @@ class Results:
 class Progress:
     mode: mo.Mode
     active: bool  # may open trades; not for a version that another one replaced
-    report: SetupRecord | None  # the history test it passed
+    passed: (
+        bool  # its history test; without it only a mode in ``modes.UNPROVEN`` runs, and never for real money
+    )
+    report: SetupRecord | None  # that test
     state: ModeState | None
     trades: list[ModeTrade]
     results: Results
@@ -102,7 +105,7 @@ def _expected(report: SetupRecord | None) -> dict[str, float]:
 
 async def progress(session: AsyncSession, settings: Settings, now: datetime) -> list[Progress]:
     """Every mode that trades on PAPER, did so before, or still has to pass its test."""
-    reports = await mrepo.passed_reports(session, mo.MODES_VERSION)
+    reports, unproven = await usable_reports(session)
     states = await _states(session)
     rows = await mrepo.trades(session, mo.MODES_VERSION, PAPER_MODES)
     chosen = active(reports)
@@ -127,8 +130,9 @@ async def progress(session: AsyncSession, settings: Settings, now: datetime) -> 
             days = open_days[m.market, start]
         got, expected = results(mine, start, now), _expected(report)
         done = [t.result * 100 for t in mine if t.state == "closed" and t.result is not None]
-        needs = rd.needs(m.key in chosen, days, done, got.max_drawdown_pct, expected)
-        out.append(Progress(m, m.key in chosen, report, state, mine, got, expected, needs))
+        passed = report is not None and mo.row_key(m) not in unproven
+        needs = rd.needs(passed and m.key in chosen, days, done, got.max_drawdown_pct, expected)
+        out.append(Progress(m, m.key in chosen, passed, report, state, mine, got, expected, needs))
     return out
 
 
@@ -151,7 +155,8 @@ async def trials(session: AsyncSession, settings: Settings, now: datetime) -> li
             tested.get(mo.row_key(m)),
         )
         got = results(mine, state.started_at if state else None, now)
-        out.append(Progress(m, report is not None, report, state, mine, got, _expected(report), []))
+        known = report is not None
+        out.append(Progress(m, known, known, report, state, mine, got, _expected(report), []))
     return out
 
 

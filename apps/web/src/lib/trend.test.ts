@@ -28,7 +28,9 @@ const paper = { enabled: true, modes: [mode], trend: [btc, eth] } as unknown as 
 
 test("the cards are there only once the mode may trade", () => {
   assert.equal(trendMode(paper), mode);
-  assert.equal(trendMode({ ...paper, modes: [{ ...mode, active: false }] }), null);
+  const stopped = { ...mode, active: false };
+  assert.equal(trendMode({ ...paper, modes: [stopped] }), stopped); // its trade still runs
+  assert.equal(trendMode({ ...paper, modes: [{ ...stopped, running: [] }] }), null);
   assert.equal(trendMode({ ...paper, enabled: false }), null);
   assert.equal(trendMode(null), null);
 });

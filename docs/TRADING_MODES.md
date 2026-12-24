@@ -222,6 +222,10 @@ These coins all survived, and everything before 24 December 2026 was looked at. 
 older years, decides: `spot_orders` is a candidate like any other and must meet all conditions. Next to it stand the orders
 alone and 10 and 20 coins. Until it passes, Spot goes on with the hourly signals and nothing changes.
 
+**On the server, 24 December 2026:** passed, not proven. December 2023 to December 2026, 66 coins, seven of them dead: +74%, 20% a
+year, fall 20%, 293 trades, against +45%, 13% and 23% for the hourly signals alone. July 2020 to November 2023: +228%, fall 16%.
+After a tax of 1% on every sale 9% a year is left, with a fall of 27%. It is the Spot mode of PAPER from then on.
+
 ### Trading more often: tried on 24 December 2026 and left out
 
 The owner asked for more trades that still earn, also while BTC is weak. Nothing below is in the application: it earns too little or
@@ -371,6 +375,28 @@ futures fees, 0.05% slippage, spread, and a constant funding of 0.02% a day paid
 
 Per year: +46 (2020), +51 (2021), 0 (2022), +19 (2023), +9 (2024), +8 (2025), +20 (2026).
 
+**On the server, 24 December 2026,** with Binance Futures' own candles and funding: **not passed**.
+
+| | Result | A year | Deepest fall |
+| --- | --- | --- | --- |
+| The rule, 98 trades, about 47% won | +207% | +18% | 16% |
+| Costs doubled | +200% | +17% | 16% |
+| After a tax of 1% on every sale | +174% | +16% | 17% |
+| Without its five best trades | +42% | +5% | 19% |
+| Long only / short only | +147% / +24% | +14% / +3% | 19% / 11% |
+| Better than 100% of 200 accounts at the wrong time, middle | +22% | | |
+
+Per year: +43, +38, −1, +17, +5, +8, +18 (2020 to 2026), so about 10% a year over the last three. Five of six conditions were met.
+`potential_right` was not: the share of winners was right (46% announced, 47% real), but too few or too many of them fell in the
+range that should hold half. There are only about 30 winners to judge that by; shuffling the trades of the rehearsal above
+makes this condition fail one time in ten by luck alone.
+
+**It runs on PAPER all the same** (step 5i, `UNPROVEN` in `decision/modes.py`), at the owner's request after seeing this result. The
+conditions were not changed: it has not passed, the pages and messages say so, and "Uji histori" stays open among the conditions for
+real money. It runs only as long as `potential_right` is the one condition it misses, and the figures that were not right are not
+told: a signal gives entry, stop, size and the share of winners, not what such trades usually earned. PAPER uses no money, and
+trades that nobody has seen yet are what can settle it. When a weekly run passes, all of this ends by itself.
+
 **What speaks against it.**
 
 - Holding BTC earned more. This rule earned with a fifth of the fall, and it depends on a few large moves: without the five best
@@ -395,8 +421,8 @@ a year, short −5%, so no shorts on other coins.
 licensed exchanges in Indonesia, 1% abroad (`after_tax`). It is taken from the position's value on every trade, winners and losers.
 Whether and how it applies to futures is for a tax adviser to say.
 
-**On the pages.** Ringkasan and Sinyal show one card per coin: LONG, SHORT or TUNGGU, the three averages, the daily close that
-changes something, and for a running trade its stop, size and what a stop costs. The cards appear only once the mode has passed.
+**On the pages.** Ringkasan and Sinyal show one card per coin, marked "Belum lolos uji" as long as that is so: LONG, SHORT or TUNGGU, the three averages, the daily close that
+changes something, and for a running trade its stop, size and what a stop costs. The cards appear only while the mode may run or still has a trade.
 
 ### Expect long silences
 

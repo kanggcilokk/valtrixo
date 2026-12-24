@@ -614,6 +614,19 @@ as it is.
 
 Nothing was removed and nothing works differently; only the dashboard changed. Database: none. Rollback: the previous commit.
 
+## Step 5i: BTC and ETH on PAPER without having passed — complete
+
+| Work | Where |
+| --- | --- |
+| The mode runs while the only condition it misses is the one on its own potential figures; any other miss keeps it off. The conditions did not change, and it does not count as passed | `decision/modes.py` (`UNPROVEN`, `runs_unproven`), `decision/paper_service.py` (`usable_reports`), `decision/progress.py` |
+| Figures that missed their check are not told, by any mode | `decision/paper.py` (`potential_for`), `decision/paper_messages.py` |
+| "Belum lolos uji" on the cards, in the first message, in each signal, in the recap and in what the AI is told; Performa says which part of a condition was missed | `components/TrendCards.tsx`, `app/performance/modes.tsx`, `decision/weekly.py`, `ai/facts.py` |
+
+Asked for by the owner after the test on the server. Why, and the results: [TRADING_MODES.md](TRADING_MODES.md), "BTC and ETH, long
+and short".
+
+Database: none. Rollback: the previous commit; the mode then waits again, and a running PAPER trade of it is still followed.
+
 ## Step 6: coins held for the long term — complete
 
 | Work | Where |

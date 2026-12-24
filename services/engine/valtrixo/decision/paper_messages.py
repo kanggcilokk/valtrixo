@@ -73,6 +73,9 @@ def _sell(t: ModeTrade) -> str:
     return "Jual" if t.market == "spot" else "Tutup"
 
 
+UNPROVEN = "Perkiraan untung per trade-nya belum cocok dengan kenyataan, jadi angkanya tidak ditulis."
+
+
 def potential_lines(p: Mapping[str, Any] | None) -> list[str]:
     if not p:
         return []
@@ -91,9 +94,12 @@ def signal_text(
     until: datetime | None,
     close_by: datetime | None,
     usual: float | None = None,
+    won: float | None = None,
 ) -> str:
     """A new trade. ``until`` ends the entry and ``close_by`` the trade, of a short-term one. ``usual`` is the
-    average result in history, said of a trial only: a mode has passed its test, a trial has not."""
+    average result in history, said of a trial only: a mode has passed its test, a trial has not. ``won`` is
+    the share of winners in history of a mode that runs without having passed: what they earned is left
+    out."""
     if t.mode in mo.TRIALS:
         return _trial_signal(t, term, close_by, usual)
     if until is not None:
@@ -130,6 +136,9 @@ def signal_text(
         _title(t, term, f" Ukuran {t.share * 100:.0f}% modal akun PAPER."),
         "\n".join([layout.levels(rows), *how]),
         layout.section("Potensi", *potential_lines(t.potential)),
+        layout.section("Belum lolos uji histori", f"{UNPROVEN} Yang untung {won * 100:.0f} dari 100 trade.")
+        if won is not None
+        else "",
         layout.section("Sampai kapan", *end),
         layout.small(NOTHING),
     )
@@ -313,6 +322,9 @@ def trend_start_text(tested: Mapping[str, Any], late: Sequence[tuple[str, str, i
             for symbol, side, days in late
         ],
         *history,
+        f"<b>Belum lolos uji histori.</b> {UNPROVEN} Selama begitu, syarat uang asli belum terpenuhi."
+        if mo.missed(tested)
+        else "",
         layout.small(NOTHING),
     )
 

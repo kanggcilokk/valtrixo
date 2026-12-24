@@ -177,7 +177,7 @@ function Results({ modes, trial = false }: { modes: PaperMode[]; trial?: boolean
                 <td className="min-w-44 !whitespace-normal">
                   <span className="font-medium">{MODE_NAMES[m.mode] ?? m.mode}</span>
                   <span className="block text-xs text-muted">
-                    {m.active ? cadence(m) : m.passed ? "versi lama, tidak membuka trade baru" : trial ? "belum diukur di histori" : "belum lolos uji histori"}
+                    {m.active ? `${cadence(m)}${m.passed || trial ? "" : ", belum lolos uji histori"}` : m.passed ? "versi lama, tidak membuka trade baru" : trial ? "belum diukur di histori" : "belum lolos uji histori"}
                     {m.active ? (m.started_at ? `, sejak ${when(m.started_at)}` : ", belum mulai") : null}
                   </span>
                 </td>

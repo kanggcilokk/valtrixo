@@ -423,10 +423,10 @@ def account_days(trades: Sequence[Counted], start: int, end: int) -> list[float]
 
 # ------------------------------------------------------------------------------------------- potential
 def potential_for(report: Mapping[str, Any], stop_distance: float) -> dict[str, Any] | None:
-    """What trades of this mode usually did, scaled to this coin's stop. None when the report has no figures.
-    History, not a promise."""
+    """What trades of this mode usually did, scaled to this coin's stop. None when the report has no figures,
+    or found that they were not right before. History, not a promise."""
     p = report.get("potential")
-    if not p or not p.get("stop_pct"):
+    if not p or not p.get("stop_pct") or mo.POTENTIAL_CHECK in mo.missed(report):
         return None
     k = stop_distance * 100 / abs(float(p["stop_pct"]))
     return {

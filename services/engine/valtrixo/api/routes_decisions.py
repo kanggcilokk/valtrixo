@@ -372,7 +372,11 @@ async def modes(session: SessionDep, _: ReadRole) -> ModesOut:
         evaluation=reported(worker.get("evaluation"), datetime.now(UTC)),
         measured_at=max((r.created_at for r in rows), default=None),
         # what a mode is compared with can change after its test ran: a daily mode became a spare
-        modes=[_shown(r.details) | {"compare_with": m.of if m.of in keys else None} for m, r in stored],
+        modes=[
+            _shown(r.details)
+            | {"compare_with": m.of if m.of in keys else None, "unproven": mo.runs_unproven(m.key, r.details)}
+            for m, r in stored
+        ],
     )
 
 
@@ -435,7 +439,7 @@ def _paper_mode(p: Progress, followed: Container[int]) -> PaperModeOut:
             "every_hours": m.every // HOUR_MS,
             "filtered": m.market_filter,
             "active": p.active,
-            "passed": p.report is not None,
+            "passed": p.passed,
             "started_at": state.started_at if state else None,
             "checked": state.day if state else None,
             "strong": state.strong if state else None,
