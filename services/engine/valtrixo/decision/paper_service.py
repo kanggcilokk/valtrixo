@@ -65,6 +65,7 @@ BAR_MS = rec.M15
 # Each line: a mode, then its spares. Spot comes first: a futures signal refers to the Spot trade of that coin
 PAPER_GROUPS = (
     ("spot_orders", "spot_hours", "spot_days"),
+    ("spot_fall",),
     ("futures_hours_long", "futures_days_long"),
     ("spot_weeks",),
     ("futures_hours_fade", "futures_days_fade"),
@@ -74,6 +75,7 @@ NAMES = {
     "spot_orders": "Spot jangka pendek (order pagi, sisanya dicek tiap jam)",
     "spot_hours": "Spot jangka pendek (dicek tiap jam)",
     "spot_days": "Spot jangka pendek (dicek tiap hari)",
+    "spot_fall": "Spot saat jatuh tajam (dicek tiap jam)",
     "futures_hours_long": "Futures LONG (dicek tiap jam)",
     "futures_days_long": "Futures LONG (dicek tiap hari)",
     "spot_weeks": "Spot jangka panjang (dicek tiap hari)",
@@ -376,7 +378,7 @@ class ModesPaper:
             return  # the next morning's list says which orders to cancel
         if only_order and t.state == "open" and t.entry_at is not None:
             until = t.entry_at + timedelta(minutes=15 * dr.ENTRY_BARS)
-            close_by = t.entry_at + timedelta(hours=dr.TREND_PLAN.max_hold_hours)
+            close_by = t.entry_at + timedelta(hours=mo.plan_of(m.key).max_hold_hours)
             body = text.order_hit_text(t, m.term, price=price, until=until, close_by=close_by)
             await tell("hit", body, "signal")
         if t.state == "missed":
@@ -444,7 +446,7 @@ class ModesPaper:
         held = await self._held(session, m)
         on_spot = await self._on_spot(session, m)
         until = ms_to_datetime(at + dr.ENTRY_BARS * BAR_MS) if m.term == "days" else None
-        close_by = until + timedelta(hours=dr.TREND_PLAN.max_hold_hours) if until is not None else None
+        close_by = until + timedelta(hours=mo.plan_of(m.key).max_hold_hours) if until is not None else None
         new = 0
         for c in sorted(found, key=lambda c: (-c.volume, c.symbol)):
             first = self._levels(m, c, at, now, costs)

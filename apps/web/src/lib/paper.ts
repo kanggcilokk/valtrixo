@@ -4,6 +4,7 @@ import type { PaperMode, PaperTrade } from "./types";
 
 export const MODE_NAMES: Record<string, string> = {
   spot_orders: "Spot jangka pendek",
+  spot_fall: "Spot saat jatuh tajam",
   spot_hours: "Spot jangka pendek",
   spot_days: "Spot jangka pendek",
   futures_hours_long: "Futures LONG",
@@ -19,7 +20,7 @@ export const EXIT_WORDS: Record<string, string> = {
   stop: "Kena stop loss",
   breakeven: "Kena stop di harga entry",
   trail: "Kena trailing stop",
-  time: "Sudah 7 hari",
+  time: "Batas waktunya habis",
   trend: "Trend patah",
   market: "BTC di bawah rata-rata 200 hari",
   gone: "Koin berhenti diperdagangkan",
@@ -48,6 +49,9 @@ export function waitingNote(t: Pick<PaperTrade, "state" | "until" | "hits">, ter
   if (term === "weeks" || !t.until) return "Dibeli di candle berikutnya";
   return `Menunggu harga di zona entry, sampai ${clock(t.until)}`;
 }
+
+/** "paling lama 2 hari": how long a short-term trade of this mode lasts at most. */
+export const longest = (m: { hold_days?: number | null }) => `paling lama ${m.hold_days ?? 7} hari`;
 
 /** The mode that lists buy orders every morning. */
 export const ORDERS_MODE = "spot_orders";

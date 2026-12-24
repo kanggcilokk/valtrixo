@@ -42,6 +42,17 @@ TREND_PLAN = ExitPlan(
     breakeven_after_tp1=True,
 )
 
+# A bounce after a sharp fall is over within days: no targets, the same distance to the stop, two days at most
+FALL_PLAN = ExitPlan(
+    0.05,
+    (),
+    max_hold_hours=48,
+    stop_mode="atr",
+    atr_mult=2.0,
+    breakeven_after_tp1=False,
+)
+PLANS = {"trend": TREND_PLAN, "fall": FALL_PLAN}
+
 # The history used for records has hourly candles, so strategies that decide on 15m candles cannot be measured
 # and give no signals. Long-term strategies hold for months; the engine is for trades of up to a week.
 SOURCES: tuple[str, ...] = tuple(
@@ -65,7 +76,12 @@ Agreement = Literal["with", "against", "none"]
 def plan_for(key: str) -> ExitPlan:
     """The exit plan the engine uses for a strategy, live and in the record."""
     preset = any_strategy(key).spec.default_preset
-    return TREND_PLAN if preset == "trend" else PRESETS[preset]
+    return PLANS[preset] if preset in PLANS else PRESETS[preset]
+
+
+def hold_words(plan: ExitPlan) -> str:
+    """How long a trade may last at most: "7 hari"."""
+    return f"{plan.max_hold_hours / 24:g} hari"
 
 
 def sources(market: str, side: str | None = None) -> list[str]:

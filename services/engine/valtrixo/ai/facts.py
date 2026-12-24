@@ -67,6 +67,8 @@ def mode_name(mode: str) -> str:
     if m is None:
         return mode
     where = "Spot" if m.market == "spot" else f"Futures {'LONG' if m.side > 0 else 'SHORT'}"
+    if m.strategies == mo.FALL:
+        return f"{where} beli saat jatuh tajam"
     return f"{where} jangka {'pendek' if m.term == 'days' else 'panjang'}"
 
 
@@ -76,6 +78,8 @@ def entry_rule(mode: str) -> str:
         return ""
     if m.term == "weeks":
         rule = "harga penutupan harian di atas harga 10, 20, 40 dan 80 hari sebelumnya"
+    elif m.strategies == mo.FALL:
+        rule = "koin besar yang turun lebih dari 1.25 kali gerak hariannya yang biasa, hanya dalam 4 jam"
     elif m.side > 0:
         rule = "harga tembus di atas harga tertinggi 20 hari terakhir"
     else:
@@ -89,10 +93,14 @@ def exit_rule(mode: str) -> str:
             "Aturan keluar mode ini: dijual kalau paling banyak dua dari empat ukuran trend-nya masih naik, "
             "kalau BTC turun ke bawah rata-rata 200 harinya, atau kalau kena stop loss."
         )
-    parts = [f"{tp.fraction * 100:g}%" for tp in dr.TREND_PLAN.take_profits]
+    plan = mo.plan_of(mode)
+    longest = dr.hold_words(plan)
+    if not plan.take_profits:
+        return f"Aturan keluar mode ini: kena stop loss, atau dijual semua paling lama setelah {longest}."
+    parts = [f"{tp.fraction * 100:g}%" for tp in plan.take_profits]
     return (
         f"Aturan keluar mode ini: {parts[0]} ditutup di TP1 lalu stop digeser ke harga entry, {parts[1]} "
-        "ditutup di TP2, sisanya ikut trailing stop, dan semuanya ditutup paling lama setelah 7 hari."
+        f"ditutup di TP2, sisanya ikut trailing stop, dan semuanya ditutup paling lama setelah {longest}."
     )
 
 
