@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { between, cadence, days, longest, paperMarket, percent0, trialState, waitingNote } from "./paper.ts";
+import { between, cadence, days, paperMarket, percent0, trialState, waitingNote } from "./paper.ts";
 import type { PaperMode } from "./types.ts";
 
 const mode = (x: Partial<PaperMode>): PaperMode => ({
@@ -10,7 +10,6 @@ const mode = (x: Partial<PaperMode>): PaperMode => ({
   term: "days",
   passed: true,
   every_hours: 1,
-  hold_days: 7,
   active: true,
   started_at: null,
   checked: null,
@@ -37,8 +36,6 @@ test("a range of potential reads as one figure when both ends round to the same"
   assert.equal(days([2.6, 7]), "3 sampai 7 hari");
   assert.equal(cadence({ every_hours: 1 }), "dicek tiap jam");
   assert.match(cadence({ every_hours: 24 }), /sekali sehari/);
-  assert.equal(longest({ hold_days: 2 }), "paling lama 2 hari");
-  assert.equal(longest({}), "paling lama 7 hari"); // results from before it was measured per mode
   assert.match(cadence({ mode: "spot_orders", every_hours: 1 }), /^order pagi 07:00 WIB/);
 });
 

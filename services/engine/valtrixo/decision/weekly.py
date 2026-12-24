@@ -47,7 +47,6 @@ NAMES = {
     "spot_days": "Spot pendek",
     "futures_hours_long": "LONG",
     "futures_days_long": "LONG",
-    "spot_fall": "Spot jatuh",
     "spot_weeks": "Spot panjang",
     "futures_hours_fade": "SHORT",
     "futures_days_fade": "SHORT",

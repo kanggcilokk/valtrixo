@@ -83,14 +83,13 @@ async def test_records_and_the_engine_test_are_stored_per_market(
         assert [by_mode[k]["delisted_coins"] for k in ("spot_hours_10", "spot_hours")] == [0, 1]
         assert by_mode["spot_hours_10"]["trades"] < by_mode["spot_hours_all"]["trades"]
         full = {m.key for m in mo.MODES if m.full}
-        assert len(full) == 8
+        assert len(full) == 7
         placed = by_mode["spot_orders"]["orders"]
         assert placed["placed"] > placed["hit"] > 0 and by_mode["spot_hours"]["orders"] is None
         assert by_mode["spot_orders_only"]["orders"]["signals"] == 0 < placed["signals"]
         for r in modes:
             compared = r["mode"] in full
-            # this calm made-up market has no sharp falls: nothing to compare, and the check stays unmet
-            assert (r["random"] is not None) == (compared and r["trades"] > 0)
+            assert (r["random"] is not None) == compared
             assert ("better_than_random" in {c["code"] for c in r["checks"]}) == compared
             assert (r["unseen"] is not None) == (r["compare_with"] is None)
         kept = await drepo.newest_records(session, "spot", mo.MODES_VERSION)

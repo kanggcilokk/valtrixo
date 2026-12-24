@@ -4,7 +4,6 @@ never in the way of the decision engine."""
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from datetime import datetime, timedelta
 from typing import Any
 
 import httpx
@@ -504,59 +503,6 @@ async def test_the_strategy_itself_decides_on_the_daily_close(world: World) -> N
     assert "SOLUSDT" not in await world.trades("spot_days")
 
 
-async def test_a_sharp_fall_is_bought_within_the_hour_and_sold_after_two_days(world: World) -> None:
-    """The real rule on real candle series: no targets, and out when the two days are over."""
-    await healthy(world)
-    await world.report("spot_fall")
-
-    async def hours(first: int, prices: dict[str, list[float]]) -> None:
-        for symbol, x in prices.items():
-            c = np.array(x)
-            for tf, step in ((Timeframe.H1, 1), (Timeframe.H4, 4)):
-                part = c[step - 1 :: step]
-                t = first + tf.milliseconds * np.arange(len(part), dtype=np.int64)
-                await world.put(symbol, Bars(tf, t, part, part * 1.001, part * 0.999, part, part * 0 + 1e3))
-
-    await hours(world.day - 400 * HOUR_MS, {s: [world.last[s]] * 400 for s in COINS})
-    for symbol in COINS:
-        t = world.day - BAR * np.arange(200, 0, -1, dtype=np.int64)
-        x = np.full(200, world.last[symbol])
-        await world.put(symbol, Bars(Timeframe.M15, t, x, x, x, x, x * 0 + 1e3))
-    await world.close()
-    assert await world.trades("spot_fall") == {}
-    assert "Spot saat jatuh tajam" in world.telegram.texts()[0]
-
-    # ETH falls 6% in the first hour of the day, three times what it usually moves in one
-    p = world.last["ETHUSDT"]
-    await hours(world.day, {s: [world.last[s] * (0.94 if s == "ETHUSDT" else 1.0)] for s in COINS})
-    await world.step({"ETHUSDT": 0.94}, bars=4)
-    t = (await world.trades("spot_fall"))["ETHUSDT"]
-    assert set(await world.trades("spot_fall")) == {"ETHUSDT"}
-    assert t.taken and t.signal_at == ms_to_datetime(world.day + HOUR_MS) and t.targets == []
-    assert t.price == pytest.approx(p * 0.94)
-    said = world.telegram.texts()[-1]
-    assert "BUY ETH" in said and "beli saat jatuh tajam" in said and "Tanpa target" in said
-
-    await world.step()
-    entry = (await world.trades("spot_fall"))["ETHUSDT"].entry_at
-    settings = Settings(API_READ_TOKEN=READ, API_WS_TICKET_SECRET="s" * 32, DECISION_ENGINE_ENABLED=True)
-    app = create_app(settings, world.sessions)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as api:
-        got = (await api.get("/api/decisions/paper", headers=R)).json()["modes"]
-    shown = next(m for m in got if m["mode"] == "spot_fall")
-    assert shown["hold_days"] == 2 and shown["term"] == "days" and shown["every_hours"] == 1
-    until = datetime.fromisoformat(shown["running"][0]["until"])
-    assert entry is not None and until == entry + timedelta(hours=48)
-
-    await world.step({"ETHUSDT": 1.03}, bars=DAY_MS // BAR)
-    assert (await world.trades("spot_fall"))["ETHUSDT"].state == "open"
-    await world.step(bars=DAY_MS // BAR)
-    t = (await world.trades("spot_fall"))["ETHUSDT"]
-    assert t.state == "closed" and t.exit_reason == "time" and t.result is not None and t.result > 0.02
-    assert t.exit_at is not None and t.exit_at - entry <= timedelta(hours=48)
-    assert "Alasannya: sudah 2 hari." in world.telegram.texts()[-1]
-
-
 # ------------------------------------------------------------------------------------------------ trials
 WEAK = ("spot_hours_weak", "futures_hours_long_weak")
 
@@ -679,8 +625,7 @@ async def test_the_page_shows_what_runs_until_when_and_the_history_next_to_it(wo
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as api:
         empty = (await api.get("/api/decisions/paper", headers=R)).json()
         assert [m["mode"] for m in empty["modes"]] == [g[0] for g in ps.PAPER_GROUPS]
-        assert [m["every_hours"] for m in empty["modes"]] == [1, 1, 1, 24, 1]
-        assert [m["hold_days"] for m in empty["modes"]] == [7, 2, 7, None, 7]
+        assert [m["every_hours"] for m in empty["modes"]] == [1, 1, 24, 1]
         assert not any(m["passed"] for m in empty["modes"]) and empty["modes"][0]["started_at"] is None
         await healthy(world)
         await world.report()
@@ -690,9 +635,9 @@ async def test_the_page_shows_what_runs_until_when_and_the_history_next_to_it(wo
         got = (await api.get("/api/decisions/paper", headers=R)).json()
         assert (await api.get("/api/decisions/paper")).status_code == 401
         await world.next_midnight()
-        later = (await api.get("/api/decisions/paper", headers=R)).json()["modes"][3]
+        later = (await api.get("/api/decisions/paper", headers=R)).json()["modes"][2]
         assert next(n["have"] for n in later["needs"] if n["code"] == "days") == 1
-    weeks = got["modes"][3]
+    weeks = got["modes"][2]
     assert weeks["passed"] and weeks["strong"] and weeks["term"] == "weeks"
     assert weeks["expected"] == {
         "win_rate": 0.4,

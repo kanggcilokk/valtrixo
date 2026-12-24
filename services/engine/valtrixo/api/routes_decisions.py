@@ -178,7 +178,6 @@ class PaperModeOut(BaseModel):
     market: Market
     term: Literal["days", "weeks"]
     every_hours: int  # how often it decides
-    hold_days: float | None  # how long a short-term trade may last at most
     active: bool  # may open trades; false for a version that another one replaced
     passed: bool  # its history test, for this version
     started_at: datetime | None
@@ -361,7 +360,7 @@ def _paper_trade(t: ModeTrade, term: str, followed: Container[int] = ()) -> Pape
     if term == "days" and t.state == "waiting":
         until = t.order_until or entry_ends
     elif term == "days" and t.state == "open" and t.entry_at is not None:
-        until = t.entry_at + timedelta(hours=mo.plan_of(t.mode).max_hold_hours)
+        until = t.entry_at + timedelta(hours=dr.TREND_PLAN.max_hold_hours)
     return PaperTradeOut.model_validate(
         {
             "id": t.id,
@@ -404,7 +403,6 @@ def _paper_mode(p: Progress, followed: Container[int]) -> PaperModeOut:
             "market": m.market,
             "term": m.term,
             "every_hours": m.every // HOUR_MS,
-            "hold_days": mo.plan_of(m.key).max_hold_hours / 24 if m.term == "days" else None,
             "active": p.active,
             "passed": p.report is not None,
             "started_at": state.started_at if state else None,

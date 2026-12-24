@@ -15,11 +15,11 @@ from valtrixo.decision import rules as dr
 from valtrixo.decision.messages import LABEL, coin, pct, shares
 
 TERM = {"days": "jangka pendek", "weeks": "jangka panjang"}
-KIND = {"spot_fall": "beli saat jatuh tajam"}  # modes that need more than their term to be told apart
 REASONS = {
     "stop": "kena stop loss",
     "breakeven": "kena stop di harga entry",
     "trail": "kena trailing stop",
+    "time": "sudah 7 hari",
     "trend": "trend-nya patah",
     "market": "BTC turun ke bawah rata-rata 200 harinya",
     "gone": "koinnya berhenti diperdagangkan",
@@ -57,7 +57,7 @@ def usual_words(average_pct: float) -> str:
 
 
 def _where(t: ModeTrade, term: str) -> str:
-    return f"{'Spot' if t.market == 'spot' else 'Futures 1x'}, {KIND.get(t.mode, TERM[term])}"
+    return f"{'Spot' if t.market == 'spot' else 'Futures 1x'}, {TERM[term]}"
 
 
 def _side(t: ModeTrade) -> str:
@@ -109,9 +109,7 @@ def signal_text(
         rows.append(("Stop", price_text(t.stop), pct(t.stop, t.price)))
     rows += [(f"TP{n}", price_text(x), pct(x, t.price)) for n, x in enumerate(t.targets, 1)]
     if t.targets:
-        how.append(shares(mo.plan_of(t.mode), _sell(t)))
-    elif until is not None:
-        how.append(f"Tanpa target: {_sell(t).lower()} semua kalau kena stop atau waktunya habis.")
+        how.append(shares(dr.TREND_PLAN, _sell(t)))
     if close_by is not None:
         end = [f"Ditutup paling lambat {layout.clock(close_by)}."]
     else:
@@ -222,7 +220,7 @@ def order_hit_text(
             _tag(t),
             f"{_where(t, term)}. Ukuran {t.share * 100:.0f}% modal akun PAPER.",
         ),
-        "\n".join([layout.levels(rows), shares(mo.plan_of(t.mode), _sell(t))]),
+        "\n".join([layout.levels(rows), shares(dr.TREND_PLAN, _sell(t))]),
         layout.section("Sudah pasang order", "Cek sudah terisi, lalu pasang stop dan TP di atas."),
         layout.section("Belum pasang", late),
         layout.section("Potensi", *potential_lines(t.potential)),
@@ -261,7 +259,7 @@ def missed_text(t: ModeTrade, term: str, reason: str | None) -> str:
 def target_text(t: ModeTrade, term: str, label: str) -> str:
     n = int(label[2:])
     target = t.targets[n - 1] if n <= len(t.targets) else None
-    part = mo.plan_of(t.mode).take_profits[n - 1].fraction * 100
+    part = dr.TREND_PLAN.take_profits[n - 1].fraction * 100
     rest = "stop sisanya dipindah ke harga entry" if n == 1 else "sisanya ikut trailing stop"
     return layout.message(
         layout.title(layout.GOOD, f"{coin(t.symbol)}: TP{n} tercapai", _tag(t), _where(t, term)),
@@ -271,13 +269,11 @@ def target_text(t: ModeTrade, term: str, label: str) -> str:
 
 def closed_text(t: ModeTrade, term: str) -> str:
     result = _pct((t.result or 0) * 100, 1)
-    why = REASONS.get(t.exit_reason or "", "semua target tercapai")
-    if t.exit_reason == "time":
-        why = f"sudah {dr.hold_words(mo.plan_of(t.mode))}"
     sign = layout.OFF if result == "0%" else layout.GOOD if (t.result or 0) > 0 else layout.BAD
     return layout.message(
         layout.title(sign, f"{_sell(t).upper()} {coin(t.symbol)}, hasil {result}", _tag(t), _where(t, term)),
-        f"Harga {price_text(t.exit_price or 0)}. Alasannya: {why}.",
+        f"Harga {price_text(t.exit_price or 0)}. Alasannya: "
+        f"{REASONS.get(t.exit_reason or '', 'semua target tercapai')}.",
         layout.small(f"Hasil setelah biaya, ukuran {t.share * 100:.0f}% modal akun PAPER."),
     )
 

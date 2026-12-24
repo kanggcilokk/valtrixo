@@ -151,7 +151,7 @@ the journal can name the PAPER signal they follow, and are then judged with the 
 - Stop, targets and the time limit come from the recorded price and time and the signal's ATR. The candle in which the
   purchase was made is left out, because its low may be from before it.
 - Short term: PARTIAL_SELL for each target reached, until a SELL of that part is recorded; FULL_SELL (futures: CLOSE) at
-  the stop, the trailing stop or after seven days (two for a buy in a sharp fall, which has no targets). Long term: FULL_SELL at the stop, when the trend breaks at a daily
+  the stop, the trailing stop or after seven days. Long term: FULL_SELL at the stop, when the trend breaks at a daily
   close, or when BTC falls below its 200-day average.
 - An invalidation price, and the stop, target and liquidation of a journal trade, count as well.
 - Futures positions are closed in one go in the journal, so a target is told but the advice stays HOLD.

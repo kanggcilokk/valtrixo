@@ -513,102 +513,6 @@ def test_the_hourly_fade_compares_with_the_same_days_as_the_daily_one() -> None:
     assert s.features["change_30d"][at_close] == pytest.approx(64 / closes[54] - 1)
 
 
-def hourly(prices: np.ndarray) -> Bars:
-    t = T0 + np.arange(len(prices), dtype=np.int64) * HOUR_MS
-    return Bars(Timeframe.H1, t, prices, prices, prices, prices, np.ones(len(prices)))
-
-
-def test_a_sharp_fall_is_bought_once_in_the_hour_it_has_become_large_enough() -> None:
-    n = 60
-    d1 = daily(np.full(n, 100.0))  # moves 2 a day: 1.25 ATR is 2.5
-    hours = np.full(n * 24, 100.0)
-    at = 40 * 24
-    hours[at + 5 : at + 24] = (99, 98, 97, 96, *[95] * 15)  # -3 in the hour that ends at 08:00
-    hours[at + 24 :] = 95.0
-    slow = at + 5 * 24
-    hours[slow:] = 95 - np.minimum(np.arange(len(hours) - slow) * 0.5, 10)  # as far, but over twenty hours
-    s = any_strategy("fall_hourly").evaluate(rec.frames_from(hourly(hours), d1), None)
-    fired = [(int(x) - T0 + rec.M15) // HOUR_MS - at for x in s.open_time[s.entry]]
-    assert fired == [8] and s.side == 1
-    i = int(np.flatnonzero(s.entry)[0])
-    atr = float(ind.atr(d1.high, d1.low, d1.close, 14)[39])
-    assert s.features["atr"][i] == pytest.approx(atr) and s.features["fell_atr"][i] == pytest.approx(3 / atr)
-
-    # smaller and larger falls are what the comparisons ask for
-    keys = ("fall100_hourly", "fall_hourly", "fall150_hourly")
-    later = {k: any_strategy(k).evaluate(rec.frames_from(hourly(hours), d1), None) for k in keys}
-    hour = {k: (int(x.open_time[x.entry][0]) - T0 + rec.M15) // HOUR_MS - at for k, x in later.items()}
-    assert hour == {"fall100_hourly": 8, "fall_hourly": 8, "fall150_hourly": 9}
-
-
-def with_shocks(days: int, seed: int) -> Bars:
-    """A coin that loses up to 12% within a few hours every week or so, and wins it back in the days after."""
-    b, rng = trending_15m(days * 96, seed=seed, drift=0.0, wave=0.02, period=900), np.random.default_rng(seed)
-    x = np.zeros(days * 96)
-    for at in range(20 * 96, days * 96 - 500, 650):
-        i, deep, hours = at + int(rng.integers(0, 200)), rng.uniform(0.04, 0.12), int(rng.integers(4, 30))
-        x[i : i + hours] -= np.linspace(0, deep, hours)
-        x[i + hours : i + hours + 300] -= np.linspace(deep, 0, 300)
-    k = np.exp(x)
-    return Bars(b.timeframe, b.open_time, b.open * k, b.high * k, b.low * k, b.close * k, b.volume)
-
-
-def test_a_sharp_fall_uses_nothing_that_comes_later() -> None:
-    rng = np.random.default_rng(3)
-    m15 = with_shocks(120, 11)
-    h1, d1 = aggregate(m15, Timeframe.H1), aggregate(m15, Timeframe.D1)
-    rule = any_strategy("fall100_hourly")
-    whole = rule.evaluate(rec.frames_from(h1, d1), None)
-    assert whole.entry.sum() > 5
-    ends = {int(x) for x in whole.open_time[whole.entry]}
-    for n in rng.integers(40 * 24, len(h1), 25).tolist() + [
-        int(np.searchsorted(h1.close_time, x + rec.M15)) + 1 for x in sorted(ends)[-5:]
-    ]:
-        known = cut(d1, int(np.searchsorted(d1.close_time, h1.close_time[n - 1], side="right")))
-        part = rule.evaluate(rec.frames_from(cut(h1, n), known), None)
-        assert {int(x) for x in part.open_time[part.entry]} == {
-            x for x in ends if x <= int(part.open_time[-1])
-        }
-
-
-def test_missing_hours_do_not_make_a_slow_fall_a_sharp_one() -> None:
-    n = 60
-    d1 = daily(np.full(n, 100.0))
-    hours = np.full(n * 24, 100.0)
-    at = 40 * 24
-    hours[at:] = 96.0
-    whole = hourly(hours)
-    keep = np.ones(len(whole), dtype=bool)
-    keep[at : at + 6] = False  # the hours of the fall are not there, nor is it known how fast it was
-    gap = Bars(Timeframe.H1, *(x[keep] for x in (whole.open_time, *[whole.close] * 4, whole.volume)))
-    rule = any_strategy("fall_hourly")
-    assert rule.evaluate(rec.frames_from(whole, d1), None).entry.sum() == 1
-    assert rule.evaluate(rec.frames_from(gap, d1), None).entry.sum() == 0
-
-
-def test_a_sharp_fall_is_held_for_two_days_without_targets(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(mo, "MARKET_DAYS", 1)
-    assert dr.plan_for("fall_hourly") is dr.FALL_PLAN and dr.hold_words(dr.FALL_PLAN) == "2 hari"
-    assert dr.hold_words(dr.TREND_PLAN) == "7 hari"
-    by_key = {m.key: m for m in mo.MODES}
-    assert all(mo.plan_of(k) is dr.FALL_PLAN for k in by_key if k.startswith("spot_fall"))
-    assert all(
-        mo.plan_of(m.key) is dr.TREND_PLAN
-        for m in mo.MODES
-        if m.term == "days" and not m.key.startswith("spot_fall")
-    )
-    m15 = with_shocks(200, 8)
-    h1, d1 = aggregate(m15, Timeframe.H1), aggregate(m15, Timeframe.D1)
-    btc = rec.frames_from(h1, d1)
-    coin = mo.DaysCoin("AUSDT", 1, mo.FALL, h1, d1, btc, healthy(d1), COSTS)
-    rows = [t for t, ok in coin.setups([(T0 + 30 * DAY_MS, T0 + 190 * DAY_MS)]) if ok]
-    assert len(rows) > 5
-    assert max(t.exit_ms - t.entry_ms for t in rows) <= 2 * DAY_MS
-    # any other moment is held for as long: the random entries it has to beat have the same exits
-    others = [t for draws in coin.random(rows, [(T0 + 30 * DAY_MS, T0 + 190 * DAY_MS)], True) for t in draws]
-    assert others and max(t.exit_ms - t.entry_ms for t in others) <= 2 * DAY_MS
-
-
 def test_modes_have_unique_keys_and_every_comparison_belongs_to_a_mode() -> None:
     keys = [m.key for m in mo.MODES]
     assert len(set(keys)) == len(keys) and all(len(mo.row_key(m)) <= 40 for m in mo.MODES)
@@ -616,7 +520,6 @@ def test_modes_have_unique_keys_and_every_comparison_belongs_to_a_mode() -> None
     assert [m.key for m in mo.MODES if m.of is None] == [
         "spot_orders",
         "spot_hours",
-        "spot_fall",
         "spot_weeks",
         "futures_hours_long",
         "futures_hours_fade",
@@ -625,7 +528,6 @@ def test_modes_have_unique_keys_and_every_comparison_belongs_to_a_mode() -> None
         "spot_orders",
         "spot_hours",
         "spot_days",
-        "spot_fall",
         "futures_hours_long",
         "futures_days_long",
         "futures_hours_fade",
