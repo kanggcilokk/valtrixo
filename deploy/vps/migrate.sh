@@ -154,6 +154,7 @@ rollback() {
 	if [ -n "$removing" ]; then
 		log "Undoing migrations"
 		systemctl stop valtrixo-worker valtrixo-api >/dev/null 2>&1 || true
+		systemctl disable --now valtrixo-opportunities >/dev/null 2>&1 || true # switched on again by hand
 		as_app bash -c "cd '$ENGINE' && .venv/bin/alembic downgrade '$target'" 2>&1 | grep -v '^INFO ' || true
 		[ "$(db_revision)" = "$target" ] || die "downgrade did not reach $target; restore the backup above, then ask for help"
 		ok "database at $target"

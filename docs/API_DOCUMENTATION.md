@@ -58,6 +58,10 @@ Base URL: the `valtrixo-api` service (locally `http://localhost:8000`). Interact
 | GET | `/api/decisions/modes` | read | The test of the two trading modes: per mode the verdict, conditions, results after tax (`after_tax`), whether it runs on PAPER without having passed (`unproven`), next to BTC, random entries and variants, years, equity curve and potential |
 | GET | `/api/decisions/{symbol}/history` | read | How the decisions for one symbol changed (`market`, `limit` ≤ 200) |
 | GET | `/api/performance/signals` | read | Paper results of the current engine version's signals per market; rates and averages are null below 30 finished trades |
+| GET | `/api/opportunities` | read | Every setup the strategies found, newest first, signal or not (`market`, `strategy`, `verdict`, `state`, `symbol`, `days` ≤ 730, `limit` ≤ 200, `before` = `next` of the page before) |
+| GET | `/api/opportunities/{id}` | read | One of them with its facts, costs and stages |
+| GET | `/api/opportunities/summary` | read | How many were found, refused by what, and how those ended (`market`, `days`); `enough` is false below 30 finished; and what the tracker did last |
+| GET | `/api/regime` | read | Trend and volatility of the market after each daily close (`market`, `days`); recorded only |
 | GET | `/api/guard` | read | What the guard found last, and the state of the backups; never the address it calls |
 | GET | `/api/notifications` | read | The decision engine's Telegram messages with their status (`limit` ≤ 200) |
 | GET | `/api/portfolio/overview` | read | Spot holdings at average cost and market value; capital invested, USDT balance, total value, realized and unrealized P/L, each separate |

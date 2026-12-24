@@ -660,6 +660,36 @@ this is no trading signal: [FORECASTS.md](FORECASTS.md), "Higher or lower".
 Database: migration `0017` adds one empty column. Rollback: `FORECAST_MODEL_ENABLED=false`, or
 `migrate.sh --rollback <commit>`.
 
+## Step 7a: opportunity tracking and market regimes — built, waiting for review
+
+Phase 1 of the Adaptive Signal Intelligence design: data about every opportunity, not more trades.
+
+| Work | Where |
+| --- | --- |
+| Every setup of the existing strategies on every close, refused ones too, on Spot and futures | `opportunity/detect.py` |
+| Every reason it was refused for, by the engine's own checks and the modes' own gates | `opportunity/gates.py`, `opportunity/service.py` |
+| Followed to its end with fees, spread, slippage, settled funding and the exits of the history test | `opportunity/follow.py` |
+| Trend and volatility of the market per day, written once | `opportunity/regime.py` |
+| A process of its own with its own switch, retries and Binance budget | `opportunity/worker.py`, `opportunity/source.py`, `deploy/vps/valtrixo-opportunities.service`, `deploy/vps/opportunities.sh` |
+| Reading and checking it | `/api/opportunities`, `/api/regime`, `opportunity/verify.py` |
+
+No strategy, filter, risk setting, PAPER decision or message changed; no file of `decision/`, `paper/`, `signals/`, `risk/` or
+`alerts/` was touched.
+
+Database: migration `0019` adds four tables. Rollback: `opportunities.sh off`, or `migrate.sh --rollback <commit>`.
+
+Next phases, decided but not built: a risk engine that keeps positions in one direction together within 3% of the equity
+(phase 2), a test of strategy by regime (3), signal categories with OPPORTUNITY on Telegram labelled "belum terbukti" (4), and a
+page for the results (5).
+
+Found on the way and left as it is, because this phase changes nothing that exists: `uq_signals_open_setup` does not include the
+market. If the decision engine 1.0 opens the same long strategy on the same pair and candle on Spot **and** futures, the second
+one is refused by the database, and the whole step of that candle is undone, the PAPER modes' part included. On the server it
+cannot happen now, because none of that engine's strategies has a record that lets it give signals.
+
+The first recorded reasons also show that with a minimum reward/risk of 1:2 (`min_risk_reward`, the default) the engine 1.0 can
+never give a signal of `pullback_1h`, `mean_reversion` or their shorts: their targets average 1.5R and 1.4R. Nothing was changed.
+
 ## Later: one app with Porto (not scheduled)
 
 Signal history and indicators in Asset analysis, a watchlist, and integration with the Porto portfolio

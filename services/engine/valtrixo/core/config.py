@@ -200,6 +200,9 @@ class Settings(BaseSettings):
     # followed and logged ------------------------------------------------------------------------------------
     old_engine_messages_enabled: bool = Field(default=False, alias="OLD_ENGINE_MESSAGES_ENABLED")
     decision_min_score: float = Field(default=65.0, ge=0, le=100, alias="DECISION_MIN_SCORE")
+    # Opportunity tracking (valtrixo/opportunity): every setup the strategies find and the market regime,
+    # written by a process of its own to its own tables. No signals, no messages. Off until switched on
+    opportunities_enabled: bool = Field(default=False, alias="OPPORTUNITIES_ENABLED")
 
     # --- market data -------------------------------------------------------------------------
     timeframes: Annotated[list[Timeframe], NoDecode] = Field(

@@ -182,6 +182,17 @@ bash /root/valtrixo/deploy/vps/guard.sh outside https://hc-ping.com/your-address
 The guard then calls it after every check. When the calls stop, the service warns. They also stop while there is a
 problem that Telegram did not take. The address says nothing about your trades; only the time of each call is visible there.
 
+### The opportunity tracker
+
+A process of its own (`valtrixo-opportunities`) that writes down every setup the strategies find and how it ended
+([OPPORTUNITIES.md](OPPORTUNITIES.md)). The installer copies its service but never starts it:
+
+```bash
+bash /root/valtrixo/deploy/vps/opportunities.sh on | off | status | verify
+```
+
+Updates restart it only when it was running, and `migrate.sh --rollback` switches it off before it undoes a migration.
+
 ### If something is wrong
 
 | Symptom | Check |

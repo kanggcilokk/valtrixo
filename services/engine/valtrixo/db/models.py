@@ -1188,3 +1188,139 @@ class NotificationLog(Base):
         CheckConstraint("status IN ('queued','sent','failed','muted')", name="status"),
         Index("ix_notification_log_queued", "id", postgresql_where="status = 'queued'"),
     )
+
+
+# ------------------------------------------------------------------------------------ opportunity tracking
+class Opportunity(Base):
+    """A setup that an existing strategy found, whether or not it became a signal, followed to its end with
+    the exits and costs of the history test (``valtrixo.opportunity``). Written by the tracker only; nothing
+    that decides on signals or PAPER trades reads it."""
+
+    __tablename__ = "opportunities"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    market: Mapped[str] = mapped_column(String(8), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+    side: Mapped[str] = mapped_column(String(5), nullable=False)
+    strategy: Mapped[str] = mapped_column(String(30), nullable=False)
+    timeframe: Mapped[str] = mapped_column(String(4), nullable=False)
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)  # which exits: plan, weeks or trend
+    detector: Mapped[str] = mapped_column(String(12), nullable=False)  # version of the tracker
+    signal_at: Mapped[datetime] = _ts(nullable=False)  # close of the candle it was decided on
+    detected_at: Mapped[datetime] = _ts(nullable=False)
+    late: Mapped[bool] = mapped_column(nullable=False)  # found long after: prices of that moment are gone
+    complete: Mapped[bool] = mapped_column(nullable=False)  # false: only the strategy's own BTC rule failed
+    price: Mapped[float] = mapped_column(Float, nullable=False)
+    atr: Mapped[float] = mapped_column(Float, nullable=False)
+    structure_stop: Mapped[float | None] = mapped_column(Float)
+    facts: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    verdict: Mapped[str] = mapped_column(String(8), nullable=False)
+    reasons: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    refs: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    score: Mapped[float | None] = mapped_column(Float)  # of engine v1.0, when it judged the setup
+    regime_at: Mapped[datetime | None] = _ts()
+    regime_trend: Mapped[str | None] = mapped_column(String(8))
+    regime_volatility: Mapped[str | None] = mapped_column(String(8))
+    costs: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)  # as they were when it was found
+    market_exit: Mapped[bool] = mapped_column(nullable=False, server_default=text("true"))
+    state: Mapped[str] = mapped_column(String(8), nullable=False)
+    entry_at: Mapped[datetime | None] = _ts()
+    entry_ref: Mapped[float | None] = mapped_column(Float)  # the market price, before spread and slippage
+    entry_price: Mapped[float | None] = mapped_column(Float)
+    stop: Mapped[float | None] = mapped_column(Float)  # where it is now
+    stop_distance: Mapped[float | None] = mapped_column(Float)
+    targets: Mapped[list[float]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    hits: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    ended_at: Mapped[datetime | None] = _ts()
+    exit_price: Mapped[float | None] = mapped_column(Float)
+    exit_reason: Mapped[str | None] = mapped_column(String(12))
+    result: Mapped[float | None] = mapped_column(Float)  # share of the position, after every cost
+    result_r: Mapped[float | None] = mapped_column(Float)  # the same in units of what a stop loses
+    funding: Mapped[float | None] = mapped_column(Float)  # paid, as a share of the position; in ``result``
+    best: Mapped[float | None] = mapped_column(Float)  # furthest in favour of the trade, before costs
+    worst: Mapped[float | None] = mapped_column(Float)
+    followed_to: Mapped[datetime | None] = _ts()  # close of the newest candle looked at
+    waits_for: Mapped[str | None] = mapped_column(String(10))  # funding or candles that are not there yet
+    repeats: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    last_seen_at: Mapped[datetime] = _ts(nullable=False)
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint("market", "symbol", "side", "strategy", "signal_at", name="uq_opportunities_setup"),
+        CheckConstraint("market IN ('spot','futures')", name="market"),
+        CheckConstraint("side IN ('long','short')", name="side"),
+        CheckConstraint("market = 'futures' OR side = 'long'", name="spot_is_long"),
+        CheckConstraint("kind IN ('plan','weeks','trend')", name="kind"),
+        CheckConstraint("verdict IN ('issued','rejected')", name="verdict"),
+        CheckConstraint("state IN ('waiting','open','closed','missed')", name="state"),
+        CheckConstraint("(state IN ('closed','missed')) = (ended_at IS NOT NULL)", name="ended"),
+        Index(
+            "ix_opportunities_running",
+            "market",
+            "symbol",
+            postgresql_where=text("state IN ('waiting','open')"),
+        ),
+        Index("ix_opportunities_signal_at", text("signal_at DESC"), text("id DESC")),
+        Index("ix_opportunities_strategy", "strategy", text("signal_at DESC")),
+    )
+
+
+class OpportunityEvent(Base):
+    """What happened to an opportunity, one line per stage. Append-only (trigger)."""
+
+    __tablename__ = "opportunity_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    opportunity_id: Mapped[int] = mapped_column(
+        ForeignKey("opportunities.id", ondelete="RESTRICT"), nullable=False
+    )
+    stage: Mapped[str] = mapped_column(String(12), nullable=False)
+    occurred_at: Mapped[datetime] = _ts(nullable=False)  # the candle's time, not when it was noticed
+    price: Mapped[float | None] = mapped_column(Float)
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    recorded_at: Mapped[datetime] = _created()
+
+    __table_args__ = (UniqueConstraint("opportunity_id", "stage", name="uq_opportunity_events_stage"),)
+
+
+class MarketRegime(Base):
+    """What kind of market it was after one daily close of BTC. Written once per day and never changed."""
+
+    __tablename__ = "market_regimes"
+
+    market: Mapped[str] = mapped_column(String(8), nullable=False)
+    closes_at: Mapped[datetime] = _ts(nullable=False)  # when that day ended: known from then on
+    version: Mapped[str] = mapped_column(String(12), nullable=False)
+    close: Mapped[float] = mapped_column(Float, nullable=False)
+    ema20: Mapped[float] = mapped_column(Float, nullable=False)
+    ema50: Mapped[float] = mapped_column(Float, nullable=False)
+    sma200: Mapped[float | None] = mapped_column(Float)
+    volatility_14d: Mapped[float] = mapped_column(Float, nullable=False)
+    volatility_ratio: Mapped[float] = mapped_column(Float, nullable=False)  # to its median of 180 days
+    trend: Mapped[str] = mapped_column(String(8), nullable=False)
+    volatility: Mapped[str] = mapped_column(String(8), nullable=False)
+    unstable: Mapped[bool] = mapped_column(nullable=False)
+    created_at: Mapped[datetime] = _created()
+
+    __table_args__ = (
+        PrimaryKeyConstraint("market", "closes_at"),
+        CheckConstraint("market IN ('spot','futures')", name="market"),
+        CheckConstraint("trend IN ('bullish','bearish','sideways')", name="trend"),
+        CheckConstraint("volatility IN ('high','normal','low')", name="volatility"),
+    )
+
+
+class OpportunityState(Base):
+    """How far the tracker has looked: ``worker`` for the process, ``spot:BTCUSDT`` for a pair."""
+
+    __tablename__ = "opportunity_state"
+
+    key: Mapped[str] = mapped_column(String(48), primary_key=True)
+    at: Mapped[datetime | None] = _ts()
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )

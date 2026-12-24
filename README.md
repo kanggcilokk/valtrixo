@@ -47,6 +47,7 @@ keys, never places orders and never requests withdrawal permissions. Leverage is
 | Step 5i | BTC and ETH futures run on PAPER although their test missed one condition, the one on their own profit figures; those are left out, and they are marked as not passed | **Complete**; PAPER only |
 | Step 6 | What each coin in the portfolio is held for: short term, long term or to keep. A rule of its own for the long term, a tested price range for 3 to 12 months, and the fundamentals of a coin | **Complete**; the rule gives advice to sell only once it passed its test on the server ([LONG_TERM.md](docs/LONG_TERM.md)) |
 | Step 3c | Naik or turun for every horizon on the coin chart, with how often such answers were right on unseen data and whether that is proven; not a trading signal | **Complete**; appears after the next weekly training ([FORECASTS.md](docs/FORECASTS.md)) |
+| Step 7a | Opportunity tracking: every setup the strategies find, refused ones with every reason, followed to its end by the rules of the history test; the market regime of each day. A process of its own that PAPER cannot notice | **Built**, off until switched on with `deploy/vps/opportunities.sh on` ([OPPORTUNITIES.md](docs/OPPORTUNITIES.md)) |
 | Next | 14 days of paper trading, hardening | Planned, one pull request per step |
 | Later | One app with the Porto portfolio dashboard | Not scheduled |
 
@@ -121,6 +122,7 @@ localhost); they are skipped if it is unreachable.
 - [SIGNAL_ENGINE.md](docs/SIGNAL_ENGINE.md): indicators, strategies, exit plans, live signals, paper trading, alerts
 - [DECISION_ENGINE.md](docs/DECISION_ENGINE.md): from setup to signal, score, records, advice for holdings, messages, results
 - [TRADING_MODES.md](docs/TRADING_MODES.md): the test of short-term and long-term trading, its rules and conditions
+- [OPPORTUNITIES.md](docs/OPPORTUNITIES.md): what the filters refuse and how it ended, market regimes, switching it on and off
 - [BACKTESTING_METHODOLOGY.md](docs/BACKTESTING_METHODOLOGY.md): data, fill rules, choosing percentages, metrics
 - [AI_ANALYST.md](docs/AI_ANALYST.md): connecting OpenAI or Claude, what is sent, checks, scoring, security
 - [DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md): single VPS (recommended) or Render + Supabase + Vercel
