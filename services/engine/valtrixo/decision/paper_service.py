@@ -8,8 +8,12 @@ it: other tables, other messages, no influence on its signals. Per mode:
    same market filter, the same limits of the account. The short-term modes do so every hour, the long-term
    mode once a day (00:00 UTC, 07:00 WIB).
 
-Each short-term mode has a daily version as a spare. Of the two, the first that passed its test opens trades;
-the other only follows the ones it still has.
+The short-term Spot mode also lists buy orders every morning at 00:00 UTC, for coins close below their
+level. An order is a trade that waits for its price; when it is hit a message says so, for those who placed
+it and for those who did not. Coins without an order get their signal when they break out, at any hour.
+
+Each short-term mode has spares: simpler versions of itself. Of them, the first that passed its test opens
+trades; the others only follow the ones they still have.
 
 The trials (``modes.TRIALS``) buy what the market filter of the short-term buys holds back. They have an
 account of their own, need no passed test (only one, for its figures) and count for nothing: no mode looks
@@ -58,15 +62,16 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("valtrixo.decision.paper")
 BAR_MS = rec.M15
-# Each line: a mode, then its spare. Spot comes first: a futures signal refers to the Spot trade of that coin
+# Each line: a mode, then its spares. Spot comes first: a futures signal refers to the Spot trade of that coin
 PAPER_GROUPS = (
-    ("spot_hours", "spot_days"),
+    ("spot_orders", "spot_hours", "spot_days"),
     ("futures_hours_long", "futures_days_long"),
     ("spot_weeks",),
     ("futures_hours_fade", "futures_days_fade"),
 )
 PAPER_MODES = tuple(k for group in PAPER_GROUPS for k in group)
 NAMES = {
+    "spot_orders": "Spot jangka pendek (order pagi, sisanya dicek tiap jam)",
     "spot_hours": "Spot jangka pendek (dicek tiap jam)",
     "spot_days": "Spot jangka pendek (dicek tiap hari)",
     "futures_hours_long": "Futures LONG (dicek tiap jam)",
@@ -78,6 +83,7 @@ NAMES = {
     "futures_hours_long_weak": "Futures LONG",
 }
 DAILY_BARS = 300
+LIST_LATE_MS = 3 * HOUR_MS  # a list of orders still makes sense this long after midnight UTC
 RECENT = {Timeframe.M15: 24, Timeframe.H1: 60, Timeframe.H4: 60}  # what the modes' rules need of a coin
 
 
@@ -176,7 +182,13 @@ class ModesPaper:
         at = now // m.every * m.every  # the close it decides on
         day = at // DAY_MS * DAY_MS
         state = states.get(m.key)
-        if state is not None and state.version == mo.MODES_VERSION and _ms(state.day) >= at:
+        current = state is not None and state.version == mo.MODES_VERSION
+        # the morning's orders can come after the hour was decided on: BTC's 4H candle may be late
+        listed = _ms(state.listed_at) if current and state is not None and state.listed_at else 0
+        orders_due = bool(m.orders) and listed < day and now - day <= LIST_LATE_MS
+        if current and state is not None and _ms(state.day) >= at:
+            if orders_due:
+                await self._list_orders(session, run, m, state, day, now, report, costs)
             return {"at": at, "strong": state.strong}
         late = now - at
         btc = await self._daily(session, m.market, BTC, DAILY_BARS)
@@ -204,10 +216,10 @@ class ModesPaper:
         if trial:
             pass  # ``run`` tells of all trials at once, and the market's turns are the modes' to tell
         elif fresh and started:  # it passed its test after the others had started
-            stops = None
-            if any(k in started for k in siblings(m.key)):
-                stops = "harian" if m.every < DAY_MS else "per jam"
-            body = text.joined_text(NAMES[m.key], stops)
+            by_key = {x.key: x for x in selected()}
+            earlier = [by_key[k].every for k in siblings(m.key) if k in started]
+            stops = ("harian" if min(earlier) >= DAY_MS else "per jam") if earlier else None
+            body = text.joined_text(NAMES[m.key], stops, orders=bool(m.orders))
             await drepo.queue_message(session, f"modes:start:{mo.MODES_VERSION}:{m.key}", "decision", body)
         elif m.key == chosen[0]:  # once, not per mode
             await self._market_message(session, day, before, fresh, market, chosen)
@@ -220,6 +232,8 @@ class ModesPaper:
             )
         elif not m.market_filter or market["strong"] == (m.regime > 0):
             new = await self._decide(session, run, m, state, at, now, report, costs)
+        if orders_due:
+            await self._list_orders(session, run, m, state, day, now, report, costs)
         run.summary["new_signals"] += new
         if new or m.every == DAY_MS:
             log.info("modes.decided", extra=ctx(mode=m.key, at=at, strong=state.strong, new=new))
@@ -282,7 +296,10 @@ class ModesPaper:
         if m.term == "days":
             b = await self._bars(session, m.market, t.symbol, Timeframe.M15, 1000, first, run.bar)
             key = m.strategies[0]
-            got = pp.follow_days(b, key, signal, first, t.price, t.atr, costs, m.side)
+            if t.order_until is not None:
+                got = pp.follow_order(b, key, signal, first, _ms(t.order_until), t.price, t.atr, costs)
+            else:
+                got = pp.follow_days(b, key, signal, first, t.price, t.atr, costs, m.side)
             if m.market == "futures" and got.state == "closed":
                 paid = await self._funding(run, t.symbol, got)
                 if paid is None:
@@ -306,7 +323,7 @@ class ModesPaper:
         if len(b):
             last = int(b.open_time[-1]) + b.timeframe.milliseconds
             got = pp.stopped_trading(got, float(b.close[-1]), last, run.bar + BAR_MS)
-        await self._store(session, run, m, t, got)
+        await self._store(session, run, m, t, got, float(b.close[-1]) if len(b) else None)
 
     async def _funding(self, run: _Run, symbol: str, t: pp.Trade) -> Funding | None:
         assert t.entry_ms is not None and t.exit_ms is not None
@@ -321,9 +338,17 @@ class ModesPaper:
             np.array([r.rate for r in rows], dtype=np.float64),
         )
 
-    async def _store(self, session: AsyncSession, run: _Run, m: mo.Mode, t: ModeTrade, got: pp.Trade) -> None:
+    async def _store(
+        self,
+        session: AsyncSession,
+        run: _Run,
+        m: mo.Mode,
+        t: ModeTrade,
+        got: pp.Trade,
+        price: float | None,
+    ) -> None:
         """Write how far the trade has come and queue a message for what is new."""
-        hits = list(t.hits)
+        hits, only_order = list(t.hits), t.only_order
         t.state, t.result, t.exit_reason = got.state, got.result, got.reason
         t.stop = got.stop if got.stop is not None else t.stop
         t.targets, t.hits = got.targets, got.hits
@@ -340,12 +365,20 @@ class ModesPaper:
         if not t.taken or t.id in self._followed:
             return  # the owner's own position gets its own messages, from their entry (decision/linked.py)
 
-        async def tell(step: str, body: str) -> None:
-            kind = "trial" if m.key in mo.TRIALS else "exit"
+        async def tell(step: str, body: str, kind: str = "exit") -> None:
+            if m.key in mo.TRIALS:
+                kind = "trial"
             await drepo.queue_message(
                 session, f"mode:{t.id}:{step}", kind, body, market=t.market, symbol=t.symbol
             )
 
+        if t.only_order:
+            return  # the next morning's list says which orders to cancel
+        if only_order and t.state == "open" and t.entry_at is not None:
+            until = t.entry_at + timedelta(minutes=15 * dr.ENTRY_BARS)
+            close_by = t.entry_at + timedelta(hours=dr.TREND_PLAN.max_hold_hours)
+            body = text.order_hit_text(t, m.term, price=price, until=until, close_by=close_by)
+            await tell("hit", body, "signal")
         if t.state == "missed":
             await tell("ended", text.missed_text(t, m.term, got.reason))
             return
@@ -400,13 +433,15 @@ class ModesPaper:
         # a trial leaves out what its mode still holds as well; the modes do not look at the trials
         same = (m.key, *siblings(m.of or "")) if m.key in mo.TRIALS else siblings(m.key)
         busy = {t.symbol for k in same for t in await mrepo.running(session, k)}
+        if m.orders:  # a coin that has an order for the hour that has just closed is bought by the order
+            placed = ms_to_datetime((at - 1) // DAY_MS * DAY_MS)
+            busy |= {t.symbol for t in await mrepo.orders(session, m.key, placed)}
         late = [x for x, b in coins.items() if int(b.open_time[-1]) != day - DAY_MS]
         ready = {x: b for x, b in coins.items() if x not in busy and x not in late}
         found = self._weeks(ready) if m.term == "weeks" else await self._days(session, m, ready, at)
         if late:
             state.note = f"{len(late)} koin dilewati karena candle hariannya telat."
-        mine = [t for t in await mrepo.trades(session, mo.MODES_VERSION, [m.key]) if t.state != "missed"]
-        held = [pp.Held(t.value, t.result or 0.0, t.state != "closed") for t in mine if t.taken]
+        held = await self._held(session, m)
         on_spot = await self._on_spot(session, m)
         until = ms_to_datetime(at + dr.ENTRY_BARS * BAR_MS) if m.term == "days" else None
         close_by = until + timedelta(hours=dr.TREND_PLAN.max_hold_hours) if until is not None else None
@@ -456,12 +491,100 @@ class ModesPaper:
             )
         return new
 
+    @staticmethod
+    async def _held(session: AsyncSession, m: mo.Mode) -> list[pp.Held]:
+        """What the mode's account holds or has held. A waiting order keeps its place and money."""
+        mine = [t for t in await mrepo.trades(session, mo.MODES_VERSION, [m.key]) if t.state != "missed"]
+        return [pp.Held(t.value, t.result or 0.0, t.state != "closed") for t in mine if t.taken]
+
+    async def _list_orders(
+        self,
+        session: AsyncSession,
+        run: _Run,
+        m: mo.Mode,
+        state: ModeState,
+        day: int,
+        now: int,
+        report: SetupRecord,
+        costs: ExecutionRules,
+    ) -> None:
+        """The buy orders for the day that starts at ``day``, and which of the last list to cancel. Tried
+        again with the next 15m candle while BTC's candles are not there yet."""
+        btc_d1 = await self._daily(session, m.market, BTC, DAILY_BARS)
+        market = mo.market_now(btc_d1) if len(btc_d1) and int(btc_d1.open_time[-1]) == day - DAY_MS else None
+        btc = (await self.engine._frames(session, BTC))[Timeframe.H4]
+        if market is None or not len(btc) or int(btc.close_time[-1]) < day - 1:
+            return
+        placed: list[ModeTrade] = []
+        prices: dict[str, float] = {}
+        if not m.market_filter or market["strong"] == (m.regime > 0):
+            coins = await self._coins(session, m, day)
+            busy = {t.symbol for k in siblings(m.key) for t in await mrepo.running(session, k)}
+            found: list[_Candidate] = []
+            for symbol, b in coins.items():
+                if symbol in busy or int(b.open_time[-1]) != day - DAY_MS:
+                    continue
+                mornings = mo.Mornings.of(b, btc)
+                newest = await self._bars(session, m.market, symbol, Timeframe.M15, 1, None, run.bar)
+                level = float(mornings.level[-1])
+                if not mornings.ok[-1] or not len(newest) or float(newest.close[-1]) > level:
+                    continue
+                prices[symbol] = float(newest.close[-1])
+                volume = float(b.close[-1] * b.volume[-1])
+                found.append(_Candidate(symbol, level, float(mornings.atr[-1]), volume))
+            held = await self._held(session, m)
+            nothing = rec.quarter_hours(Bars.from_candles(Timeframe.H1, []))
+            until = day + DAY_MS
+            for c in sorted(found, key=lambda c: (-c.volume, c.symbol)):
+                first = pp.follow_order(nothing, m.strategies[0], day, now, until, c.price, c.atr, costs)
+                if first.state == "missed" or first.stop is None or first.stop_distance is None:
+                    continue
+                value, worth = pp.position_value(held, first.stop_distance)
+                row = ModeTrade(
+                    mode=m.key,
+                    version=mo.MODES_VERSION,
+                    market=m.market,
+                    symbol=c.symbol,
+                    side="long",
+                    state="waiting",
+                    taken=value > 0,
+                    signal_at=ms_to_datetime(day),
+                    first_at=ms_to_datetime(now),
+                    order_until=ms_to_datetime(until),
+                    price=c.price,
+                    atr=c.atr,
+                    value=value,
+                    share=value / worth if worth > 0 else 0.0,
+                    stop_distance=first.stop_distance,
+                    stop=first.stop,
+                    targets=first.targets,
+                    hits=[],
+                    marks=[],
+                    potential=pp.potential_for(report.details, first.stop_distance),
+                )
+                session.add(row)
+                if row.taken:
+                    held.append(pp.Held(value, 0.0, True))
+                    placed.append(row)
+        before = await mrepo.orders(session, m.key, state.listed_at) if state.listed_at else []
+        waited = {t.symbol: t.price for t in before if t.taken and t.only_order}
+        state.listed_at = ms_to_datetime(day)
+        await session.flush()
+        gone = sorted(set(waited) - {t.symbol for t in placed})
+        if placed or gone:
+            same = {t.symbol for t in placed if abs(waited.get(t.symbol, 0.0) / t.price - 1) < 1e-9}
+            body = text.orders_text(placed, prices, same, gone, strong=market["strong"])
+            await drepo.queue_message(session, f"modes:orders:{m.key}:{day}", "signal", body, market=m.market)
+        log.info("modes.orders", extra=ctx(mode=m.key, placed=len(placed), cancelled=len(gone)))
+
     async def _on_spot(self, session: AsyncSession, m: mo.Mode) -> set[str]:
         """Coins whose short-term Spot trade is running: a futures long on them is the same trade again."""
         if m.market != "futures" or m.side < 0:
             return set()
         spot = (*PAPER_GROUPS[0], mo.TRIALS[0]) if m.key in mo.TRIALS else PAPER_GROUPS[0]
-        return {t.symbol for k in spot for t in await mrepo.running(session, k) if t.taken}
+        return {
+            t.symbol for k in spot for t in await mrepo.running(session, k) if t.taken and not t.only_order
+        }
 
     @staticmethod
     def _levels(m: mo.Mode, c: _Candidate, at: int, now: int, costs: ExecutionRules) -> pp.Trade:

@@ -9,12 +9,17 @@ import type { Market } from "@/components/MarketSwitch";
 import { ErrorNote, Loading } from "@/components/States";
 import { Chip, Figure, Figures, inlineLink, Mark, More, Notice, Panel, type Tone } from "@/components/ui";
 import { when } from "@/lib/format";
+import { ORDERS_MODE } from "@/lib/paper";
 import type { AccountFigures, HoldResult, ModeCheck, ModeReport, ModesResponse } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 
 const TEXT: Record<string, { title: string; rule: string }> = {
+  spot_orders: {
+    title: "Spot jangka pendek, order pagi + realtime",
+    rule: "Tiap jam 07:00 WIB order beli dipasang di high 20 hari terakhir, untuk koin yang tinggal sedikit lagi sampai ke sana. Berlaku sehari. Koin lain yang tiba-tiba tembus tetap dibeli lewat sinyal per jam. Hanya 15 koin paling ramai bulan itu, dan hanya saat BTC di atas rata-rata 200 hari. Order yang tidak kena tetap dihitung memakai jatah modalnya. Ditutup lewat stop, target, atau paling lambat 7 hari.",
+  },
   spot_hours: {
-    title: "Spot jangka pendek",
+    title: "Spot jangka pendek, realtime saja",
     rule: "Beli di jam saat harga tembus high 20 hari terakhir (dicek tiap candle 1 jam tutup), hanya di 15 koin paling ramai bulan itu, dan hanya saat BTC di atas rata-rata 200 hari. Ditutup lewat stop, target, atau paling lambat 7 hari.",
   },
   spot_days: { title: "Spot jangka pendek, versi harian", rule: "Versi yang dicek tiap jam belum dihitung." },
@@ -35,6 +40,9 @@ const TEXT: Record<string, { title: string; rule: string }> = {
 };
 const DAILY = "Dicek sekali sehari (cadangan)";
 const COMPARE: Record<string, string> = {
+  spot_orders_only: "Order pagi saja, tanpa sinyal realtime",
+  spot_orders_10: "Hanya 10 koin paling ramai",
+  spot_orders_20: "20 koin paling ramai",
   spot_hours_any: "Tanpa filter BTC",
   spot_hours_weak: "Hanya saat BTC lemah (yang ditahan filter)",
   spot_hours_10: "Hanya 10 koin paling ramai",
@@ -271,12 +279,25 @@ function Mode({ m, others }: { m: ModeReport; others: ModeReport[] }) {
       }
     >
       <div className="space-y-4">
-        <p className="max-w-3xl text-muted">{spare && m.verdict === "failed" ? `${v.text} Versi yang dicek sekali sehari lolos, jadi itu yang dipakai.` : v.text}</p>
+        <p className="max-w-3xl text-muted">
+          {spare && m.verdict === "failed"
+            ? `${v.text} Versi yang dicek sekali sehari lolos, jadi itu yang dipakai.`
+            : m.mode === ORDERS_MODE && m.verdict === "failed"
+              ? "Belum boleh dipakai. Sinyal Spot jangka pendek tetap realtime saja, tanpa daftar order pagi."
+              : v.text}
+        </p>
         <Figures>
           <Figure name="Hasil" value={pct(m.account.return_pct)} tone={tone(m.account.return_pct)} note={`${day(m.from)} sampai ${day(m.to)}`} />
           <Figure name="Per tahun" value={pct(m.account.yearly_pct)} tone={tone(m.account.yearly_pct)} />
           <Figure name="Penurunan terdalam" value={fall(m.account)} />
           <Figure name="Trade diambil" value={m.account.taken.toLocaleString("en-US")} />
+          {m.orders?.per_day ? (
+            <Figure
+              name="Order pagi"
+              value={`${m.orders.per_day.toFixed(1)} per hari`}
+              note={`${Math.round((m.orders.hit / m.orders.placed) * 100)} dari 100 kena; ${m.orders.signals.toLocaleString("en-US")} trade lewat sinyal realtime`}
+            />
+          ) : null}
           {m.older ? <Figure name={older(m)} value={pct(m.older.account.return_pct)} tone={tone(m.older.account.return_pct)} note={`penurunan ${fall(m.older.account)}`} /> : null}
           <Figure name="Kalau simpan BTC saja" value={pct(m.hold_btc.return_pct)} note={`penurunan ${fall(m.hold_btc)}`} />
         </Figures>

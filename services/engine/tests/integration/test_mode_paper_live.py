@@ -668,3 +668,193 @@ async def test_it_can_be_switched_off(world: World) -> None:
     world.engine = world.build(MODES_PAPER_ENABLED=False)
     out = await world.close()
     assert "modes" not in out and await world.rows(ModeState) == []
+
+
+# -------------------------------------------------------------------------------------------- morning orders
+async def btc_4h(w: World, until: int, factor: float = 1.0) -> None:
+    """BTC's 4H candles up to ``until``: rising, unless ``factor`` makes the last one fall."""
+    n, tf = 80, Timeframe.H4
+    t = until - tf.milliseconds * np.arange(n, 0, -1, dtype=np.int64)
+    x = np.linspace(150.0, 200.0, n)
+    x[-1] *= factor
+    await w.put("BTCUSDT", Bars(tf, t, x, x * 1.001, x * 0.999, x, np.full(n, 1000.0)))
+
+
+@pytest.fixture
+def asked(monkeypatch: pytest.MonkeyPatch) -> list[set[str]]:
+    """The coins that the hourly signals may still look at, hour by hour. None of them breaks out."""
+    hours: list[set[str]] = []
+
+    async def found(_self: Any, _s: Any, m: mo.Mode, coins: dict[str, Bars], _at: int) -> list[Any]:
+        hours.append(set(coins))
+        return []
+
+    monkeypatch.setattr(ps.ModesPaper, "_days", found)
+    return hours
+
+
+async def test_orders_in_the_morning_and_a_reminder_when_one_is_hit(
+    world: World, asked: list[set[str]]
+) -> None:
+    await healthy(world)
+    await btc_4h(world, world.day)
+    await world.report("spot_orders")
+    await world.close()
+    t = await world.trades("spot_orders")
+    assert set(t) == {"BTCUSDT", "ETHUSDT"}  # SOL is far below its level
+    eth = t["ETHUSDT"]
+    assert eth.state == "waiting" and eth.taken and eth.only_order
+    assert eth.signal_at == ms_to_datetime(world.day)
+    assert eth.order_until == ms_to_datetime(world.day + DAY_MS)
+    level = eth.price
+    assert level > world.last["ETHUSDT"] and eth.share == pytest.approx(min(0.01 / eth.stop_distance, 0.2))
+    start, listed = world.telegram.texts()
+    assert "Uji coba mode dimulai" in start and "order pagi" in start
+    assert "Order pagi" in listed and "Pemicu" in listed and "BTC" in listed and "ETH" in listed
+    assert "Batalkan" not in listed and "Sama dengan kemarin" not in listed
+
+    # during the day only the coin without an order is looked at for an hourly signal
+    await world.step(bars=4)
+    assert asked[-1] == {"SOLUSDT"} and len(world.telegram.texts()) == 2
+    async with world.sessions() as s:  # an order that was not hit is nothing to follow with money
+        since = ms_to_datetime(world.day - DAY_MS)
+        assert await mrepo.recent(s, mo.MODES_VERSION, "spot", since) == []
+
+    # the level is hit in the middle of an hour: known at the next quarter, with what to do in both cases
+    await world.step({"ETHUSDT": level * 1.002 / world.last["ETHUSDT"]})
+    eth = (await world.trades("spot_orders"))["ETHUSDT"]
+    assert eth.state == "open" and not eth.only_order and eth.entry_at == ms_to_datetime(world.now - BAR)
+    assert eth.entry_price == pytest.approx(level * 1.001 * 1.0006, rel=1e-6)
+    hit = world.telegram.texts()[-1]
+    assert "BUY ETH, order pagi kena" in hit and "Sudah pasang order" in hit and "Belum pasang" in hit
+    await world.engine.process(world.now - BAR)  # the same candle again changes nothing
+    world.engine = world.build()
+    await world.step(bars=8)
+    assert len(world.telegram.texts()) == 3
+    async with world.sessions() as s:
+        assert [x.symbol for x in await mrepo.recent(s, mo.MODES_VERSION, "spot", since)] == ["ETHUSDT"]
+
+    # the next morning: BTC's order was not hit and stands where it stood; ETH is held, so it gets none
+    await btc_4h(world, world.day + DAY_MS)
+    await world.next_midnight()
+    rows = sorted(await world.rows(ModeTrade), key=lambda x: x.id)
+    rows = [x for x in rows if x.symbol == "BTCUSDT"]
+    assert [(x.state, x.exit_reason) for x in rows] == [("missed", "order"), ("waiting", None)]
+    assert rows[0].price == pytest.approx(rows[1].price)
+    again = world.telegram.texts()[-1]
+    assert "Order pagi: BTC" in again and "Sama dengan kemarin, biarkan" in again
+    assert "ETH" not in again and "Batalkan" not in again
+    assert {m.kind for m in await world.rows(NotificationLog)} == {"decision", "signal"}
+
+
+async def test_orders_are_cancelled_when_the_market_turns_weak(world: World, asked: list[set[str]]) -> None:
+    await healthy(world)
+    await btc_4h(world, world.day)
+    await world.report("spot_orders")
+    await world.close()
+    await btc_4h(world, world.day + DAY_MS)
+    await world.next_midnight({"BTCUSDT": 0.5})
+    told = world.telegram.texts()[-2:]
+    assert any("Pasar melemah" in x for x in told)
+    (cancel,) = [x for x in told if "Batalkan order kemarin" in x]
+    assert "pasarnya melemah" in cancel and "BTC, ETH." in cancel
+    assert all(x.state == "missed" for x in await world.rows(ModeTrade))
+    n = len(world.telegram.texts())
+    await btc_4h(world, world.day + 2 * DAY_MS)
+    await world.next_midnight()
+    assert len(world.telegram.texts()) == n  # said once
+
+
+async def test_no_orders_while_btc_falls_on_4h(world: World, asked: list[set[str]]) -> None:
+    await healthy(world)
+    await btc_4h(world, world.day, factor=0.5)
+    await world.report("spot_orders")
+    await world.close()
+    (state,) = await world.rows(ModeState)
+    assert await world.rows(ModeTrade) == [] and state.listed_at == ms_to_datetime(world.day)
+    assert not any("rder pagi:" in x for x in world.telegram.texts())
+    await world.step(bars=4)
+    assert asked[-1] == set(COINS)  # the hourly signals go on for all of them
+
+
+async def test_the_list_waits_for_btcs_4h_candle_but_not_for_hours(
+    world: World, asked: list[set[str]]
+) -> None:
+    await healthy(world)
+    await world.report("spot_orders")
+    await btc_4h(world, world.day - 4 * HOUR_MS)
+    await world.close()
+    assert await world.rows(ModeTrade) == []
+    await world.step()
+    await btc_4h(world, world.day)
+    # meanwhile ETH has passed its level: no order for it any more, its hourly signal is still to come
+    await world.step({"ETHUSDT": 1.03})
+    t = await world.trades("spot_orders")
+    assert set(t) == {"BTCUSDT"} and t["BTCUSDT"].signal_at == ms_to_datetime(world.day)
+    assert t["BTCUSDT"].first_at == ms_to_datetime(world.now)
+    await world.step(bars=2)
+    assert asked[-1] == {"ETHUSDT", "SOLUSDT"}
+
+    # the next day the candle comes too late for a list
+    await world.next_midnight()
+    await world.step(bars=12)
+    await btc_4h(world, world.day + DAY_MS)
+    await world.step()
+    assert [x.state for x in await world.rows(ModeTrade)] == ["missed"]
+
+
+async def test_orders_have_to_fit_in_the_account(
+    world: World, asked: list[set[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mo, "MAX_POSITIONS", 1)
+    await healthy(world)
+    await btc_4h(world, world.day)
+    await world.report("spot_orders")
+    await world.close()
+    t = await world.trades("spot_orders")
+    assert t["BTCUSDT"].taken and not t["ETHUSDT"].taken
+    listed = world.telegram.texts()[-1]
+    assert "Order pagi: BTC" in listed and "ETH" not in listed
+    await world.step({"ETHUSDT": t["ETHUSDT"].price * 1.002 / world.last["ETHUSDT"]})
+    eth = (await world.trades("spot_orders"))["ETHUSDT"]
+    assert eth.state == "open" and not any("ETH" in x for x in world.telegram.texts())  # followed silently
+    await world.step(bars=3)
+    assert asked[-1] == {"SOLUSDT"}
+
+
+async def test_the_page_shows_orders_apart_from_trades(world: World, asked: list[set[str]]) -> None:
+    await healthy(world)
+    await btc_4h(world, world.day)
+    await world.report("spot_hours")
+    await world.close()
+    await world.report("spot_orders")  # passes later, and takes over from the hourly version
+    await world.step()
+    told = [x for x in world.telegram.texts() if "ikut uji coba mulai sekarang" in x]
+    assert len(told) == 1 and "Versi per jamnya" in told[0] and "jam 07:00 WIB" in told[0]
+    app = create_app(world.engine.settings, world.sessions)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://t") as api:
+        got = (await api.get("/api/decisions/paper", headers=R)).json()["modes"]
+        spot = next(m for m in got if m["mode"] == "spot_orders")
+        assert spot["active"] and spot["listed_at"] and spot["running"] == [] == spot["finished"]
+        assert {o["symbol"] for o in spot["orders"]} == {"BTCUSDT", "ETHUSDT"}
+        eth = next(o for o in spot["orders"] if o["symbol"] == "ETHUSDT")
+        assert eth["order"] and eth["price"] < eth["limit"] <= eth["price"] * 1.01
+        assert eth["until"].startswith(f"{ms_to_datetime(world.day + DAY_MS):%Y-%m-%dT00:00}")
+        assert "spot_hours" not in {m["mode"] for m in got}  # replaced before it had a trade
+        assert (await api.get("/api/decisions/linkable?market=spot", headers=R)).json() == []
+
+        await world.step({"ETHUSDT": eth["price"] * 1.002 / world.last["ETHUSDT"]})
+        got = (await api.get("/api/decisions/paper", headers=R)).json()["modes"]
+        spot = next(m for m in got if m["mode"] == "spot_orders")
+        assert [o["symbol"] for o in spot["orders"]] == ["BTCUSDT"]
+        (running,) = spot["running"]
+        assert running["symbol"] == "ETHUSDT" and running["order"] and running["state"] == "open"
+        linkable = (await api.get("/api/decisions/linkable?market=spot", headers=R)).json()
+        assert [x["symbol"] for x in linkable] == ["ETHUSDT"]
+
+        await btc_4h(world, world.day + DAY_MS)
+        await world.next_midnight()
+        got = (await api.get("/api/decisions/paper", headers=R)).json()["modes"]
+        spot = next(m for m in got if m["mode"] == "spot_orders")
+        assert spot["finished"] == [] and [o["symbol"] for o in spot["orders"]] == ["BTCUSDT"]

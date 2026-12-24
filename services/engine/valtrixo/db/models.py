@@ -1110,7 +1110,8 @@ class ModeTrade(Base):
     taken: Mapped[bool] = mapped_column(nullable=False)
     signal_at: Mapped[datetime] = _ts(nullable=False)  # close of the daily candle it was decided on
     first_at: Mapped[datetime] = _ts(nullable=False)  # first candle it may enter on
-    price: Mapped[float] = mapped_column(Float, nullable=False)  # at the signal
+    order_until: Mapped[datetime | None] = _ts()  # it starts as an order at ``price`` that waits until then
+    price: Mapped[float] = mapped_column(Float, nullable=False)  # at the signal; the order's level
     atr: Mapped[float] = mapped_column(Float, nullable=False)
     value: Mapped[float] = mapped_column(Float, nullable=False)  # of the paper account's starting money
     share: Mapped[float] = mapped_column(Float, nullable=False)  # of what the account was worth
@@ -1139,6 +1140,11 @@ class ModeTrade(Base):
         Index("ix_mode_trades_running", "mode", postgresql_where="state IN ('waiting','open')"),
     )
 
+    @property
+    def only_order(self) -> bool:
+        """An order that has not been hit, or never was: there is no trade yet."""
+        return self.order_until is not None and self.entry_at is None
+
 
 class ModeState(Base):
     """What a mode last decided on: the newest day it looked at and whether the market allowed buying."""
@@ -1153,6 +1159,7 @@ class ModeState(Base):
     distance_pct: Mapped[float | None] = mapped_column(Float)
     since: Mapped[datetime | None] = _ts()
     note: Mapped[str | None] = mapped_column(Text)
+    listed_at: Mapped[datetime | None] = _ts()  # the morning of its newest list of orders
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )

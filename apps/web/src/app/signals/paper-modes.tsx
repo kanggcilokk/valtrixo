@@ -2,11 +2,12 @@
 
 import { Explain } from "@/components/Explain";
 import { Ladder } from "@/components/Ladder";
+import { useLiveData } from "@/components/LiveData";
 import { Empty, ErrorNote } from "@/components/States";
 import { ActionLink, Chip, Figure, Figures, gainTone, More, Panel, PaperChip } from "@/components/ui";
 import { when } from "@/lib/format";
 import { priceFromResult } from "@/lib/ladder";
-import { EXIT_WORDS, MODE_NAMES, between, cadence, days, paperMarket, percent0, trialState, waitingNote } from "@/lib/paper";
+import { EXIT_WORDS, MODE_NAMES, ORDERS_MODE, between, cadence, days, paperMarket, percent0, trialState, waitingNote } from "@/lib/paper";
 import type { PaperMode, PaperResponse, PaperTrade } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 
@@ -55,6 +56,98 @@ function Running({ t, term }: { t: PaperTrade; term: PaperMode["term"] }) {
         </div>
       </div>
     </article>
+  );
+}
+
+/** The buy orders of this morning, for one day. Nothing while the market is weak: the line above the page says why. */
+function Orders({ m }: { m: PaperMode }) {
+  const { tickers } = useLiveData();
+  if (!m.orders.length && !m.strong) return null;
+  const now = (symbol: string) => Number(tickers.data?.tickers.find((t) => t.symbol === symbol)?.last_price) || null;
+  const away = (t: PaperTrade) => {
+    const p = now(t.symbol);
+    return p ? (t.price / p - 1) * 100 : null;
+  };
+  const from = (v: number | null | undefined, price: number) => (v == null ? "" : pct1((v / price - 1) * 100));
+  const rows = [...m.orders].sort((a, b) => (away(a) ?? 0) - (away(b) ?? 0));
+  return (
+    <Panel
+      title="Order pagi"
+      flush={rows.length > 0}
+      aside={rows[0]?.until ? <span className="text-xs text-muted">Berlaku sampai {when(rows[0].until)}</span> : null}
+      help={
+        <>
+          <p>
+            Di Binance Spot pilih Beli, jenis Stop Limit, lalu isi pemicu dan limit. Ordernya baru terbeli kalau harga naik sampai pemicu, jadi kamu tidak perlu menunggu di depan
+            layar.
+          </p>
+          <p>Begitu ada yang kena kamu dikabari di Telegram, juga kalau belum sempat pasang. Stop dan TP dipasang setelah itu.</p>
+          <p>Daftarnya diganti tiap jam 07:00 WIB. Order lama yang tidak ada lagi di daftar baru perlu kamu batalkan di Binance.</p>
+        </>
+      }
+    >
+      {rows.length ? (
+        <div className="overflow-x-auto">
+          <table className="grid-table stack">
+            <thead>
+              <tr>
+                <th>Koin</th>
+                <th className="r">Pemicu</th>
+                <th className="r">Limit</th>
+                <th className="r">Harga sekarang</th>
+                <th className="r">Stop</th>
+                <th className="r">TP1</th>
+                <th className="r">TP2</th>
+                <th className="r">Ukuran</th>
+              </tr>
+            </thead>
+            <tbody className="num">
+              {rows.map((t) => {
+                const gap = away(t);
+                return (
+                  <tr key={t.id}>
+                    <td className="font-semibold">{t.symbol.replace(/USDT$/, "")}</td>
+                    <td className="r font-medium" data-label="Pemicu">
+                      {px(t.price)}
+                    </td>
+                    <td className="r" data-label="Limit">
+                      {px(t.limit)}
+                    </td>
+                    <td className="r" data-label="Harga sekarang">
+                      <span>
+                        {px(now(t.symbol))}
+                        <span className={`block text-xs ${gap != null && gap <= 0 ? "text-up" : "text-faint"}`}>
+                          {gap == null ? " " : gap > 0 ? `naik ${gap.toFixed(1)}% lagi` : "sudah lewat pemicu"}
+                        </span>
+                      </span>
+                    </td>
+                    <td className="r" data-label="Stop">
+                      <span>
+                        {px(t.stop)}
+                        <span className="block text-xs text-down">{from(t.stop, t.price)}</span>
+                      </span>
+                    </td>
+                    {[0, 1].map((n) => (
+                      <td key={n} className="r" data-label={`TP${n + 1}`}>
+                        <span>
+                          {px(t.targets[n])}
+                          <span className="block text-xs text-up">{from(t.targets[n], t.price)}</span>
+                        </span>
+                      </td>
+                    ))}
+                    <td className="r" data-label="Ukuran">
+                      {t.share_pct.toFixed(0)}% modal
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <Empty>{m.listed_at ? "Tidak ada koin yang dekat level tembusnya. Kalau ada yang tiba-tiba tembus, sinyalnya tetap datang." : "Daftar pertamanya datang jam 07:00 WIB."}</Empty>
+      )}
+    </Panel>
   );
 }
 
@@ -249,6 +342,7 @@ export function PaperModes() {
   if (!d?.enabled) return null;
   const running = d.modes.flatMap((m) => m.running.map((t) => ({ t, m })));
   const market = paperMarket(d.modes);
+  const orders = d.modes.find((m) => m.mode === ORDERS_MODE && m.active);
   const notes = [...new Set(d.modes.map((m) => m.note).filter(Boolean))];
   return (
     <>
@@ -263,6 +357,7 @@ export function PaperModes() {
           </p>
         ))}
       </div>
+      {orders ? <Orders m={orders} /> : null}
       {running.length ? (
         <div className="grid gap-5 xl:grid-cols-2">
           {running.map(({ t, m }) => (

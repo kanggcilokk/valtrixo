@@ -96,6 +96,26 @@ function fromSignal(t: PaperTrade, m: PaperMode): Todo {
   };
 }
 
+const ORDER = "ORDER";
+
+/** This morning's buy orders that are still waiting. */
+function fromOrders(orders: PaperTrade[]): Todo[] {
+  if (!orders.length) return [];
+  const names = orders.map((t) => coin(t.symbol)).join(", ");
+  return [
+    {
+      key: `orders-${orders[0].signal_at}`,
+      rank: "signal",
+      word: ORDER,
+      title: `Order pagi: ${names}`,
+      text: `${orders.length} order beli di Spot, berlaku sampai besok 07:00 WIB. Harga pemicu, stop dan targetnya ada di Sinyal.`,
+      href: "/signals",
+      link: "Lihat ordernya",
+      tone: "up",
+    },
+  ];
+}
+
 export interface Known {
   decisions: DecisionList;
   paper: PaperResponse;
@@ -127,6 +147,7 @@ export function todos(k: Known, now: number): Todo[] {
   const all = (d: Decision) => (d.decision === "PARTIAL_SELL" ? 1 : 0);
   out.push(...[...acts].sort((a, b) => all(a) - all(b)).map(fromDecision));
   out.push(...newSignals(k.paper, now).map(({ t, m }) => fromSignal(t, m)));
+  out.push(...fromOrders(k.paper.modes.flatMap((m) => m.orders)));
 
   const tidy = (key: string, text: string, href: string, link: string) => out.push({ key, rank: "tidy", title: "", text, href, link });
   const noCapital = Number(k.risk.settings.trading_capital) <= 0;
@@ -148,10 +169,12 @@ export function todos(k: Known, now: number): Todo[] {
 /** The one sentence at the top. "Nothing to do" is only known when everything was read ("ok") and the engine is on. */
 export function headline(list: Todo[], state: "ok" | "failed" | "off"): string {
   const count = (r: Rank) => list.filter((x) => x.rank === r).length;
-  const [problems, acts, signals] = [count("problem"), count("act"), count("signal")];
+  const orders = list.some((x) => x.word === ORDER);
+  const [problems, acts, signals] = [count("problem"), count("act"), count("signal") - Number(orders)];
   const parts = [];
   if (acts) parts.push(acts === 1 ? "1 posisi perlu kamu jual atau tutup" : `${acts} posisi perlu kamu jual atau tutup`);
   if (signals) parts.push(signals === 1 ? "ada 1 sinyal baru" : `ada ${signals} sinyal baru`);
+  if (orders) parts.push("ada order pagi yang bisa dipasang");
   const rest = parts.join(", ");
   const start = (s: string) => `${s[0].toUpperCase()}${s.slice(1)}.`;
   if (problems) return rest ? `Ada masalah yang perlu dibereskan dulu. ${start(rest)}` : "Ada masalah yang perlu dibereskan dulu.";

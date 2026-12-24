@@ -573,6 +573,21 @@ the trial. What to expect from it: [TRADING_MODES.md](TRADING_MODES.md), "The tr
 Database: a switch with a default and one more allowed kind. The trial's trades use `mode_trades` as it is. Rollback:
 `TRIAL_MODES_ENABLED=false`, or `migrate.sh --rollback <commit>`; the previous release does not look at the trial's trades.
 
+## Step 5f: buy orders in the morning, with the hourly signals as a net — complete
+
+| Work | Where |
+| --- | --- |
+| Orders at the 20-day high for coins close below it, for a day; hourly signals for the others. Tested like every mode, orders that are not hit included | `decision/modes.py` (`Mornings`, `DaysCoin.orders`, `spot_orders`), `decision/records.py` (`fill_order`) |
+| Followed live from the same function, so an order fills where the test says | `decision/paper.py` (`follow_order`), `decision/paper_service.py` (`_list_orders`) |
+| The morning list, what to cancel, and a message when an order is hit that also helps without one | `decision/paper_messages.py`, migration `0018` |
+| "Order pagi" on the Sinyal page and Ringkasan; its test on Riset › Performa | `orders` in `GET /api/decisions/paper`, `app/signals/paper-modes.tsx`, `app/performance/modes.tsx` |
+
+It opens nothing before it has passed its test on the server; until then the hourly Spot mode goes on unchanged. The rules,
+the measurements and what was tried: [TRADING_MODES.md](TRADING_MODES.md), "Orders in the morning".
+
+Database: migration `0018` adds two empty columns. Rollback: `migrate.sh --rollback <commit>`, which closes orders that are
+still waiting; their coins then get hourly signals again.
+
 ## Step 6: coins held for the long term — complete
 
 | Work | Where |

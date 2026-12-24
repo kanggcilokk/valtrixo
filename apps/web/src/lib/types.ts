@@ -965,6 +965,8 @@ export interface ModeReport {
   hold_basket: HoldResult;
   years: { year: number; return_pct: number; btc_pct: number | null }[];
   trades: number;
+  /** For a mode with morning orders: how many there were, and how many were hit. ``signals``: bought without one. */
+  orders?: { placed: number; hit: number; days: number; days_share: number; per_day: number | null; signals: number } | null;
   still_open: number;
   win_rate: number | null;
   average_pct: number | null;
@@ -1032,6 +1034,9 @@ export interface PaperTrade {
   /** Waiting: the entry ends then. Open: a short-term trade is closed then at the latest. */
   until: string | null;
   price: number;
+  /** It starts as a buy order that waits at ``price`` and pays ``limit`` at most. */
+  order: boolean;
+  limit: number | null;
   share_pct: number;
   entry_price: number | null;
   stop: number | null;
@@ -1074,6 +1079,9 @@ export interface PaperMode {
   /** Every condition in ``needs`` holds. */
   ready: boolean;
   needs: PaperNeed[];
+  /** This morning's buy orders that have not been hit, and the morning they are from. */
+  orders: PaperTrade[];
+  listed_at: string | null;
   running: PaperTrade[];
   finished: PaperTrade[];
 }

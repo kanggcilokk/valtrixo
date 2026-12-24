@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Collection, Sequence
 from datetime import datetime
 
-from sqlalchemy import desc, select
+from sqlalchemy import desc, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -77,6 +77,16 @@ async def trades(session: AsyncSession, version: str, modes: Sequence[str]) -> l
     return list((await session.execute(q)).scalars())
 
 
+async def orders(session: AsyncSession, mode: str, placed: datetime) -> list[ModeTrade]:
+    """The orders of one morning, whatever became of them."""
+    q = (
+        select(ModeTrade)
+        .where(ModeTrade.mode == mode, ModeTrade.signal_at == placed, ModeTrade.order_until.is_not(None))
+        .order_by(ModeTrade.id)
+    )
+    return list((await session.execute(q)).scalars())
+
+
 async def by_id(session: AsyncSession, ids: Collection[int]) -> dict[int, ModeTrade]:
     if not ids:
         return {}
@@ -92,6 +102,7 @@ async def recent(
         select(ModeTrade)
         .where(ModeTrade.version == version, ModeTrade.market == market, ModeTrade.taken)
         .where(ModeTrade.signal_at >= since, ModeTrade.mode.not_in(without))
+        .where(or_(ModeTrade.order_until.is_(None), ModeTrade.entry_at.is_not(None)))  # no unfilled orders
         .order_by(desc(ModeTrade.signal_at), ModeTrade.symbol)
     )
     return list((await session.execute(q)).scalars())

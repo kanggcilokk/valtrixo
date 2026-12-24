@@ -83,7 +83,10 @@ async def test_records_and_the_engine_test_are_stored_per_market(
         assert [by_mode[k]["delisted_coins"] for k in ("spot_hours_10", "spot_hours")] == [0, 1]
         assert by_mode["spot_hours_10"]["trades"] < by_mode["spot_hours_all"]["trades"]
         full = {m.key for m in mo.MODES if m.full}
-        assert len(full) == 6
+        assert len(full) == 7
+        placed = by_mode["spot_orders"]["orders"]
+        assert placed["placed"] > placed["hit"] > 0 and by_mode["spot_hours"]["orders"] is None
+        assert by_mode["spot_orders_only"]["orders"]["signals"] == 0 < placed["signals"]
         for r in modes:
             compared = r["mode"] in full
             assert (r["random"] is not None) == compared

@@ -21,6 +21,8 @@ const mode = (x: Partial<PaperMode>): PaperMode => ({
   expected: null,
   ready: false,
   needs: [],
+  orders: [],
+  listed_at: null,
   running: [],
   finished: [],
   ...x,
@@ -34,6 +36,7 @@ test("a range of potential reads as one figure when both ends round to the same"
   assert.equal(days([2.6, 7]), "3 sampai 7 hari");
   assert.equal(cadence({ every_hours: 1 }), "dicek tiap jam");
   assert.match(cadence({ every_hours: 24 }), /sekali sehari/);
+  assert.match(cadence({ mode: "spot_orders", every_hours: 1 }), /^order pagi 07:00 WIB/);
 });
 
 test("the page says why nothing is bought, or what is still missing", () => {

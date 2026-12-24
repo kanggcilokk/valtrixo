@@ -268,11 +268,14 @@ async def evaluate_modes(
                 kept = [
                     t
                     for (t, ok), inside in zip(got, at, strict=True)
-                    if inside and (ok or not m.market_filter)
+                    if inside and (ok or not m.market_filter) and m.orders != "only"
                 ]
+                if m.orders:
+                    placed = coin.orders(keys[0], own)
+                    kept += [t for t, ok in placed if ok or not m.market_filter]
                 trades[m.key][symbol] = kept
                 if m.key in pools:
-                    taken = [t for t in mo.one_per_coin(kept) if start <= t.signal_ms < end]
+                    taken = [t for t in mo.one_per_coin(kept) if t.filled and start <= t.signal_ms < end]
                     pools[m.key][symbol] = coin.random(taken, own, m.market_filter)
 
         for side, keys, regime in sorted({(m.side, m.strategies, m.regime) for m in modes}):
