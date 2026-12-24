@@ -1,7 +1,8 @@
 """Two trading modes, tested before either may give a signal. Pure functions; nothing here runs live.
 
-- **Days** (jangka pendek): trend breakouts with the engine's exits, closed after a week at most. Buys (Spot
-  and futures) follow the daily candles, shorts the 4H and daily ones.
+- **Days** (jangka pendek): trend breakouts with the engine's exits, closed after a week at most, and sharp
+  falls of large coins, closed after two days at most. Breakouts follow the daily candles, shorts the 4H and
+  daily ones.
 - **Weeks** (jangka panjang): Spot only, decided once a day. Buy when the price is above where it was 10, 20,
   40 and 80 days ago, sell when no more than half of these still hold. A stop 3 daily ATR below the entry
   limits the damage of a crash in between.
@@ -31,6 +32,10 @@ fail. Changed rules get new keys, so the other modes and their PAPER trades go o
 (07:00 WIB) buy orders go in at the level of the coins that are close to it, for one day; the other coins are
 still looked at every hour. The level, the stop and the exits do not change.
 
+``spot_fall`` is the opposite of a breakout: it buys a large coin that has just fallen sharply within hours,
+in a healthy market, and sells the bounce within two days. Its trades hardly move together with those of the
+breakouts, and it is the only short-term mode that forgives an entry an hour late.
+
 ``TRIALS`` are the buys the market filter holds back: the same rule, only while BTC is below its average. They
 are no candidates. PAPER follows them apart from the modes, to see on new days whether the filter is worth it.
 """
@@ -53,6 +58,7 @@ from valtrixo.forecast.features import Funding
 from valtrixo.forecast.history import Span, in_spans, month_starts
 from valtrixo.signals import indicators as ind
 from valtrixo.signals.bars import Bars
+from valtrixo.signals.exits import ExitPlan
 from valtrixo.signals.strategies import any_strategy
 
 MODES_VERSION = "4.0-uji"
@@ -82,9 +88,9 @@ MIN_PAST = 30  # finished trades before their results may be used to say what is
 WIN_TOLERANCE = 0.10
 RANGE_SHARE = (0.35, 0.65)  # of winners inside a range that should hold half of them
 BEST = 5
-# one-sided 95% when thirteen candidates have been tested (Bonferroni): Spot buys in five versions, futures
-# buys in four, shorts in three, the weeks mode in one
-Z_STRICT = 2.67
+# one-sided 95% when fourteen candidates have been tested (Bonferroni): Spot buys in five versions, futures
+# buys in four, shorts in three, the weeks mode and the sharp falls in one each
+Z_STRICT = 2.69
 
 # --- the same coins and exits, bought at random moments: what the signal itself adds
 RANDOM_DRAWS = 6  # random moments per real trade
@@ -127,6 +133,7 @@ class Mode:
 HOURLY_TREND, DAILY_TREND = ("trend_1d_hourly",), ("trend_1d",)
 HOURLY_FADE, FADE = ("fade_hourly_short",), ("fade_1d_short",)
 BREAKDOWN = ("trend_4h_short", "trend_1d_short")
+FALL = ("fall_hourly",)
 
 
 def _hours(key: str, market: str, side: int, strategies: tuple[str, ...], **kw: Any) -> Mode:
@@ -151,6 +158,12 @@ MODES: tuple[Mode, ...] = (
     _hours("spot_hours_20", "spot", 1, HOURLY_TREND, coins=20, of="spot_hours"),
     _hours("spot_hours_all", "spot", 1, HOURLY_TREND, of="spot_hours"),
     Mode("spot_days", "spot", 1, "days", DAILY_TREND, coins=LARGEST, of="spot_hours", spare=True),
+    _hours("spot_fall", "spot", 1, FALL, coins=LARGEST),
+    _hours("spot_fall_any", "spot", 1, FALL, coins=LARGEST, market_filter=False, of="spot_fall"),
+    _hours("spot_fall_10", "spot", 1, FALL, coins=10, of="spot_fall"),
+    _hours("spot_fall_all", "spot", 1, FALL, of="spot_fall"),
+    _hours("spot_fall_100", "spot", 1, ("fall100_hourly",), coins=LARGEST, of="spot_fall"),
+    _hours("spot_fall_150", "spot", 1, ("fall150_hourly",), coins=LARGEST, of="spot_fall"),
     Mode("spot_weeks", "spot", 1, "weeks"),
     Mode("spot_weeks_any", "spot", 1, "weeks", market_filter=False, of="spot_weeks"),
     Mode("spot_weeks_late", "spot", 1, "weeks", late_days=1, of="spot_weeks"),
@@ -847,6 +860,7 @@ def report(
         "unseen": unseen,
         "market": market_now(btc_d1),
         "largest": mode.coins,
+        "hold_days": plan_of(mode.key).max_hold_hours / 24 if mode.term == "days" else None,
         "monthly_low_pct": ordinary * 100 if ordinary is not None else None,
         "monthly_low_strict_pct": low * 100 if low is not None else None,
         "hold_btc": btc | {"yearly_pct": yearly(btc.get("return_pct", 0.0) / 100, len(run.worth)) * 100},
@@ -923,6 +937,11 @@ def term_of(key: str) -> str:
 def strategy_of(key: str) -> str:
     """The strategy whose exits a days mode uses."""
     return next((m.strategies[0] for m in MODES if m.key == key and m.strategies), DAILY_TREND[0])
+
+
+def plan_of(key: str) -> ExitPlan:
+    """The exits of a days mode."""
+    return dr.plan_for(strategy_of(key))
 
 
 def row_key(mode: Mode) -> str:

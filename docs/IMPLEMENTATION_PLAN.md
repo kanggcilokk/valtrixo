@@ -588,6 +588,22 @@ the measurements and what was tried: [TRADING_MODES.md](TRADING_MODES.md), "Orde
 Database: migration `0018` adds two empty columns. Rollback: `migrate.sh --rollback <commit>`, which closes orders that are
 still waiting; their coins then get hourly signals again.
 
+## Step 5g: buying sharp falls, to trade more often — complete
+
+| Work | Where |
+| --- | --- |
+| The rule: more than 1.25 daily ATR down within four hours, bought in the first hour of it | `signals/strategies.py` (`HourlyFall`) |
+| Exits of its own: 2 ATR stop, no targets, 48 hours at most. Everything that assumed seven days and two targets now asks the mode | `decision/rules.py` (`FALL_PLAN`, `plan_for`), `decision/modes.py` (`plan_of`), `decision/{linked,paper_messages,paper_service}.py`, `ai/facts.py` |
+| Tested every week like the others, next to 10 and 50 coins, 1 and 1.5 ATR and no BTC filter; the bar for "proven" now allows for fourteen candidates | `decision/modes.py` (`spot_fall`, `Z_STRICT`) |
+| A PAPER account of its own, next to the other Spot mode | `decision/paper_service.py` (`PAPER_GROUPS`) |
+| "Spot saat jatuh tajam" on Sinyal, Ringkasan and Riset › Performa; the PAPER table no longer loses its last column on a narrow screen | `hold_days` in `GET /api/decisions/paper`, `app/signals/paper-modes.tsx`, `app/performance/modes.tsx` |
+
+It opens nothing before it has passed its test on the server. The rules of the other modes did not change. What was tried and what
+speaks against it: [TRADING_MODES.md](TRADING_MODES.md), "Buying a sharp fall".
+
+Database: nothing. Rollback: `update.sh` to the previous release (or `migrate.sh --rollback <commit>`), which does not look at the
+trades of a mode it does not know; `MODES_PAPER_ENABLED=false` stops all modes.
+
 ## Step 6: coins held for the long term — complete
 
 | Work | Where |

@@ -19,13 +19,13 @@ from valtrixo.decision import paper as pp
 from valtrixo.decision import rules as dr
 from valtrixo.decision.holdings import NEAR_LIQUIDATION, Advice, Decision
 from valtrixo.decision.messages import shares
+from valtrixo.signals.exits import ExitPlan
 
 TERM = {"days": "jangka pendek", "weeks": "jangka panjang"}
 WHY = {
     "stop": "Kena stop loss",
     "breakeven": "Harga balik ke harga belimu setelah TP1, kena stop di harga entry",
     "trail": "Kena trailing stop",
-    "time": "Sudah 7 hari, batas waktu trade jangka pendek",
     "trend": "Trend-nya patah: paling banyak dua dari empat ukuran trend masih naik",
     "market": "BTC turun ke bawah rata-rata 200 harinya",
     "gone": "Koinnya berhenti diperdagangkan",
@@ -47,6 +47,7 @@ class Linked:
     own_stop: float | None = None  # what the owner entered for the coin or the position
     own_target: float | None = None
     liquidation: float | None = None
+    plan: ExitPlan = dr.TREND_PLAN  # of a short-term signal
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,7 +63,7 @@ def _away(x: float, price: float) -> str:
 
 
 def _until(p: Linked) -> int | None:
-    return p.entry_ms + int(dr.TREND_PLAN.max_hold_hours * HOUR_MS) if p.term == "days" else None
+    return p.entry_ms + int(p.plan.max_hold_hours * HOUR_MS) if p.term == "days" else None
 
 
 def ending(p: Linked) -> str:
@@ -73,9 +74,9 @@ def ending(p: Linked) -> str:
     return f"{'Ditutup' if p.futures else 'Dijual'} paling lambat {layout.clock(until)}."
 
 
-def parts() -> tuple[float, ...]:
+def parts(p: Linked) -> tuple[float, ...]:
     """The share of the position each target closes."""
-    return tuple(tp.fraction for tp in dr.TREND_PLAN.take_profits)
+    return tuple(tp.fraction for tp in p.plan.take_profits)
 
 
 def judge(p: Linked, t: pp.Trade, price: float, before: Mapping[str, Any] | None = None) -> Judged:
@@ -102,7 +103,10 @@ def judge(p: Linked, t: pp.Trade, price: float, before: Mapping[str, Any] | None
             if t.exit is not None and t.reason in ("stop", "breakeven", "trail")
             else ""
         )
-        ends.append(f"{WHY.get(t.reason or '', 'Semua target tercapai')}{at}.")
+        why_closed = WHY.get(t.reason or "", "Semua target tercapai")
+        if t.reason == "time":
+            why_closed = f"Sudah {dr.hold_words(p.plan)}, batas waktu trade ini"
+        ends.append(f"{why_closed}{at}.")
     # what the owner set themselves counts as well, and stays reached when the price comes back
     was = before or {}
     if p.own_stop is not None:
@@ -128,7 +132,7 @@ def judge(p: Linked, t: pp.Trade, price: float, before: Mapping[str, Any] | None
     stop = f"Stop sekarang {price_text(t.stop)} ({_away(t.stop, price)})." if t.stop is not None else ""
     moved = "Stop sisanya sudah digeser ke harga entry." if stage == "tp1" else "Sisanya ikut trailing stop."
     if reached and not p.futures:
-        due = sum(parts()[n - 1] for n in reached) * p.bought - (p.bought - p.left)
+        due = sum(parts(p)[n - 1] for n in reached) * p.bought - (p.bought - p.left)
         if due > CLOSE_ENOUGH * p.bought:
             n = max(reached)
             why = [f"TP{n} {price_text(t.targets[n - 1])} tercapai.", moved]
@@ -137,7 +141,7 @@ def judge(p: Linked, t: pp.Trade, price: float, before: Mapping[str, Any] | None
     if reached and p.futures:
         n = max(reached)
         why.append(
-            f"TP{n} {price_text(t.targets[n - 1])} tercapai: aturannya tutup {parts()[n - 1] * 100:g}%. "
+            f"TP{n} {price_text(t.targets[n - 1])} tercapai: aturannya tutup {parts(p)[n - 1] * 100:g}%. "
             f"{moved}"
         )
     if stop:
@@ -160,7 +164,7 @@ def orders(p: Linked, t: pp.Trade) -> str:
     rows += [(f"TP{n}", price_text(x), _away(x, p.entry)) for n, x in enumerate(t.targets, 1)]
     lines = [layout.levels(rows)]
     if t.targets:
-        lines.append(shares(dr.TREND_PLAN, "Tutup" if p.futures else "Jual"))
+        lines.append(shares(p.plan, "Tutup" if p.futures else "Jual"))
         lines.append("Setelah TP1, stop digeser ke harga entry.")
     return "\n".join(lines)
 
@@ -179,7 +183,10 @@ def message(p: Linked, t: pp.Trade, j: Judged, name: str, price: float, *, first
             layout.title(layout.NOTED, f"Posisi {name} tercatat", "posisimu", where),
             orders(p, t),
             layout.section("Sampai kapan", ending(p)),
-            layout.small("Pasang stop dan target itu sendiri di Binance. Valtrixo cuma mengabari."),
+            layout.small(
+                f"Pasang {'stop dan target' if t.targets else 'stop'} itu sendiri di Binance. "
+                "Valtrixo cuma mengabari."
+            ),
         )
     else:
         head, sign = f"{name}: TP{j.stage[2:]} tercapai", layout.GOOD

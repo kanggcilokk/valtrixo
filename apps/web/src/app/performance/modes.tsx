@@ -9,7 +9,7 @@ import type { Market } from "@/components/MarketSwitch";
 import { ErrorNote, Loading } from "@/components/States";
 import { Chip, Figure, Figures, inlineLink, Mark, More, Notice, Panel, type Tone } from "@/components/ui";
 import { when } from "@/lib/format";
-import { ORDERS_MODE } from "@/lib/paper";
+import { ORDERS_MODE, longest } from "@/lib/paper";
 import type { AccountFigures, HoldResult, ModeCheck, ModeReport, ModesResponse } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 
@@ -25,6 +25,10 @@ const TEXT: Record<string, { title: string; rule: string }> = {
   spot_days: { title: "Spot jangka pendek, versi harian", rule: "Versi yang dicek tiap jam belum dihitung." },
   futures_days_long: { title: "Futures LONG, versi harian", rule: "Versi yang dicek tiap jam belum dihitung." },
   futures_days_fade: { title: "Futures SHORT, versi harian", rule: "Versi yang dicek tiap jam belum dihitung." },
+  spot_fall: {
+    title: "Spot saat jatuh tajam",
+    rule: "Beli koin yang turun lebih dari 1.25 ATR harian hanya dalam 4 jam (ATR = gerak harian koin itu yang biasa). Hanya di 15 koin paling ramai bulan itu, dan hanya saat BTC di atas rata-rata 200 hari. Tanpa target: dijual semua kalau kena stop 2 ATR, atau paling lama setelah 2 hari.",
+  },
   spot_weeks: {
     title: "Spot jangka panjang",
     rule: "Beli saat harga lebih tinggi dari 10, 20, 40 dan 80 hari lalu, hanya saat BTC di atas rata-rata 200 hari. Dijual saat trend-nya patah atau kena stop. Dicek sekali sehari.",
@@ -49,6 +53,11 @@ const COMPARE: Record<string, string> = {
   spot_hours_20: "20 koin paling ramai",
   spot_hours_all: "Semua koin",
   spot_days: DAILY,
+  spot_fall_any: "Tanpa filter BTC",
+  spot_fall_10: "Hanya 10 koin paling ramai",
+  spot_fall_all: "Semua koin",
+  spot_fall_100: "Turun lebih dari 1 ATR",
+  spot_fall_150: "Turun lebih dari 1.5 ATR",
   spot_weeks_any: "Tanpa filter BTC",
   spot_weeks_late: "Telat masuk 1 hari",
   futures_hours_long_any: "Tanpa filter BTC",
@@ -240,7 +249,7 @@ function Potential({ m }: { m: ModeReport }) {
   const p = m.potential;
   if (!p) return <p className="text-muted">Trade yang selesai belum cukup buat menghitung potensi.</p>;
   const c = m.potential_check;
-  const until = m.term === "days" ? "paling lambat 7 hari" : "saat trend-nya patah, dicek tiap hari";
+  const until = m.term === "days" ? longest(m) : "saat trend-nya patah, dicek tiap hari";
   return (
     <div className="space-y-3">
       <Figures>

@@ -13,6 +13,9 @@ work.
 **Morning orders (step 5f)** come first for Spot once they pass their test: buy orders that are placed at the level every
 morning, with the hourly signals for the other coins ("Orders in the morning" below).
 
+**`spot_fall` (step 5g)** is a short-term Spot mode of its own that buys large coins just after a sharp fall and sells within
+two days ("Buying a sharp fall" below).
+
 **Hourly versions (step 4g)** look at the same levels and stops every hour instead of at the daily close. They are the main
 short-term modes for futures, and for Spot until the morning orders pass. The daily versions stay as spares.
 
@@ -30,6 +33,8 @@ and the short mode keep their rules.
 | Only when | BTC's daily close is above its 200-day average, for longs and shorts | the same |
 | Sell | stop 2 ATR, targets at 2R and 4R, trailing stop, a week at most | at most two of the four horizons are still up, BTC falls below its average, or a stop 3 daily ATR below the entry |
 | Tested on | three years, hourly candles | from January 2019, daily candles |
+
+The column "Days" is about the breakouts and the shorts. `spot_fall` has other rules: "Buying a sharp fall" below.
 
 Every mode trades the same account: 1% risk per trade, at most 10 positions, at most 20% of the money in one coin, never
 more than the account's own money, valued every day. The owner's risk settings are not used, so results can be compared
@@ -57,14 +62,14 @@ Written down on 23 December 2026, before the test ran on the server.
 - **failed** (tidak lolos): one or more conditions missed. No signals.
 - **paper** (lolos, belum terbukti): all met. It may go on to PAPER signals in a next step.
 - **proven** (lolos, buktinya kuat): all met, and the lower bound of the average monthly result is above zero at a
-  level that allows for the thirteen candidates tested so far: Spot buys in five versions, futures buys in four, shorts
-  in three, the weeks mode in one.
+  level that allows for the fourteen candidates tested so far: Spot buys in five versions, futures buys in four, shorts
+  in three, the weeks mode and the sharp falls in one each.
 
 Neither is permission to use real money; that comes after paper trading that resembles the test.
 
 **How strict is this?** On 120 simulated markets of 20 coins where nothing can be earned, 9% passed the five conditions
-by luck and 1% was called proven. With a real edge of about 12% a year, 78% passed. So with four modes there is a chance
-of roughly one in three that at least one passes by luck, which is what paper trading is for.
+by luck and 1% was called proven. With a real edge of about 12% a year, 78% passed. So with five modes there is a chance
+of more than one in three that at least one passes by luck, which is what paper trading is for.
 
 ## Potential
 
@@ -217,6 +222,67 @@ These coins all survived, and everything before 24 December 2026 was looked at. 
 older years, decides: `spot_orders` is a candidate like any other and must meet all conditions. Next to it stand the orders
 alone and 10 and 20 coins. Until it passes, Spot goes on with the hourly signals and nothing changes.
 
+### Buying a sharp fall, to trade more often
+
+The breakout gives about nine trades in a month with a healthy market. On 24 December 2026 the owner asked for more trades that
+still earn. All figures below are Spot, after fees and slippage, September 2022 to 21 December 2026 on the ten large coins unless
+said otherwise.
+
+**A looser breakout is not the answer.** Lower levels do trade more, and on the ten coins that survived they still earn:
+
+| Level | Trades per healthy month | Result | Deepest fall |
+| --- | --- | --- | --- |
+| high of 1 day | 19 | +60% | 30% |
+| high of 3 days | 16 | +122% | 28% |
+| high of 5 days | 14 | +188% | 26% |
+| high of 10 days | 12 | +92% | 22% |
+| **high of 20 days (used)** | 9 | +125% | 16% |
+
+On daily candles of 796 coins, dead ones included, that disappears. From 2024 to 2026 the 15 most traded coins made −14% with
+3 days, −1% with 5, +47% with 10 and +56% with 20, and the frequent versions fell about twice as deep.
+
+**Nor is a weak market.** With BTC below its 200-day average, buying breakouts made +10 to +19% with about nothing in the second half,
+and shorting breakdowns −23 to +15% with falls of 23 to 45%.
+
+**Buying sharp falls in a healthy market** did add something, and it earns at other times: the daily results of the two
+have a correlation of 0.2. The rule, `fall_hourly`:
+
+1. The price is more than 1.25 daily ATR lower than four hours ago, at an hourly close, and an hour earlier it was not yet. The
+   ATR is that of the days that had ended, so a calm coin needs a smaller fall than a wild one.
+2. BTC's daily close is above its 200-day average, and the coin is one of the 15 most traded of the month.
+3. The stop lies 2 ATR below the entry. There are no targets and no trailing stop: everything is sold after 48 hours.
+
+Measured with the application's own code:
+
+| Version | Trades | Average | Winners | Result | Deepest fall | Double cost |
+| --- | --- | --- | --- | --- | --- | --- |
+| **`spot_fall`** | 168 | +1.4% | 61% | +25% | 8% | +17% |
+| 1 ATR | 322 | +0.7% | 58% | +24% | 12% | +11% |
+| 1.5 ATR | 100 | +3.4% | 69% | +34% | 4% | +30% |
+| the 10 most traded coins | 146 | +1.2% | 62% | +20% | 8% | +14% |
+| the 50 most traded coins | 214 | +1.4% | 61% | +29% | 9% | +20% |
+| only while BTC is weak | 96 | +0.8% | 51% | −1% | 10% | −4% |
+
+It beat all 200 accounts that bought the same coins at random hours, and both halves of the period earned (+12 and +11%).
+Bought an hour late it made +30%, three hours late +16%, so it suits a person better than the breakouts do. Together with `spot_orders` in one
+account it would have made +137% instead of +121%, with a deepest fall of 21% instead of 20%, and 15 instead of 10 trades per
+healthy month. In PAPER each mode has its own account, so that each can be judged.
+
+What speaks against it, and why it has to pass the server's test first:
+
+- **It earns little by itself**: about 5% a year with 1% risk. BTC made +125% over the same time, with a fall of 65%.
+- **The trades come in bunches.** The 168 trades fell on 64 days. When the whole market falls, most of the coins are bought within
+  the same hours, and they win or lose together: nine of the ten on each of four days. On one of these, 10 October 2025, the
+  account lost 6.7%, and all of 2025 ended at zero.
+- **Many versions were looked at**: falls over 1 to 24 hours, sizes in ATR and in standard deviations, 24 to 120 hours held.
+  Falls within 2 to 8 hours earned in nearly all of them, those over a whole day did not. The values are taken from the middle of
+  the range that worked, not the best ones: 1.5 ATR (+34%) and holding for 72 hours (+32%) did better; 24 hours made +17%, 120 hours +19%.
+- **Older and wider data do not confirm it.** Hourly candles of dead coins were not at hand. Buying the day after a sharp
+  daily fall, on the 796 coins since 2019, earned nothing that chance could not explain, and lost in 2022 and 2023.
+
+The live engine was replayed on real 15-minute candles from 15 January to 28 February 2025: the same 11 trades as the test, bought
+and sold at the same times with the same results.
+
 ### The hourly futures modes on the server, and a second test on older years
 
 | 23 December 2026, 18:08 | Result | Deepest fall | Double cost | Halves | Against random entries | Verdict |
@@ -332,7 +398,8 @@ Since step 4e the modes that passed are followed on live prices. Nothing is boug
 
 - **Which version.** `PAPER_GROUPS` in `decision/paper_service.py` lists each short-term mode with its spares: for Spot the
   morning orders, then the hourly signals, then the daily ones. The first that passed opens trades. When a better one passes
-  later it takes over, with an account and a count of its own; the others finish the trades they have.
+  later it takes over, with an account and a count of its own; the others finish the trades they have. `spot_fall` stands
+  alone: it opens trades next to them.
 - **The morning list.** Made with the first 15m candle after 00:00 UTC for which the daily candles and BTC's 4H candle are
   there, and at most three hours late. Coins that have passed their level by then are left out and come as a signal. One
   message names trigger, limit, stop, targets and size per coin, which orders still stand as they are, and which old ones to
@@ -430,7 +497,7 @@ cd /opt/valtrixo/services/engine && .venv/bin/python -m valtrixo.decision.evalua
 The first run downloads daily candles back to April 2018, for coins that were delisted since then too, so it takes longer.
 They stay in the cache. The first run after step 4i also downloads July 2020 to November 2023 for the second test of the
 short-term modes, into `forecast/older`; that can take more than an hour because the request budget is kept low. A rule
-that is added later (the trial of step 5e) needs that download once more, but only that rule is measured. The
+that is added later (the trial of step 5e, the sharp falls of step 5g) needs that download once more, but only that rule is measured. The
 results are stored under `mode:…@2020`, the folder is removed, and later weeks only read them. If that download fails, the
 weekly test goes on without it and tries again the next time. In a rehearsal with the history in place the whole evaluation took about three minutes and
 0.57 GB. Results are rows in `setup_records` with `strategy_key` `mode:…` and `engine_version` `4.0-uji`. Rows of earlier versions stay and are no longer shown.

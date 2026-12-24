@@ -89,6 +89,10 @@ def test_a_signal_is_told_with_its_levels_its_rules_and_that_it_is_a_trial() -> 
         [mode()],
     )
     assert "SHORT ETH, Futures SHORT jangka pendek" in short.text() and "mantul" in short.text()
+    fell = mode(mode="spot_fall")
+    said = facts.signal(trade(targets=[], hits=[]), fell, [fell]).text()
+    assert "Spot beli saat jatuh tajam" in said and "1.25 kali gerak hariannya" in said
+    assert "dijual semua paling lama setelah 2 hari" in said and "TP1" not in said
 
 
 def test_a_quiet_market_is_explained_with_what_it_waits_for() -> None:
