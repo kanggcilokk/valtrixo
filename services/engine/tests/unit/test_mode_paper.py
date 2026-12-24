@@ -33,11 +33,8 @@ def cut(b: Bars, a: int, z: int) -> Bars:
     return Bars(b.timeframe, *(x[a:z] for x in (b.open_time, b.open, b.high, b.low, b.close, b.volume)))
 
 
-@pytest.mark.parametrize("key", ["trend_1d", "fall_hourly"])
 @pytest.mark.parametrize(("seed", "wave", "reach"), [(1, 0.02, 9), (2, 0.05, 2), (3, 0.08, 4)])
-def test_short_term_trades_are_those_of_the_history_test(
-    seed: int, wave: float, reach: float, key: str
-) -> None:
+def test_short_term_trades_are_those_of_the_history_test(seed: int, wave: float, reach: float) -> None:
     b = trending_15m(60 * 96, seed=seed, drift=0.0, wave=wave, period=700)
     atr = float(np.mean(b.high - b.low)) * reach
     t = np.arange(int(b.open_time[0]), int(b.open_time[-1]), 32 * M15, dtype=np.int64)
@@ -45,10 +42,10 @@ def test_short_term_trades_are_those_of_the_history_test(
     reasons, same = set(), 0
     for i in range(500, 60 * 96 - 1000, 137):
         for paid in (None, funding):
-            old = rec.simulate(b, i, key, 1, atr, math.nan, COSTS, paid, daily_marks=True)
+            old = rec.simulate(b, i, "trend_1d", 1, atr, math.nan, COSTS, paid, daily_marks=True)
             signal = int(b.open_time[i]) + M15
             new = pp.follow_days(
-                cut(b, i + 1, len(b)), key, signal, signal, float(b.close[i]), atr, COSTS, 1, paid
+                cut(b, i + 1, len(b)), "trend_1d", signal, signal, float(b.close[i]), atr, COSTS, 1, paid
             )
             if old is None:
                 assert new.state == "missed"
@@ -61,11 +58,7 @@ def test_short_term_trades_are_those_of_the_history_test(
             assert [x for _m, x in new.marks] == pytest.approx([x for _m, x in old.marks], abs=1e-9)
             reasons.add(new.reason)
             same += 1
-    assert same > 20
-    if key == "fall_hourly":  # no targets, so nothing but the stop and the two days
-        assert "time" in reasons and reasons <= {"stop", "time"} and (reach != 2 or len(reasons) == 2)
-    else:
-        assert reach == 9 or len(reasons) >= 3  # stops, targets and time limits all agree
+    assert same > 20 and (reach == 9 or len(reasons) >= 3)  # stops, targets and time limits all agree
 
 
 def test_a_short_term_trade_is_known_in_steps_that_never_contradict() -> None:
@@ -323,23 +316,6 @@ def test_a_signal_says_what_how_much_and_until_when() -> None:
     assert "jangka panjang" in long_term and "TP1" not in long_term and "trend-nya patah" in long_term
     futures = text.same_text(row(market="futures"), "days")
     assert "LONG SOL</b> (PAPER)\nFutures 1x" in futures and "Pilih salah satu" in futures
-
-
-def test_a_buy_in_a_sharp_fall_says_that_it_is_one() -> None:
-    until, by = datetime(2026, 12, 24, 4, tzinfo=UTC), datetime(2026, 12, 26, 4, tzinfo=UTC)
-    t = row(mode="spot_fall", targets=[])
-    said = text.signal_text(t, "days", until=until, close_by=by)
-    for words in (
-        "🟢 <b>BUY SOL</b> (PAPER)\nSpot, beli saat jatuh tajam.",
-        "Stop   90",
-        "Tanpa target: jual semua kalau kena stop atau waktunya habis.",
-        "Ditutup paling lambat 26 Des 11:00 WIB",
-    ):
-        assert words in said, words
-    assert "TP1" not in said and "trailing" not in said
-    over = {"exit_price": 104.0, "exit_reason": "time", "result": 0.038}
-    assert "Alasannya: sudah 2 hari." in text.closed_text(row(mode="spot_fall", targets=[], **over), "days")
-    assert "Alasannya: sudah 7 hari." in text.closed_text(row(**over), "days")
 
 
 def test_a_short_reads_as_a_short() -> None:

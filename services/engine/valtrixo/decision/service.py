@@ -639,7 +639,6 @@ class DecisionService:
                 kept.add((symbol, lot.trade_id))
                 position = lk.Linked(
                     term=mo.term_of(signals[lot.trade_id].mode),
-                    plan=mo.plan_of(signals[lot.trade_id].mode),
                     side=1,
                     futures=False,
                     entry=float(lot.entry),
@@ -865,7 +864,6 @@ class DecisionService:
             if trade.mode_trade_id in signals:
                 followed = lk.Linked(
                     term=mo.term_of(signals[trade.mode_trade_id].mode),
-                    plan=mo.plan_of(signals[trade.mode_trade_id].mode),
                     side=side,
                     futures=True,
                     entry=position.entry,

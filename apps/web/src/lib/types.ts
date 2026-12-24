@@ -959,8 +959,6 @@ export interface ModeReport {
   unseen: (AccountFigures & { from: number; taken: number }) | null;
   /** Only the most traded so many coins of the month; null: every coin that counts. */
   largest: number | null;
-  /** How long a short-term trade lasts at most; missing in older results. */
-  hold_days?: number | null;
   monthly_low_pct: number | null;
   monthly_low_strict_pct: number | null;
   hold_btc: HoldResult & { yearly_pct: number };
@@ -1067,8 +1065,6 @@ export interface PaperMode {
   term: "days" | "weeks";
   /** How often it looks for new trades. */
   every_hours: number;
-  /** How long a short-term trade may last at most. */
-  hold_days: number | null;
   /** May open trades. False for a version that another one replaced. */
   active: boolean;
   passed: boolean;

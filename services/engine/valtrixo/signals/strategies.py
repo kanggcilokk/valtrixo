@@ -934,39 +934,6 @@ class HourlyFade(_Hourly):
             }
 
 
-FALL_HOURS = 4
-
-
-class HourlyFall(_Hourly):
-    """A sharp fall within a few hours, bought in the hour it has become large enough. Measured against the
-    coin's own daily range, so that it is as rare for a calm coin as for a wild one."""
-
-    def __init__(self, key: str, fell: float) -> None:
-        self.spec = StrategySpec(
-            key=key,
-            name="Beli saat jatuh tajam (dicek tiap jam)",
-            version="1.0.0",
-            description=(
-                f"Beli di jam saat harga sudah turun lebih dari {fell:g} ATR harian dalam {FALL_HOURS} jam. "
-                "Dijual paling lama 48 jam kemudian."
-            ),
-            rules=(f"Turun lebih dari {fell:g} ATR harian dalam {FALL_HOURS} jam, dan jam sebelumnya belum",),
-            params={"fell_atr": fell},
-            entry_timeframe=Timeframe.H1,
-            default_preset="fall",
-        )
-
-    def hourly_rules(self, h1: Bars, d1: Bars, day: I64, f: dict[str, F64]) -> dict[str, np.ndarray]:
-        n = FALL_HOURS
-        before = np.full(len(h1), NAN)
-        before[n:] = h1.close[:-n]
-        # with an hour missing it would be a fall over a longer time
-        before[n:][h1.open_time[n:] - h1.open_time[:-n] != n * Timeframe.H1.milliseconds] = NAN
-        with np.errstate(invalid="ignore", divide="ignore"):
-            f["fell_atr"] = (before - h1.close) / f["atr"]
-            return {"fell": f["fell_atr"] > self.spec.params["fell_atr"]}
-
-
 STRATEGIES: dict[str, Strategy] = {
     s.spec.key: s
     for s in (
@@ -998,9 +965,6 @@ MODE_STRATEGIES: dict[str, Strategy] = {
         HourlyFade("fade_hourly_short", 0.25),
         HourlyFade("fade20_hourly_short", 0.20),
         HourlyFade("fade30_hourly_short", 0.30),
-        HourlyFall("fall_hourly", 1.25),
-        HourlyFall("fall100_hourly", 1.0),
-        HourlyFall("fall150_hourly", 1.5),
     )
 }
 

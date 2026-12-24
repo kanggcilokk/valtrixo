@@ -3,7 +3,6 @@
 import { DECISION_LABEL, needsAction, sellQuantity } from "./decisions.ts";
 import { followed } from "./follow.ts";
 import { priceFromResult, type LadderInput } from "./ladder.ts";
-import { longest } from "./paper.ts";
 import type { AlertSettings, Decision, DecisionList, GuardState, PaperMode, PaperNeed, PaperResponse, PaperTrade, RiskStatus } from "./types";
 
 /** A problem comes before advice on a position, that before a new signal. "tidy" can wait. */
@@ -87,8 +86,8 @@ function fromSignal(t: PaperTrade, m: PaperMode): Todo {
     key: `signal-${t.id}`,
     rank: "signal",
     word: futures ? t.side.toUpperCase() : "BUY",
-    title: `${coin(t.symbol)}, ${m.mode === "spot_fall" ? "Spot saat jatuh tajam" : `${futures ? "Futures" : "Spot"} jangka ${m.term === "weeks" ? "panjang" : "pendek"}`}`,
-    text: `${t.entry_price ? "PAPER sudah masuk di" : "Harga saat sinyal"} ${num(base)}. ${m.term === "weeks" ? "Dipegang sampai trend-nya patah." : `Ditutup ${longest(m)}.`}`,
+    title: `${coin(t.symbol)}, ${futures ? "Futures" : "Spot"} jangka ${m.term === "weeks" ? "panjang" : "pendek"}`,
+    text: `${t.entry_price ? "PAPER sudah masuk di" : "Harga saat sinyal"} ${num(base)}. ${m.term === "weeks" ? "Dipegang sampai trend-nya patah." : "Ditutup paling lama 7 hari."}`,
     ladder: { side: t.side, entry: base, stop: t.stop, targets: t.targets, hits: t.hits, price: priceFromResult(t.entry_price, t.result_pct, t.side) },
     href: "/signals",
     link: "Lihat sinyalnya",

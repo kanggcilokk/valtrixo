@@ -16,8 +16,7 @@ const tone = (v: number | null | undefined) => gainTone(v, 0.05);
 const pct1 = (v: number | null | undefined) => (v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(1)}%`);
 
 /** One PAPER trade on its own sheet: what it is, how close to its stop and targets, until when. */
-function Running({ t, m }: { t: PaperTrade; m: PaperMode }) {
-  const term = m.term;
+function Running({ t, term }: { t: PaperTrade; term: PaperMode["term"] }) {
   const base = t.entry_price ?? t.price;
   const waiting = t.state === "waiting";
   const p = t.potential;
@@ -30,7 +29,7 @@ function Running({ t, m }: { t: PaperTrade; m: PaperMode }) {
           <Chip tone={t.side === "short" ? "down" : "up"}>{futures ? t.side.toUpperCase() : "BUY"}</Chip>
           <span className="heading">{t.symbol.replace(/USDT$/, "")}</span>
           <span className="text-muted">
-            {futures ? "Futures 1x" : "Spot"}, {m.mode === "spot_fall" ? "beli saat jatuh tajam" : term === "days" ? "jangka pendek" : "jangka panjang"}
+            {futures ? "Futures 1x" : "Spot"}, {term === "days" ? "jangka pendek" : "jangka panjang"}
           </span>
         </h3>
         <span className={`text-xs font-medium ${waiting ? "text-brass" : t.hits.length ? "text-up" : "text-muted"}`}>{waitingNote(t, term)}</span>
@@ -38,7 +37,7 @@ function Running({ t, m }: { t: PaperTrade; m: PaperMode }) {
       <div className="panel-body flex flex-1 flex-col gap-4">
         <Ladder side={t.side} entry={base} stop={t.stop} targets={t.targets} hits={t.hits} price={waiting ? null : priceFromResult(t.entry_price, t.result_pct, t.side)} />
         <Figures>
-          <Figure name="Ditutup" value={term === "weeks" ? "Saat trend patah" : t.state === "open" ? when(t.until) : `Maksimal ${m.hold_days ?? 7} hari`} />
+          <Figure name="Ditutup" value={term === "weeks" ? "Saat trend patah" : t.state === "open" ? when(t.until) : "Maksimal 7 hari"} />
           <Figure name="Ukuran" value={`${t.share_pct.toFixed(0)}% modal PAPER`} />
           {p ? (
             <>
@@ -362,7 +361,7 @@ export function PaperModes() {
       {running.length ? (
         <div className="grid gap-5 xl:grid-cols-2">
           {running.map(({ t, m }) => (
-            <Running key={t.id} t={t} m={m} />
+            <Running key={t.id} t={t} term={m.term} />
           ))}
         </div>
       ) : (

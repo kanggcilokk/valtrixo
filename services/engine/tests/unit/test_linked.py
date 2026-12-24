@@ -13,12 +13,10 @@ import pytest
 
 from tests.synthetic import trending_15m
 from tests.unit.test_mode_paper import COSTS, M15, cut
-from valtrixo.alerts import layout
-from valtrixo.core.timeframes import DAY_MS, HOUR_MS, Timeframe
+from valtrixo.core.timeframes import DAY_MS, Timeframe
 from valtrixo.decision import linked as lk
 from valtrixo.decision import modes as mo
 from valtrixo.decision import paper as pp
-from valtrixo.decision import rules as dr
 from valtrixo.portfolio.ledger import Kind, LedgerError, Tx, replay
 from valtrixo.portfolio.lots import Coin, split
 from valtrixo.signals.bars import Bars, aggregate
@@ -240,27 +238,4 @@ def test_every_mode_has_a_term_and_a_strategy() -> None:
     assert (
         mo.strategy_of("futures_hours_fade") == "fade_hourly_short" and mo.strategy_of("gone") == "trend_1d"
     )
-    assert math.isclose(sum(lk.parts(SPOT)), 0.5)
-
-
-def test_a_position_bought_in_a_sharp_fall_has_no_targets_and_two_days() -> None:
-    key = mo.strategy_of("spot_fall")
-    assert key == "fall_hourly" and mo.plan_of("spot_fall") is dr.FALL_PLAN
-    n = 400
-    t = np.arange(n, dtype=np.int64) * M15 + 1_798_000_200_000 // M15 * M15
-    flat = np.full(n, 100.0)
-    b = Bars(Timeframe.M15, t, flat, flat + 1, flat - 1, flat, np.ones(n))
-    entry_ms = int(t[-1]) + M15 - 40 * HOUR_MS
-    p = lk.Linked("days", 1, False, 100.0, entry_ms, 1.0, 1.0, plan=mo.plan_of("spot_fall"))
-    held = pp.follow_own(b, key, entry_ms, 100.0, 5.0, COSTS)
-    assert held is not None and held.state == "open"
-    assert held.stop == pytest.approx(90.0) and held.targets == []
-    said = lk.message(p, held, lk.judge(p, held, 100.0), "SOL", 100.0, first=True)
-    assert "TP1" not in said and layout.clock(entry_ms + 2 * DAY_MS) in said
-
-    old = entry_ms - 10 * HOUR_MS
-    p = lk.Linked("days", 1, False, 100.0, old, 1.0, 1.0, plan=mo.plan_of("spot_fall"))
-    over = pp.follow_own(b, key, old, 100.0, 5.0, COSTS)
-    assert over is not None and (over.state, over.reason) == ("closed", "time")
-    got = lk.judge(p, over, 100.0)
-    assert got.advice.decision == "FULL_SELL" and "Sudah 2 hari" in " ".join(got.advice.reasons)
+    assert math.isclose(sum(lk.parts()), 0.5)
