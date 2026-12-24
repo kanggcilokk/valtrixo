@@ -1,5 +1,5 @@
-// The app's menu: four groups. The sidebar (laptop), and on a phone the bottom bar, the page behind "Lainnya" and the
-// tabs inside a group all read this.
+// The app's menu: the pages for trading, and two groups that open with tabs, Riset and Pengaturan. The sidebar (laptop),
+// and on a phone the bottom bar, the page behind "Lainnya" and the tabs all read this.
 
 export interface NavItem {
   href: string;
@@ -9,7 +9,7 @@ export interface NavItem {
 }
 
 export interface NavGroup {
-  key: "trading" | "riset" | "pasar" | "pengaturan";
+  key: "trading" | "riset" | "pengaturan";
   label: string;
   items: NavItem[];
 }
@@ -23,25 +23,20 @@ export const GROUPS: NavGroup[] = [
       { href: "/signals", label: "Sinyal", about: "Trade PAPER dan hasilnya" },
       { href: "/portfolio", label: "Portfolio", about: "Koin Spot dan transaksimu" },
       { href: "/journal", label: "Jurnal", about: "Posisi futures dan hasilnya" },
-      { href: "/risk", label: "Kalkulator posisi", about: "Berapa yang dibeli supaya rugi tetap kecil" },
     ],
   },
   {
+    // the most useful first; what has never shown a profit last
     key: "riset",
     label: "Riset",
     items: [
-      { href: "/backtesting", label: "Backtest", about: "Uji strategi di data lama" },
-      { href: "/strategy-lab", label: "Strategi", about: "Pilih strategi yang dipantau" },
-      { href: "/performance", label: "Performa", about: "Rapor forecast, mesin dan uji dua mode" },
-    ],
-  },
-  {
-    key: "pasar",
-    label: "Pasar",
-    items: [
       { href: "/scanner", label: "Scanner", about: "Harga dan volume semua koin" },
-      { href: "/forecast", label: "Forecast", about: "Rentang harga yang wajar" },
       { href: "/analysis", label: "Analisis koin", about: "Chart satu koin" },
+      { href: "/forecast", label: "Forecast", about: "Rentang harga yang wajar" },
+      { href: "/risk", label: "Kalkulator posisi", about: "Berapa yang dibeli supaya rugi tetap kecil" },
+      { href: "/performance", label: "Performa", about: "Rapor semua mode dan forecast" },
+      { href: "/backtesting", label: "Backtest", about: "Uji strategi satuan di data lama" },
+      { href: "/strategy-lab", label: "Strategi", about: "Strategi satuan, belum ada yang terbukti untung" },
       { href: "/ai", label: "AI analyst", about: "Eksperimen lama, jangan buat trading" },
     ],
   },

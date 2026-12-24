@@ -604,6 +604,16 @@ measurements and what speaks against it: [TRADING_MODES.md](TRADING_MODES.md), "
 Database: no migration. Rollback: the previous commit; it ignores the rows of this mode. A running PAPER trade of it then stays
 as it is.
 
+## Step 5h: a menu for trading only — complete
+
+| Work | Where |
+| --- | --- |
+| Five entries: Ringkasan, Sinyal, Portfolio, Jurnal and Riset, with Pengaturan below. Riset opens with tabs: Scanner, Analisis koin, Forecast, Kalkulator posisi, Performa, Backtest, Strategi, AI analyst. Addresses did not change | `lib/nav.ts`, `components/Rail.tsx` |
+| Sinyal shows what passed its test. The trial without the filter, strategies switched on by hand and engine v1.0 are in one fold, "Cuma dicatat, jangan diikuti" | `app/signals` |
+| "Kapan boleh pakai uang asli?" and the PAPER table leave out modes that failed; Riset › Performa folds them away | `app/summary`, `app/performance` |
+
+Nothing was removed and nothing works differently; only the dashboard changed. Database: none. Rollback: the previous commit.
+
 ## Step 6: coins held for the long term — complete
 
 | Work | Where |

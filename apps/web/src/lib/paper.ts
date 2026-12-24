@@ -70,7 +70,7 @@ export function paperMarket(modes: PaperMode[]): { text: string; then: string } 
       ? { text: "Uji coba belum mulai.", then: "Mulainya sendiri di candle 15 menit berikutnya setelah worker jalan." }
       : {
           text: "Belum ada mode yang lolos uji histori versi ini.",
-          then: "Hasil ujinya ada di Riset › Performa › Uji dua mode.",
+          then: "Hasil ujinya ada di Riset › Performa › Uji mode.",
         };
   }
   const away = Math.abs(known.distance_pct ?? 0).toFixed(0);

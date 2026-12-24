@@ -336,6 +336,12 @@ function Trial({ modes }: { modes: PaperMode[] }) {
   );
 }
 
+/** The trial, for the fold of what is only recorded. */
+export function PaperTrial() {
+  const res = useApi<PaperResponse>("decisions/paper", 30_000);
+  return res.data?.enabled ? <Trial modes={res.data.trials} /> : null;
+}
+
 /** The modes that passed their history test, tried on live prices without money. */
 export function PaperModes() {
   const res = useApi<PaperResponse>("decisions/paper", 30_000);
@@ -345,7 +351,8 @@ export function PaperModes() {
   const trend = trendMode(d);
   const others = d.modes.filter((m) => m.mode !== TREND_MODE);
   const running = others.flatMap((m) => m.running.map((t) => ({ t, m })));
-  const ordered = [...d.modes.filter((m) => m.mode === TREND_MODE), ...others];
+  // a mode that failed its test and never traded has nothing to compare; it is on Riset › Performa
+  const measured = [...d.modes.filter((m) => m.mode === TREND_MODE), ...others].filter((m) => m.active || m.results.closed > 0);
   const market = paperMarket(d.modes);
   const orders = d.modes.find((m) => m.mode === ORDERS_MODE && m.active);
   const notes = [...new Set(d.modes.map((m) => m.note).filter(Boolean))];
@@ -375,20 +382,21 @@ export function PaperModes() {
           <Empty>Belum ada. Kalau tidak ada setup yang memenuhi syarat, tidak ada sinyal.</Empty>
         </Panel>
       )}
-      <Panel
-        title="Hasil PAPER dibanding histori"
-        flush
-        help={
-          <p>
-            Tidak ada yang dibeli atau dijual. Trade-nya diikuti dengan aturan dan biaya yang sama dengan uji histori, supaya hasilnya bisa dibandingkan. Jangan pakai
-            uang asli sebelum syarat di Ringkasan terpenuhi.
-          </p>
-        }
-      >
-        <Results modes={ordered} />
-      </Panel>
+      {measured.length ? (
+        <Panel
+          title="Hasil PAPER dibanding histori"
+          flush
+          help={
+            <p>
+              Tidak ada yang dibeli atau dijual. Trade-nya diikuti dengan aturan dan biaya yang sama dengan uji histori, supaya hasilnya bisa dibandingkan. Jangan pakai
+              uang asli sebelum syarat di Ringkasan terpenuhi.
+            </p>
+          }
+        >
+          <Results modes={measured} />
+        </Panel>
+      ) : null}
       <Finished modes={d.modes} />
-      <Trial modes={d.trials} />
     </>
   );
 }

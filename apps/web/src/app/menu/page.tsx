@@ -14,6 +14,7 @@ export default function MenuPage() {
       <PageHeader title="Menu" />
       {GROUPS.map((g) => {
         const items = g.items.filter((i) => !DAILY.includes(i.href));
+        if (!items.length) return null;
         return (
           <Panel key={g.key} title={g.label} flush>
             <ul className="divide-y divide-rule">
