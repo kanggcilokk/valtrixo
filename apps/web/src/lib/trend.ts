@@ -17,9 +17,9 @@ export interface TrendCard {
   note: string;
 }
 
-/** The mode, once it may trade. Before that the cards are not shown: a rule that failed its test says nothing. */
+/** The mode, once it may trade, and until its last trade has ended. Otherwise its cards are not shown. */
 export function trendMode(paper: PaperResponse | null | undefined): PaperMode | null {
-  return paper?.enabled ? (paper.modes.find((m) => m.mode === TREND_MODE && m.active) ?? null) : null;
+  return paper?.enabled ? (paper.modes.find((m) => m.mode === TREND_MODE && (m.active || m.running.length > 0)) ?? null) : null;
 }
 
 function waiting(now: TrendCoin, m: PaperMode): Pick<TrendCard, "turns" | "note"> {

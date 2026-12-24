@@ -84,6 +84,7 @@ class Row:
     return_pct: float = 0.0
     days: int = 0
     ready: bool = False
+    unproven: bool = False  # it runs without having passed its test
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,6 +160,7 @@ def _since(rows: Sequence[Row]) -> str:
     days = sorted({min(r.days, rd.MIN_DAYS) for r in going})
     seen = f"{days[0]}" if len(days) == 1 else f"{days[0]} sampai {days[-1]}"
     lines.append(f"Hari yang terhitung: {seen} dari {rd.MIN_DAYS}.")
+    lines += [f"{r.name} belum lolos uji histori, jadi cuma buat dinilai." for r in going if r.unproven]
     done = [r.name for r in going if r.ready]
     if done:
         lines.append(f"<b>{', '.join(done)}</b> sudah memenuhi semua syarat uang asli. Cek Ringkasan dulu.")
@@ -255,7 +257,13 @@ def money(txs: Sequence[Tx], start: datetime, end: datetime, prices: tuple[dict[
 def _row(p: Progress) -> Row:
     days = next((x.have for x in p.needs if x.code == "days"), 0) or 0
     return Row(
-        NAMES[p.mode.key], p.active, p.results.closed, p.results.return_pct, int(days), p.ready and p.active
+        NAMES[p.mode.key],
+        p.active,
+        p.results.closed,
+        p.results.return_pct,
+        int(days),
+        p.ready and p.active,
+        p.active and not p.passed,
     )
 
 

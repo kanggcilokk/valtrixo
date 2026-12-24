@@ -127,6 +127,12 @@ def market(modes: Sequence[Mapping[str, Any]]) -> list[str]:
     return out
 
 
+UNPROVEN = (
+    "Mode ini belum lolos uji histori: perkiraan untung per trade-nya belum cocok dengan kenyataan. Ia tetap "
+    "dicatat di PAPER buat dinilai, dan belum boleh diikuti pakai uang asli."
+)
+
+
 def _paper_state(m: Mapping[str, Any]) -> str:
     if m["ready"]:
         return "Semua syarat uang asli untuk mode ini sudah terpenuhi. Itu bukan jaminan untung."
@@ -161,6 +167,8 @@ def signal(t: Mapping[str, Any], m: Mapping[str, Any], modes: Sequence[Mapping[s
         done = ", sudah tercapai" if f"tp{n}" in t["hits"] else ""
         lines.append(f"TP{n} {price_text(x)}, {_away(x, base)} dari entry{done}.")
     lines.append(exit_rule(m["mode"]))
+    if m["active"] and not m["passed"]:
+        lines.append(UNPROVEN)
     if t["state"] in ("open", "closed") and t["result_pct"] is not None:
         lines.append(f"Hasil {'akhir' if t['state'] == 'closed' else 'sejauh ini'} {_pct(t['result_pct'])}.")
     p = t["potential"]
@@ -227,7 +235,9 @@ def today(modes: Sequence[Mapping[str, Any]], holdings: Sequence[Mapping[str, An
         running = ", ".join(_coin(t["symbol"]) for t in m["running"])
         now = f"{n} trade PAPER berjalan ({running})" if n else "tidak ada trade PAPER yang berjalan"
         lines.append(f"{mode_name(m['mode'])}: {now}. {entry_rule(m['mode'])} {_paper_state(m)}")
-    failed = [mode_name(m["mode"]) for m in modes if not m["passed"]]
+        if not m["passed"]:
+            lines.append(UNPROVEN)
+    failed = [mode_name(m["mode"]) for m in modes if not m["passed"] and not m["active"]]
     if failed:
         lines.append(f"Belum lolos uji histori, jadi tidak memberi sinyal: {', '.join(failed)}.")
     if not active:

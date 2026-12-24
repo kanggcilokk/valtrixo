@@ -111,10 +111,20 @@ def trials() -> list[mo.Mode]:
 
 
 def active(passed: Container[str]) -> list[str]:
-    """Of every group the first mode that passed its history test (record keys in ``passed``)."""
+    """Of every group the first mode that may run by its history test (record keys in ``passed``)."""
     by_key = {m.key: m for m in mo.MODES}
     found = (next((k for k in g if mo.row_key(by_key[k]) in passed), None) for g in PAPER_GROUPS)
     return [k for k in found if k is not None]
+
+
+async def usable_reports(session: AsyncSession) -> tuple[dict[str, SetupRecord], set[str]]:
+    """The history test of every mode that may open PAPER trades, by record key, and which of those keys have
+    not passed it."""
+    passed = await mrepo.passed_reports(session, mo.MODES_VERSION)
+    keys = {mo.row_key(m): m.key for m in selected() if mo.row_key(m) not in passed and m.key in mo.UNPROVEN}
+    newest = await mrepo.tests(session, mo.MODES_VERSION, list(keys)) if keys else {}
+    unproven = {k: r for k, r in newest.items() if mo.runs_unproven(keys[k], r.details)}
+    return passed | unproven, set(unproven)
 
 
 def siblings(key: str) -> tuple[str, ...]:
@@ -146,7 +156,7 @@ class ModesPaper:
         run.summary["modes"] = summary
         self._days_of.clear()
         self._followed = await mrepo.followed(session)
-        reports = await mrepo.passed_reports(session, mo.MODES_VERSION)
+        reports, _unproven = await usable_reports(session)
         tested = await mrepo.tests(session, mo.MODES_VERSION, [mo.row_key(m) for m in trials()])
         states = await mrepo.states(session)
         apart = trials() if self.settings.trial_modes_enabled else []
@@ -500,6 +510,7 @@ class ModesPaper:
             state.note = f"{len(late)} koin dilewati karena candle hariannya telat."
         held = await self._held(session, m)
         on_spot = await self._on_spot(session, m)
+        unproven = mo.runs_unproven(m.key, report.details)
         until = ms_to_datetime(at + dr.ENTRY_BARS * BAR_MS) if m.term == "days" else None
         close_by = until + timedelta(hours=dr.TREND_PLAN.max_hold_hours) if until is not None else None
         new = 0
@@ -539,7 +550,12 @@ class ModesPaper:
                 text.same_text(row, m.term)
                 if c.symbol in on_spot
                 else text.signal_text(
-                    row, m.term, until=until, close_by=close_by, usual=report.details.get("average_pct")
+                    row,
+                    m.term,
+                    until=until,
+                    close_by=close_by,
+                    usual=report.details.get("average_pct"),
+                    won=report.details.get("win_rate") if unproven else None,
                 )
             )
             kind = "trial" if m.key in mo.TRIALS else "signal"

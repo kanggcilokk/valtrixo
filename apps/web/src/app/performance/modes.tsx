@@ -84,6 +84,13 @@ const VERDICT: Record<ModeReport["verdict"], { label: string; tone: Tone; text: 
   failed: { label: "Tidak lolos", tone: "down", text: "Tidak boleh mengeluarkan sinyal." },
 };
 
+const UNPROVEN: (typeof VERDICT)["failed"] = {
+  label: "Belum lolos, jalan di PAPER",
+  tone: "brass",
+  text: "Yang belum terpenuhi cuma soal angka perkiraan untung. Jalan di PAPER buat dinilai tanpa angka itu, dan belum boleh dipakai uang asli.",
+};
+const verdictOf = (m: ModeReport) => (m.unproven ? UNPROVEN : VERDICT[m.verdict]);
+
 const pct = (v: number | null | undefined, digits = 0) =>
   v == null ? "—" : `${v > 0 ? "+" : ""}${v.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits }).replace(/^-(?=[0.]+$)/, "")}%`;
 const share = (v: number | null | undefined) => (v == null ? "—" : `${(v * 100).toFixed(0)}%`);
@@ -109,10 +116,11 @@ function checkText(code: ModeCheck, m: ModeReport): string {
       return `Lebih baik dari simpan BTC, dihitung dari hasil per tahun dibanding penurunan terdalamnya`;
     case "both_halves":
       return `Untung di dua paruh waktu: ${m.halves.map((h) => pct(h.return_pct)).join(" dan ")}`;
-    case "potential_right":
-      return m.potential_check
-        ? `Angka potensinya jujur: bilang ${share(m.potential_check.win_said)} trade untung, kenyataannya ${share(m.potential_check.win_real)}`
-        : "Angka potensinya jujur: belum bisa dicek";
+    case "potential_right": {
+      const c = m.potential_check;
+      if (!c) return "Angka potensinya jujur: belum bisa dicek";
+      return `Angka potensinya jujur: bilang ${share(c.win_said)} trade untung, kenyataannya ${share(c.win_real)}; ${share(c.up_inside)} dari yang untung jatuh di rentang "kalau berhasil" (harus 35% sampai 65%)`;
+    }
     case "better_than_random": {
       if (!m.random) return "Lebih baik dari masuk acak di koin yang sama: belum bisa dicek";
       const both = m.older?.together_beaten;
@@ -273,7 +281,7 @@ function Potential({ m }: { m: ModeReport }) {
 
 function Mode({ m, others }: { m: ModeReport; others: ModeReport[] }) {
   const t = TEXT[m.mode] ?? { title: m.mode, rule: "" };
-  const v = VERDICT[m.verdict];
+  const v = verdictOf(m);
   const spare = others.some((o) => COMPARE[o.mode] === DAILY && o.verdict !== "failed");
   return (
     <Panel
@@ -343,7 +351,7 @@ function Mode({ m, others }: { m: ModeReport; others: ModeReport[] }) {
               <Years m={m} />
             </div>
             <div className="space-y-3">
-              <h3 className="font-medium">Potensi yang akan ditulis di sinyalnya</h3>
+              <h3 className="font-medium">{m.checks.some((c) => c.code === "potential_right" && !c.passed) ? "Potensi, belum cocok jadi tidak ditulis di sinyalnya" : "Potensi yang akan ditulis di sinyalnya"}</h3>
               <Potential m={m} />
             </div>
             {!m.delisted_known ? <p className="text-xs text-brass">Daftar koin delisting tidak bisa diambil, jadi hasil uji ini bisa terlalu bagus.</p> : null}
@@ -358,7 +366,7 @@ function Mode({ m, others }: { m: ModeReport; others: ModeReport[] }) {
 export function reportText(all: ModeReport[], measuredAt: string | null): string {
   const lines = [`Uji mode, dihitung ${measuredAt ? when(measuredAt) : "-"}`];
   for (const m of all.filter((x) => !x.compare_with)) {
-    lines.push("", `${TEXT[m.mode]?.title ?? m.mode}: ${VERDICT[m.verdict].label}`);
+    lines.push("", `${TEXT[m.mode]?.title ?? m.mode}: ${verdictOf(m).label}`);
     lines.push(`Diuji ${day(m.from)} sampai ${day(m.to)}, ${m.coins} koin (${m.delisted_coins} delisting)`);
     for (const c of m.checks) lines.push(`${c.passed ? "[lolos]" : "[GAGAL]"} ${checkText(c.code, m)}`);
     for (const r of compareRows(
@@ -421,7 +429,7 @@ export function ModesView({ market }: { market: Market }) {
   const run = d?.evaluation;
   const shown = (d?.modes ?? []).filter((m) => (market === "futures") === m.mode.startsWith("futures"));
   const candidates = shown.filter((m) => !m.compare_with);
-  const failed = candidates.filter((m) => m.verdict === "failed");
+  const failed = candidates.filter((m) => m.verdict === "failed" && !m.unproven);
   const sheet = (m: ModeReport) => <Mode key={m.mode} m={m} others={shown.filter((o) => o.compare_with === m.mode)} />;
   return (
     <div className="space-y-5">
@@ -446,7 +454,7 @@ export function ModesView({ market }: { market: Market }) {
           <span className="text-xs text-muted">Spot dan Futures sekaligus, jadi teks. Dihitung {d.measured_at ? when(d.measured_at) : "—"}.</span>
         </div>
       ) : null}
-      {candidates.filter((m) => m.verdict !== "failed").map(sheet)}
+      {candidates.filter((m) => !failed.includes(m)).map(sheet)}
       {failed.length && failed.length === candidates.length ? <p className="text-muted">Belum ada mode yang lolos di sini, jadi tidak ada sinyalnya.</p> : null}
       {failed.length ? <More label={`Yang tidak lolos (${failed.length})`}>{failed.map(sheet)}</More> : null}
       {shown.length ? (

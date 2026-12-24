@@ -290,6 +290,10 @@ def test_potential_is_scaled_to_the_coins_own_stop() -> None:
     assert p is not None and p["up_pct"] == [2.5, 8.5] and p["down_pct"] == [-5.0, -1.5]
     assert p["up_days"] == [7.0, 7.0] and p["win"] == 0.46
     assert pp.potential_for({"potential": None}, 0.05) is None
+    # figures that were not right before are not told
+    wrong = {"code": "potential_right", "passed": False}
+    assert pp.potential_for({**REPORT, "checks": [wrong]}, 0.05) is None
+    assert pp.potential_for({**REPORT, "checks": [{**wrong, "passed": True}]}, 0.05) == p
 
 
 def test_a_signal_says_what_how_much_and_until_when() -> None:

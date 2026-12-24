@@ -737,6 +737,23 @@ class Check:
     passed: bool
 
 
+POTENTIAL_CHECK = "potential_right"
+# May run on PAPER without having passed its test, as long as the only condition it misses is the one on the
+# figures its signals would give. Those are then left out. Asked for by the owner on 24 December 2026, after
+# the test on the server: +18% a year, fall 16%, better than every random account, only this one missed. The
+# conditions stayed as they were, so it has not passed, and without that nothing is ready for real money.
+UNPROVEN = ("futures_trend",)
+
+
+def missed(report: Mapping[str, Any]) -> set[str]:
+    """The conditions that a report did not meet."""
+    return {c["code"] for c in report.get("checks") or () if not c["passed"]}
+
+
+def runs_unproven(key: str, report: Mapping[str, Any]) -> bool:
+    return key in UNPROVEN and missed(report) == {POTENTIAL_CHECK}
+
+
 def judge(
     trades: Sequence[ModeTrade],
     run: Run,
@@ -762,7 +779,7 @@ def judge(
         Check("double_cost", dear.total > 0),
         Check("better_than_btc", better),
         Check("both_halves", all(h.total > 0 for h in halves)),
-        Check("potential_right", honest),
+        Check(POTENTIAL_CHECK, honest),
     ]
     if random is not None:
         checks.append(Check("better_than_random", beaten(random, run.total) >= RANDOM_BEATEN))

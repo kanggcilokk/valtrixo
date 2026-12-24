@@ -944,6 +944,8 @@ export interface ModeReport {
   from: number;
   to: number;
   verdict: "proven" | "paper" | "failed";
+  /** It failed, and still runs on PAPER: only the figures its signals would give were not right. */
+  unproven?: boolean;
   checks: { code: ModeCheck; passed: boolean }[];
   account: AccountFigures & { taken: number; used_pct: number };
   double_cost: AccountFigures;

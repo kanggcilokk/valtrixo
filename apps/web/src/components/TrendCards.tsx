@@ -26,7 +26,7 @@ function Averages({ c }: { c: TrendCard }) {
   );
 }
 
-function Card({ c }: { c: TrendCard }) {
+function Card({ c, passed }: { c: TrendCard; passed: boolean }) {
   const t = c.trade;
   const loss = t ? lossAtStop(t) : null;
   return (
@@ -36,6 +36,7 @@ function Card({ c }: { c: TrendCard }) {
           <span className="heading">{c.coin}</span>
           <Chip tone={c.word === "LONG" ? "up" : c.word === "SHORT" ? "down" : "plain"}>{c.word}</Chip>
           <PaperChip />
+          {passed ? null : <Chip tone="brass">Belum lolos uji</Chip>}
         </h3>
         {t?.result_pct != null ? (
           <span className={`num text-md font-semibold ${gainTone(t.result_pct)}`}>{pct(t.result_pct)}</span>
@@ -79,10 +80,17 @@ export function TrendCards({ paper, mode }: { paper: PaperResponse; mode: PaperM
   const cards = trendCards(paper, mode);
   if (!cards.length) return null;
   return (
-    <section aria-label="BTC dan ETH Futures" className="grid gap-5 lg:grid-cols-2">
-      {cards.map((c) => (
-        <Card key={c.coin} c={c} />
-      ))}
+    <section aria-label="BTC dan ETH Futures" className="space-y-3">
+      <div className="grid gap-5 lg:grid-cols-2">
+        {cards.map((c) => (
+          <Card key={c.coin} c={c} passed={mode.passed} />
+        ))}
+      </div>
+      {mode.passed ? null : (
+        <p className="max-w-3xl text-xs text-brass">
+          Di histori arahnya untung, tapi perkiraan untung per trade-nya belum cocok dengan kenyataan. Jadi ini jalan buat dinilai dulu, jangan diikuti pakai uang asli.
+        </p>
+      )}
     </section>
   );
 }

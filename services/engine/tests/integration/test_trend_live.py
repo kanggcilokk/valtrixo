@@ -126,6 +126,42 @@ async def test_after_a_stop_the_same_side_waits(world: World) -> None:
         assert [x.id for x in rows] == [eth.id]
 
 
+def checks(*wrong: str) -> list[dict[str, object]]:
+    return [
+        {"code": c, "passed": c not in wrong}
+        for c in ("double_cost", "potential_right", "better_than_random")
+    ]
+
+
+async def test_it_runs_without_having_passed_when_only_its_figures_were_wrong(world: World) -> None:
+    await falling_btc(world)
+    await world.report(MODE, "failed", checks("potential_right", "better_than_random"), side="both")
+    await world.close()
+    assert await world.trades(MODE) == {} and not world.telegram.texts()  # it missed more than that
+
+    await world.report(MODE, "failed", checks("potential_right"), side="both")
+    await world.step()
+    t = await world.trades(MODE)
+    assert set(t) == {"BTCUSDT", "ETHUSDT"} and t["BTCUSDT"].taken and t["BTCUSDT"].potential is None
+    start, *signals = [x for x in world.telegram.texts() if "BTC" in x or "ETH" in x]
+    assert "Belum lolos uji histori" in start and "syarat uang asli belum terpenuhi" in start
+    for x in signals:
+        assert "40 dari 100 trade" in x and "Kalau berhasil" not in x and "Kalau kena stop" in x
+    got = await shown(world)
+    mine = next(m for m in got["modes"] if m["mode"] == MODE)  # type: ignore[attr-defined]
+    assert mine["active"] is True and mine["passed"] is False and mine["ready"] is False
+    assert next(n for n in mine["needs"] if n["code"] == "history")["met"] is False
+
+    # another mode with the same result does not run
+    await world.report("futures_hours_fade", "failed", checks("potential_right"))
+    # and this one has passed from the first test that it passes
+    await world.report(MODE, checks=checks(), side="both")
+    got = await shown(world)
+    by = {m["mode"]: m for m in got["modes"]}  # type: ignore[attr-defined]
+    assert by[MODE]["passed"] is True and by[MODE]["needs"][0]["met"] is True
+    assert by["futures_hours_fade"]["active"] is False
+
+
 async def test_a_trend_that_ran_before_the_start_is_too_late_to_join(world: World) -> None:
     await falling_btc(world)
     await world.report(MODE, side="both")
