@@ -14,6 +14,10 @@ import type { AccountFigures, HoldResult, ModeCheck, ModeReport, ModesResponse }
 import { useApi } from "@/lib/useApi";
 
 const TEXT: Record<string, { title: string; rule: string }> = {
+  futures_trend: {
+    title: "BTC + ETH, LONG/SHORT",
+    rule: "LONG kalau harga tutup harian di atas rata-rata 20, 50 dan 100 harinya, SHORT kalau di bawah ketiganya. Ditutup saat dua dari tiga sudah balik arah, atau kena stop 3 ATR. Di antaranya tunggu. Dicek sekali sehari dan tidak menunggu pasar sehat. Risiko 1.5% per trade, leverage 1x, dengan funding.",
+  },
   spot_orders: {
     title: "Spot jangka pendek, order pagi + realtime",
     rule: "Tiap jam 07:00 WIB order beli dipasang di high 20 hari terakhir, untuk koin yang tinggal sedikit lagi sampai ke sana. Berlaku sehari. Koin lain yang tiba-tiba tembus tetap dibeli lewat sinyal per jam. Hanya 15 koin paling ramai bulan itu, dan hanya saat BTC di atas rata-rata 200 hari. Order yang tidak kena tetap dihitung memakai jatah modalnya. Ditutup lewat stop, target, atau paling lambat 7 hari.",
@@ -40,6 +44,12 @@ const TEXT: Record<string, { title: string; rule: string }> = {
 };
 const DAILY = "Dicek sekali sehari (cadangan)";
 const COMPARE: Record<string, string> = {
+  futures_trend_long: "LONG saja",
+  futures_trend_short: "SHORT saja",
+  futures_trend_strict: "Ditutup begitu salah satu balik arah",
+  futures_trend_fast: "Rata-rata 10, 30 dan 60 hari",
+  futures_trend_slow: "Rata-rata 30, 60 dan 120 hari",
+  futures_trend_late: "Telat 1 hari",
   spot_orders_only: "Order pagi saja, tanpa sinyal realtime",
   spot_orders_10: "Hanya 10 koin paling ramai",
   spot_orders_20: "20 koin paling ramai",
@@ -124,12 +134,13 @@ function compareRows(m: ModeReport, others: ModeReport[]): CompareRow[] {
   return [
     { name: "Mode ini", now: m.account, taken: m.account.taken, then: o?.account, main: true },
     { name: "Mode ini, biaya dobel", now: m.double_cost, taken: m.account.taken, then: o?.double_cost },
+    ...(m.after_tax ? [m.after_tax.local, m.after_tax.abroad].map((x) => ({ name: `Mode ini, setelah pajak jual ${x.tax_pct}%`, now: x, taken: m.account.taken })) : []),
     { name: `Mode ini, tanpa ${m.without_best.left_out} trade terbaik`, now: m.without_best },
     ...(m.unseen ? [{ name: `Mode ini, sejak ${day(m.unseen.from)} saja`, now: { ...m.unseen, yearly_pct: undefined }, taken: m.unseen.taken }] : []),
     ...(m.random ? [{ name: "Masuk acak, hasil tengahnya", now: { return_pct: m.random.return_pct }, then: o?.random ? { return_pct: o.random.return_pct } : undefined }] : []),
     ...others.map((x) => ({ name: COMPARE[x.mode] ?? x.mode, now: x.account, taken: x.account.taken, then: x.older?.account })),
     { name: "Simpan BTC", now: m.hold_btc, then: o?.hold_btc },
-    { name: m.largest ? "Beli koin-koin itu rata" : "Beli semua koin rata", now: m.hold_basket, then: o?.hold_basket },
+    { name: m.term === "trend" ? "Simpan BTC dan ETH, separuh-separuh" : m.largest ? "Beli koin-koin itu rata" : "Beli semua koin rata", now: m.hold_basket, then: o?.hold_basket },
   ];
 }
 const fall = (x?: Partial<AccountFigures>) => (x?.max_drawdown_pct == null ? "—" : `-${x.max_drawdown_pct.toFixed(0)}%`);
@@ -240,11 +251,11 @@ function Potential({ m }: { m: ModeReport }) {
   const p = m.potential;
   if (!p) return <p className="text-muted">Trade yang selesai belum cukup buat menghitung potensi.</p>;
   const c = m.potential_check;
-  const until = m.term === "days" ? "paling lambat 7 hari" : "saat trend-nya patah, dicek tiap hari";
+  const until = m.term === "days" ? "paling lambat 7 hari" : "saat trend-nya balik, dicek tiap hari";
   return (
     <div className="space-y-3">
       <Figures>
-        <Figure name="Stop loss" value={pct(m.side === "long" ? p.stop_pct : -p.stop_pct, 1)} note="dari entry" />
+        <Figure name="Stop loss" value={m.side === "both" ? pct(p.stop_pct, 1).replace("-", "±") : pct(m.side === "long" ? p.stop_pct : -p.stop_pct, 1)} note="dari entry" />
         <Figure name="Kalau berhasil" value={between(p.up_pct[0], p.up_pct[1])} tone="text-up" note={`dalam ${span(p.up_days)}`} />
         <Figure name="Kalau gagal" value={between(p.down_pct[1], p.down_pct[0])} tone="text-down" note={`dalam ${span(p.down_days)}`} />
         <Figure name="Yang untung" value={`${Math.round(p.win * 100)} dari 100`} note={`rata-rata semua ${pct(p.average_pct, 1)}`} />
@@ -399,7 +410,7 @@ function MarketNow({ now }: { now: NonNullable<ModeReport["market"]> }) {
   return (
     <p className="max-w-3xl">
       Saat dihitung, BTC {far}% di {now.strong ? "atas" : "bawah"} rata-rata 200 harinya, sejak {fullDay(now.since)}.{" "}
-      <span className="text-muted">{now.strong ? "Mode-nya boleh membuka trade baru." : "Selama itu tidak ada trade baru dan uangnya tetap USDT."}</span>
+      <span className="text-muted">{now.strong ? "Semua mode boleh membuka trade baru." : "Selama itu mode yang cuma beli tidak membuka trade baru."}</span>
     </p>
   );
 }
@@ -440,7 +451,7 @@ export function ModesView({ market }: { market: Market }) {
       {shown.length ? (
         <More label="Cara ujinya">
           <p className="max-w-3xl text-muted">
-            Ukurannya sama untuk semua mode dan tidak memakai pengaturanmu: risiko 1% per trade, maksimal 10 posisi, maksimal 20% modal per koin, tanpa pinjaman. Syarat lolosnya
+            Ukurannya sama untuk semua mode dan tidak memakai pengaturanmu: risiko 1% per trade (1.5% untuk BTC + ETH), maksimal 10 posisi, maksimal 20% modal per koin, tanpa pinjaman. Syarat lolosnya
             ditulis sebelum hasil ini ada.
           </p>
           <p className="max-w-3xl text-muted">

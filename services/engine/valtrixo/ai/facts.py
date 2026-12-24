@@ -27,12 +27,12 @@ WORDS = {
     "CLOSE_SHORT": "TUTUP SHORT",
 }
 NEEDS = {
-    "days": "hari pasar sehat sejak PAPER mulai",
+    "days": "hari yang terhitung sejak PAPER mulai",
     "trades": "trade PAPER yang selesai",
 }
 ONLY_HEALTHY = (
-    "Mode Valtrixo cuma membuka trade baru kalau harga penutupan harian BTC di atas rata-rata 200 harinya. "
-    "Di bawah itu semua mode diam dan uangnya tetap USDT."
+    "Mode yang cuma beli hanya membuka trade baru kalau harga penutupan harian BTC di atas rata-rata 200 "
+    "harinya. Di bawah itu mode-mode itu diam dan uangnya tetap USDT."
 )
 
 
@@ -66,6 +66,8 @@ def mode_name(mode: str) -> str:
     m = next((x for x in mo.MODES if x.key == mode), None)
     if m is None:
         return mode
+    if m.term == "trend":
+        return "LONG atau SHORT di Futures BTC dan ETH"
     where = "Spot" if m.market == "spot" else f"Futures {'LONG' if m.side > 0 else 'SHORT'}"
     return f"{where} jangka {'pendek' if m.term == 'days' else 'panjang'}"
 
@@ -74,6 +76,12 @@ def entry_rule(mode: str) -> str:
     m = next((x for x in mo.MODES if x.key == mode), None)
     if m is None:
         return ""
+    if m.term == "trend":
+        return (
+            "Aturan masuk mode ini: LONG kalau harga penutupan harian di atas rata-rata 20, 50 dan 100 "
+            "harinya, SHORT kalau di bawah ketiganya, dan tunggu kalau ketiganya tidak sepakat. Mode ini "
+            "tidak melihat rata-rata 200 hari BTC."
+        )
     if m.term == "weeks":
         rule = "harga penutupan harian di atas harga 10, 20, 40 dan 80 hari sebelumnya"
     elif m.side > 0:
@@ -84,6 +92,11 @@ def entry_rule(mode: str) -> str:
 
 
 def exit_rule(mode: str) -> str:
+    if mo.term_of(mode) == "trend":
+        return (
+            "Aturan keluar mode ini: ditutup kalau dua dari tiga rata-rata harian itu sudah balik arah, atau "
+            "kalau kena stop loss 3 ATR harian dari entry. Tidak ada target dan tidak ada batas waktu."
+        )
     if mo.term_of(mode) == "weeks":
         return (
             "Aturan keluar mode ini: dijual kalau paling banyak dua dari empat ukuran trend-nya masih naik, "

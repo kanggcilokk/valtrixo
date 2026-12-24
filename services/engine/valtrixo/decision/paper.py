@@ -25,6 +25,7 @@ from valtrixo.core.timeframes import DAY_MS
 from valtrixo.decision import modes as mo
 from valtrixo.decision import records as rec
 from valtrixo.decision import rules as dr
+from valtrixo.decision import trend as tr
 from valtrixo.forecast.features import Funding
 from valtrixo.signals.bars import Bars
 from valtrixo.signals.exits import ExitPlan
@@ -260,29 +261,110 @@ def follow_weeks(
     return out
 
 
-def follow_own_weeks(
-    d1: Bars, m15: Bars, entry_ms: int, entry: float, atr: float, market: mo.Market, costs: ExecutionRules
+def follow_trend(
+    d1: Bars,
+    today: Bars,
+    signal_ms: int,
+    first_ms: int,
+    atr: float,
+    side: int,
+    rule: mo.TrendRule,
+    costs: ExecutionRules,
+    entered: tuple[int, float] | None = None,
+    funding: Funding | None = None,
 ) -> Trade:
-    """The owner's own position with the exits of a long-term trade. Of the day they bought only what came
-    after the purchase counts: from the 15m candles, or nothing when those are gone already."""
+    """A trade of the BTC and ETH mode, as ``trend.trades`` does it on history: ``d1`` are closed daily
+    candles from long before the signal, ``today`` the 15m candles since the newest of them, so a stop is
+    known before the day ends. ``entered`` is the time and price (before costs) of a known entry."""
+    bars = np.flatnonzero(today.open_time >= first_ms)
+    j = int(np.searchsorted(d1.open_time, signal_ms))
+    if entered is not None:
+        start, ref = entered
+    elif len(bars):
+        start, ref = int(today.open_time[bars[0]]), float(today.open[bars[0]])
+    elif j < len(d1) and int(d1.open_time[j]) == signal_ms:
+        start, ref = max(first_ms, signal_ms), float(d1.open[j])
+    else:
+        return Trade()
+    stop = tr.stop_of(ref, atr, side)
+    distance = abs(1 - stop / ref)
+    if not mo.MIN_STOP < distance < mo.MAX_STOP:
+        return Trade("missed", reason="invalid", stop=stop)
+    out = Trade("open", start, ref * (1 + side * costs.market_cost), stop, distance)
+
+    def close(price: float, at: int, reason: str) -> Trade:
+        out.state, out.exit, out.exit_ms, out.reason = "closed", price, at, reason
+        out.result = tr.result(ref, price, side, costs) - tr.paid(funding, start, at, side)
+        return out
+
+    def beyond(price: float) -> bool:
+        return side * (price - stop) <= 0
+
+    ends = d1.open_time + DAY_MS
+    vote = tr.votes(d1.close, rule.days)
+    for k in range(j, len(d1)):
+        if beyond(float(d1.open[k])):
+            return close(float(d1.open[k]), int(d1.open_time[k]), "stop")
+        if beyond(float(d1.low[k] if side > 0 else d1.high[k])):
+            return close(stop, int(ends[k]), "stop")
+        if tr.wanted(int(vote[k]), side, rule) != side:
+            after = np.flatnonzero(today.open_time == ends[k])
+            price = (
+                float(d1.open[k + 1])
+                if k + 1 < len(d1)
+                else float(today.open[after[0]])
+                if len(after)
+                else float(d1.close[k])
+            )
+            return close(price, int(ends[k]), "trend")
+        out.result = tr.result(ref, float(d1.close[k]), side, costs)
+        out.marks.append((int(ends[k]), out.result))
+    for i in bars.tolist():
+        if beyond(float(today.low[i] if side > 0 else today.high[i])):
+            o = float(today.open[i])
+            return close(o if beyond(o) else stop, int(today.open_time[i]) + rec.M15, "stop")
+        out.result = tr.result(ref, float(today.close[i]), side, costs)
+    return out
+
+
+def _from_entry(d1: Bars, m15: Bars, entry_ms: int, entry: float) -> tuple[Bars, Bars, int]:
+    """Candles for a position the owner entered themselves: of that day only what came after the purchase
+    counts, from the 15m candles, or nothing when those are gone already."""
     day = entry_ms // DAY_MS * DAY_MS
     after = (m15.open_time >= entry_ms) & (m15.open_time < day + DAY_MS)
     j = int(np.searchsorted(d1.open_time, day))
     if j < len(d1) and int(d1.open_time[j]) == day:
-        o, low = d1.open.copy(), d1.low.copy()
-        o[j], low[j] = entry, min(entry, float(m15.low[after].min()) if after.any() else entry)
-        d1 = Bars(d1.timeframe, d1.open_time, o, d1.high, low, d1.close, d1.volume)
+        o, high, low = d1.open.copy(), d1.high.copy(), d1.low.copy()
+        o[j] = entry
+        low[j] = min(entry, float(m15.low[after].min()) if after.any() else entry)
+        high[j] = max(entry, float(m15.high[after].max()) if after.any() else entry)
+        d1 = Bars(d1.timeframe, d1.open_time, o, high, low, d1.close, d1.volume)
     newest = int(d1.open_time[-1]) + DAY_MS if len(d1) else 0
     keep = m15.open_time >= max(entry_ms, newest)
-    today = Bars(
-        m15.timeframe,
-        m15.open_time[keep],
-        m15.open[keep],
-        m15.high[keep],
-        m15.low[keep],
-        m15.close[keep],
-        m15.volume[keep],
-    )
+    prices = (x[keep] for x in (m15.open, m15.high, m15.low, m15.close, m15.volume))
+    return d1, Bars(m15.timeframe, m15.open_time[keep], *prices), day
+
+
+def follow_own_trend(
+    d1: Bars,
+    m15: Bars,
+    entry_ms: int,
+    entry: float,
+    atr: float,
+    side: int,
+    rule: mo.TrendRule,
+    costs: ExecutionRules,
+) -> Trade:
+    """The owner's own position with the exits of the BTC and ETH mode."""
+    d1, today, day = _from_entry(d1, m15, entry_ms, entry)
+    return follow_trend(d1, today, day, entry_ms, atr, side, rule, costs, (entry_ms, entry))
+
+
+def follow_own_weeks(
+    d1: Bars, m15: Bars, entry_ms: int, entry: float, atr: float, market: mo.Market, costs: ExecutionRules
+) -> Trade:
+    """The owner's own position with the exits of a long-term trade."""
+    d1, today, day = _from_entry(d1, m15, entry_ms, entry)
     return follow_weeks(d1, today, day, entry_ms, atr, market, costs, (entry_ms, entry))
 
 
@@ -302,7 +384,7 @@ class Held:
     open: bool
 
 
-def position_value(held: Sequence[Held], stop_distance: float) -> tuple[float, float]:
+def position_value(held: Sequence[Held], stop_distance: float, risk: float = mo.RISK) -> tuple[float, float]:
     """(value of a new position, what the account is worth), both in units of the starting money, by the
     limits of the history test. A value of 0 means there is no room."""
     total = 1 + sum(h.value * h.result for h in held)
@@ -310,7 +392,7 @@ def position_value(held: Sequence[Held], stop_distance: float) -> tuple[float, f
     if len(running) >= mo.MAX_POSITIONS or total <= 0 or stop_distance <= 0:
         return 0.0, total
     room = mo.MAX_VALUE * total - sum(h.value for h in running)
-    value = min(total * mo.RISK / stop_distance, total * mo.MAX_PER_COIN, room)
+    value = min(total * risk / stop_distance, total * mo.MAX_PER_COIN, room)
     return (value if value > 0.005 * total else 0.0), total
 
 

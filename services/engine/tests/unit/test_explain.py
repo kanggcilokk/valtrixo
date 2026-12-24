@@ -80,7 +80,7 @@ def test_a_signal_is_told_with_its_levels_its_rules_and_that_it_is_a_trial() -> 
         "51 dari 100 trade",
         "BTC 10% di atas rata-rata 200 harinya, sejak 23/12/2026",
         "uji coba (PAPER)",
-        "baru 0 dari 60 hari pasar sehat",
+        "baru 0 dari 60 hari yang terhitung",
     ):
         assert said in text
     short = facts.signal(

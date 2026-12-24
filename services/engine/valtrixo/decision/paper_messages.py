@@ -14,7 +14,7 @@ from valtrixo.decision import records as rec
 from valtrixo.decision import rules as dr
 from valtrixo.decision.messages import LABEL, coin, pct, shares
 
-TERM = {"days": "jangka pendek", "weeks": "jangka panjang"}
+TERM = {"days": "jangka pendek", "weeks": "jangka panjang", "trend": "ikut trend"}
 REASONS = {
     "stop": "kena stop loss",
     "breakeven": "kena stop di harga entry",
@@ -104,14 +104,23 @@ def signal_text(
         ]
     else:
         rows = [("Harga", price_text(t.price), "")]
-        how = ["Beli di harga pasar."]
+        how = ["Beli di harga pasar." if t.market == "spot" else "Masuk di harga pasar, tanpa leverage (1x)."]
     if t.stop is not None:
         rows.append(("Stop", price_text(t.stop), pct(t.stop, t.price)))
+    if term == "trend":
+        lost = t.share * t.stop_distance * 100
+        how.append(f"Kalau kena stop, ruginya sekitar <b>{lost:.1f}% modal</b>. Tidak ada target.")
     rows += [(f"TP{n}", price_text(x), pct(x, t.price)) for n, x in enumerate(t.targets, 1)]
     if t.targets:
         how.append(shares(dr.TREND_PLAN, _sell(t)))
     if close_by is not None:
         end = [f"Ditutup paling lambat {layout.clock(close_by)}."]
+    elif term == "trend":
+        end = [
+            f"Ditutup saat dua dari tiga rata-rata harian ({_averages(t.mode)} hari) sudah balik arah.",
+            "Dicek tiap hari jam 07:00 WIB, nanti kamu dikabari. Trade yang untung biasanya jalan berminggu-"
+            "minggu, jadi jangan buru-buru ditutup.",
+        ]
     else:
         end = [
             "Dijual saat trend-nya patah, atau saat BTC turun ke bawah rata-rata 200 harinya.",
@@ -278,6 +287,36 @@ def closed_text(t: ModeTrade, term: str) -> str:
     )
 
 
+def _averages(mode: str) -> str:
+    *first, last = (str(n) for n in mo.rule_of(mode).days)
+    return f"{', '.join(first)} dan {last}"
+
+
+def trend_start_text(tested: Mapping[str, Any], late: Sequence[tuple[str, str, int]] = ()) -> str:
+    """The BTC and ETH mode starts. ``tested`` is its history test; ``late`` the coins whose trend is too old
+    to join: symbol, side and days."""
+    account, win = tested.get("account") or {}, tested.get("win_rate")
+    history = []
+    if account and win is not None:
+        history = [
+            f"Di histori: {_pct(account['yearly_pct'])} per tahun sebelum pajak, penurunan terdalam "
+            f"{account['max_drawdown_pct']:.0f}%, {win * 100:.0f} dari 100 trade untung. Bukan jaminan."
+        ]
+    return layout.message(
+        layout.title(layout.TRIAL, "BTC dan ETH ikut uji coba", LABEL, "Futures 1x, LONG atau SHORT."),
+        "Tiap hari jam 07:00 WIB dicek arahnya: LONG kalau harga di atas rata-rata 20, 50 dan 100 harinya, "
+        "SHORT kalau di bawah ketiganya. Di antaranya tunggu.",
+        "Mode ini tetap jalan walau pasar lagi turun. Sinyalnya jarang, sekitar 14 kali setahun.",
+        *[
+            f"{coin(symbol)} sudah {side.upper()} sejak {days} hari lalu. Itu dilewati, karena mode ini cuma "
+            "masuk di awal trend."
+            for symbol, side, days in late
+        ],
+        *history,
+        layout.small(NOTHING),
+    )
+
+
 def market_words(strong: bool, distance_pct: float) -> str:
     return f"BTC {abs(distance_pct):.0f}% di {'atas' if strong else 'bawah'} rata-rata 200 harinya"
 
@@ -290,7 +329,8 @@ def market_text(strong: bool, distance_pct: float) -> str:
         )
     return layout.message(
         layout.title(layout.DOWN, "Pasar melemah", LABEL, f"{market_words(strong, distance_pct)}."),
-        "Semua mode berhenti membuka trade baru, dan trade jangka panjang yang masih jalan dijual.",
+        "Mode yang cuma beli berhenti membuka trade baru, dan trade jangka panjang yang masih jalan dijual. "
+        "LONG/SHORT di BTC dan ETH tetap jalan.",
     )
 
 

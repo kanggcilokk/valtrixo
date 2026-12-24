@@ -6,11 +6,13 @@ import { Explain } from "@/components/Explain";
 import { Ladder, MarketGauge } from "@/components/Ladder";
 import { useLiveData } from "@/components/LiveData";
 import { ErrorNote, Loading } from "@/components/States";
+import { TrendCards } from "@/components/TrendCards";
 import { ActionLink, Chip, DecisionChip, Figure, Figures, gainTone, inlineLink, Mark, Notice, PaperChip, Panel, type Tone } from "@/components/ui";
 import { usdt, when } from "@/lib/format";
 import { afterChoice, PURPOSE_NAME } from "@/lib/purpose";
 import { MODE_NAMES, paperMarket } from "@/lib/paper";
-import { NEED_LABEL, climb, headline, ladderOf, needText, resultOf, todos, type Todo } from "@/lib/summary";
+import { climb, headline, ladderOf, needLabel, needText, resultOf, todos, type Todo } from "@/lib/summary";
+import { TREND_MODE, trendMode } from "@/lib/trend";
 import type { AlertSettings, Decision, DecisionList, GuardState, PaperMode, PaperNeed, PaperResponse, PortfolioOverview, RiskStatus } from "@/lib/types";
 import { useApi, useNow } from "@/lib/useApi";
 
@@ -68,8 +70,8 @@ function MarketNow({ modes }: { modes: PaperMode[] }) {
       title="Pasar"
       help={
         <p>
-          Mode cuma membuka trade baru kalau harga penutupan harian BTC di atas rata-rata 200 harinya. Di histori, sinyal di luar kondisi itu jauh lebih sering rugi.
-          Rata-ratanya ikut bergerak tiap hari.
+          Mode yang cuma beli hanya membuka trade baru kalau harga penutupan harian BTC di atas rata-rata 200 harinya. Di histori, sinyal beli di luar kondisi itu jauh
+          lebih sering rugi. Rata-ratanya ikut bergerak tiap hari.
         </p>
       }
     >
@@ -215,14 +217,14 @@ function Holding({ list, p }: { list: Decision[]; p: PortfolioOverview | null })
 }
 
 /* ----------------------------------------------------------------------------------- before real money */
-function Need({ n }: { n: PaperNeed }) {
+function Need({ n, m }: { n: PaperNeed; m: PaperMode }) {
   const counted = (n.code === "days" || n.code === "trades") && n.have !== null && n.need !== null;
   const share = counted ? Math.min(1, (n.have ?? 0) / (n.need ?? 1)) : 0;
   return (
     <li className="flex items-start gap-2.5">
       <Mark met={n.met === false && counted ? null : n.met} />
       <span className="min-w-0 flex-1">
-        <span className="block text-xs text-muted">{NEED_LABEL[n.code]}</span>
+        <span className="block text-xs text-muted">{needLabel(n, m)}</span>
         <span className="num block font-medium">{needText(n)}</span>
         {counted ? (
           <span className="mt-1 block h-1 max-w-28 overflow-hidden rounded-full bg-rule-strong" aria-hidden>
@@ -242,15 +244,16 @@ function Ready({ modes }: { modes: PaperMode[] }) {
       help={
         <>
           <p>
-            Lima syarat ini ditulis sebelum ada hasil PAPER, jadi tidak bisa digeser belakangan. Hari waktu BTC di bawah rata-rata 200 harinya tidak dihitung, karena
-            mode-nya memang diam.
+            Lima syarat ini ditulis sebelum ada hasil PAPER, jadi tidak bisa digeser belakangan. Buat mode yang cuma beli, hari waktu BTC di bawah rata-rata 200 harinya
+            tidak dihitung, karena mode-nya memang diam.
           </p>
           <p>Kalau semua terpenuhi, artinya mode-nya berjalan seperti di uji histori. Itu bukan jaminan untung: mulai kecil, risiko 1% per trade.</p>
         </>
       }
     >
       <ul className="divide-y divide-rule">
-        {modes
+        {[...modes]
+          .sort((a, b) => Number(b.mode === TREND_MODE) - Number(a.mode === TREND_MODE))
           .filter((m) => m.active || !m.passed)
           .map((m) => {
             const met = m.needs.filter((n) => n.met).length;
@@ -264,7 +267,7 @@ function Ready({ modes }: { modes: PaperMode[] }) {
                 </div>
                 <ul className="grid grid-cols-2 gap-x-4 gap-y-3 lg:grid-cols-5">
                   {m.needs.map((n) => (
-                    <Need key={n.code} n={n} />
+                    <Need key={n.code} n={n} m={m} />
                   ))}
                 </ul>
               </li>
@@ -292,10 +295,11 @@ export function SummaryView() {
     d && paper.data && risk.data && status.data && now !== null
       ? todos({ decisions: d, paper: paper.data, risk: risk.data, guard: guard.data, alerts: alerts.data, workerAlive: status.data.worker_alive }, now)
       : null;
-  const urgent = known?.filter((x) => x.rank !== "tidy") ?? [];
+  const urgent = known?.filter((x) => x.rank !== "tidy" && !x.card) ?? [];
   // next to a list of things to do it is a side note; with nothing to do it says why
   const market = paper.data?.enabled ? <MarketNow modes={paper.data.modes} /> : null;
   const tidy = known?.filter((x) => x.rank === "tidy") ?? [];
+  const trend = trendMode(paper.data);
 
   return (
     <div className="space-y-5">
@@ -309,6 +313,8 @@ export function SummaryView() {
           </p>
         </Notice>
       ) : null}
+
+      {paper.data && trend ? <TrendCards paper={paper.data} mode={trend} /> : null}
 
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_21rem]">
         <div className="space-y-5">

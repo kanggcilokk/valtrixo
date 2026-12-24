@@ -54,6 +54,7 @@ from valtrixo.decision import modes as mo
 from valtrixo.decision import outlook
 from valtrixo.decision import paper as pp
 from valtrixo.decision import rules as dr
+from valtrixo.decision import trend as tr
 from valtrixo.decision.messages import coin as coin_name
 from valtrixo.decision.messages import decision_text, forecast_text, late_text, long_term_text, signal_text
 from valtrixo.portfolio.ledger import QUOTE, Kind, replay
@@ -772,6 +773,11 @@ class DecisionService:
         if p.term == "days":
             key = mo.strategy_of(signal.mode)
             t = pp.follow_own(m15, key, p.entry_ms, p.entry, signal.atr, costs, p.side)
+        elif p.term == "trend":
+            days = max((bar - p.entry_ms) // DAY_MS, 0) + tr.WARMUP_DAYS + 5
+            d1 = await bars(symbol, Timeframe.D1, days)
+            rule = mo.rule_of(signal.mode)
+            t = pp.follow_own_trend(d1, m15, p.entry_ms, p.entry, signal.atr, p.side, rule, costs)
         else:
             days = max((bar - p.entry_ms) // DAY_MS, 0) + mo.HORIZONS[-1] + 5
             d1 = await bars(symbol, Timeframe.D1, days)

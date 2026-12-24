@@ -72,6 +72,7 @@ UNSEEN_FROM = 1_798_070_400_000  # 2026-12-24: everything before was looked at w
 
 # --- the account every mode is tested with, the same for everyone and apart from the owner's settings
 RISK = 0.01
+TREND_RISK = 0.015  # of the trend mode: it has two coins to spread over instead of ten
 MAX_POSITIONS = 10
 MAX_PER_COIN = 0.20
 MAX_VALUE = 1.0  # never more than the account's own money
@@ -82,9 +83,12 @@ MIN_PAST = 30  # finished trades before their results may be used to say what is
 WIN_TOLERANCE = 0.10
 RANGE_SHARE = (0.35, 0.65)  # of winners inside a range that should hold half of them
 BEST = 5
-# one-sided 95% when thirteen candidates have been tested (Bonferroni): Spot buys in five versions, futures
-# buys in four, shorts in three, the weeks mode in one
-Z_STRICT = 2.67
+SIDE_WORD = {1: "long", -1: "short", 0: "both"}
+# one-sided 95% when fourteen candidates have been tested (Bonferroni): Spot buys in five versions, futures
+# buys in four, shorts in three, the weeks mode and the trend of BTC and ETH in one each
+Z_STRICT = 2.69
+# what a sale is taxed with in Indonesia since August 2025, of its value: at a licensed exchange, and abroad
+SALES_TAX = {"local": 0.0021, "abroad": 0.01}
 
 # --- the same coins and exits, bought at random moments: what the signal itself adds
 RANDOM_DRAWS = 6  # random moments per real trade
@@ -98,11 +102,21 @@ TOGETHER_BEATEN = 0.975  # of random accounts over both periods: a second chance
 
 
 @dataclass(frozen=True, slots=True)
+class TrendRule:
+    """The mode that is long or short BTC and ETH (``decision.trend``)."""
+
+    days: tuple[int, ...] = (20, 50, 100)  # of the averages
+    side: int = 0  # only longs or only shorts, to see what each adds
+    strict: bool = False  # out as soon as the averages no longer all agree
+    late_days: int = 0  # everything this many days after the close it was decided on
+
+
+@dataclass(frozen=True, slots=True)
 class Mode:
     key: str
     market: str
-    side: int
-    term: str  # "days" or "weeks"
+    side: int  # 0: both
+    term: str  # "days", "weeks" or "trend"
     strategies: tuple[str, ...] = ()  # of a days mode
     market_filter: bool = True
     late_days: int = 0  # enter this many days after the signal, to see what being late costs
@@ -113,6 +127,8 @@ class Mode:
     spare: bool = False  # a comparison that is tested in full: PAPER uses it when the mode itself fails
     # orders in the morning at the level: "first" with the hourly signals for the other coins, "only" without
     orders: str = ""
+    risk: float = RISK  # of the account, lost at the stop
+    trend: TrendRule = TrendRule()  # of the trend mode
 
     @property
     def regime(self) -> int:
@@ -139,7 +155,18 @@ def _held_back(key: str, market: str, of: str) -> Mode:
     return Mode(key, market, 1, "days", HOURLY_TREND, needs=-1, every=HOUR_MS, coins=LARGEST, of=of)
 
 
+def _trend(key: str, rule: TrendRule, of: str | None = "futures_trend") -> Mode:
+    return Mode(key, "futures", rule.side, "trend", market_filter=False, risk=TREND_RISK, trend=rule, of=of)
+
+
 MODES: tuple[Mode, ...] = (
+    _trend("futures_trend", TrendRule(), of=None),
+    _trend("futures_trend_long", TrendRule(side=1)),
+    _trend("futures_trend_short", TrendRule(side=-1)),
+    _trend("futures_trend_strict", TrendRule(strict=True)),
+    _trend("futures_trend_fast", TrendRule(days=(10, 30, 60))),
+    _trend("futures_trend_slow", TrendRule(days=(30, 60, 120))),
+    _trend("futures_trend_late", TrendRule(late_days=1)),
     _hours("spot_orders", "spot", 1, HOURLY_TREND, coins=LARGEST, orders="first"),
     _hours("spot_orders_only", "spot", 1, HOURLY_TREND, coins=LARGEST, orders="only", of="spot_orders"),
     _hours("spot_orders_10", "spot", 1, HOURLY_TREND, coins=10, orders="first", of="spot_orders"),
@@ -568,7 +595,9 @@ def yearly(total: float, days: int) -> float:
     return float((1 + total) ** (365 / days) - 1) if days > 0 and total > -1 else -1.0
 
 
-def run_account(trades: Sequence[ModeTrade], start: int, end: int, extra_cost: float = 0.0) -> Run:
+def run_account(
+    trades: Sequence[ModeTrade], start: int, end: int, extra_cost: float = 0.0, *, risk: float = RISK
+) -> Run:
     """Trade the signals of [start, end) in time order, valued every day. Of signals at the same moment the
     coin that trades most goes first. ``extra_cost`` is taken off every trade's result."""
     queue = sorted(
@@ -596,7 +625,7 @@ def run_account(trades: Sequence[ModeTrade], start: int, end: int, extra_cost: f
                 continue
             total = worth + sum(o.value * o.now for o in held.values())
             room = MAX_VALUE * total - sum(o.value for o in held.values())
-            value = min(total * RISK / t.stop_distance, total * MAX_PER_COIN, room)
+            value = min(total * risk / t.stop_distance, total * MAX_PER_COIN, room)
             if value <= 0.005 * total:
                 continue
             held[t.symbol] = _Open(t, value)
@@ -788,27 +817,33 @@ def report(
     costs: ExecutionRules,
     basket: Mapping[str, float] | None = None,
     pool: Sequence[Sequence[ModeTrade]] | None = None,
+    luck: Sequence[float] | None = None,
 ) -> dict[str, Any]:
     """Everything there is to say about a mode in [start, end). ``pool`` holds the random trades to compare
-    it with; only for days modes that are candidates."""
+    it with, only for days modes that are candidates; ``luck`` the results of random accounts themselves."""
+
+    def account(rows: Sequence[ModeTrade], a: int = start, b: int = end, extra_cost: float = 0.0) -> Run:
+        return run_account(rows, a, b, extra_cost, risk=mode.risk)
+
     # orders that were not hit are no trades, but they did take up room in the account
     every = [t for t in one_per_coin(trades) if start <= t.signal_ms < end]
     chosen = [t for t in every if t.filled]
     middle = start + (end - start) // DAY_MS // 2 * DAY_MS
-    run = run_account(every, start, end)
-    dear = run_account(every, start, end, extra_cost=2 * (costs.fee + costs.market_cost))
+    run = account(every)
+    dear = account(every, extra_cost=2 * (costs.fee + costs.market_cost))
+    taxed = {k: account(every, extra_cost=x) for k, x in SALES_TAX.items()}
     best = sorted(chosen, key=lambda t: -t.result)[:BEST]
-    plain = run_account([t for t in every if t not in best], start, end)
-    halves = [run_account(every, start, middle), run_account(every, middle, end)]
+    plain = account([t for t in every if t not in best])
+    halves = [account(every, start, middle), account(every, middle, end)]
     ends = btc_d1.open_time + DAY_MS
     inside = btc_d1.close[(ends >= start) & (ends <= end)]
     btc = rec.hold(inside)
     told = check_potential(chosen)
-    random = random_totals(pool, start, end) if pool is not None else None
+    random = random_totals(pool, start, end) if pool is not None else luck
     checks = judge(chosen, run, dear, halves, btc, told, random)
     unseen = None
     if mode.of is None and start < UNSEEN_FROM < end:
-        later = run_account(every, UNSEEN_FROM, end)
+        later = account(every, UNSEEN_FROM)
         unseen = _figures(later) | {"from": UNSEEN_FROM, "taken": later.taken}
     passed = all(c.passed for c in checks)
     low = run.monthly_low(Z_STRICT)
@@ -824,7 +859,7 @@ def report(
     return {
         "mode": mode.key,
         "term": mode.term,
-        "side": "long" if mode.side > 0 else "short",
+        "side": SIDE_WORD[mode.side],
         "compare_with": mode.of,
         "from": start,
         "to": end,
@@ -832,6 +867,7 @@ def report(
         "checks": [{"code": c.code, "passed": c.passed} for c in checks],
         "account": _figures(run) | {"taken": run.taken, "used_pct": run.used * 100},
         "double_cost": _figures(dear),
+        "after_tax": {k: _figures(r) | {"tax_pct": SALES_TAX[k] * 100} for k, r in taxed.items()},
         "halves": [_figures(h) for h in halves],
         # trend trading lives from a few large winners; this shows how much
         "without_best": _figures(plain) | {"left_out": len(best)},
@@ -916,8 +952,17 @@ def with_older(r: dict[str, Any], older: dict[str, Any] | None) -> dict[str, Any
 
 
 def term_of(key: str) -> str:
-    """ "days" or "weeks", also for a mode that no longer exists."""
-    return next((m.term for m in MODES if m.key == key), "weeks" if "weeks" in key else "days")
+    """ "days", "weeks" or "trend", also for a mode that no longer exists."""
+    gone = next((x for x in ("trend", "weeks") if x in key), "days")
+    return next((m.term for m in MODES if m.key == key), gone)
+
+
+def risk_of(key: str) -> float:
+    return next((m.risk for m in MODES if m.key == key), RISK)
+
+
+def rule_of(key: str) -> TrendRule:
+    return next((m.trend for m in MODES if m.key == key), TrendRule())
 
 
 def strategy_of(key: str) -> str:

@@ -119,7 +119,9 @@ async def progress(session: AsyncSession, settings: Settings, now: datetime) -> 
         report = reports.get(mo.row_key(m))
         start = state.started_at if state else None
         days = 0
-        if start is not None:
+        if start is not None and not m.market_filter:
+            days = (now - start).days  # it may trade on any day
+        elif start is not None:
             if (m.market, start) not in open_days:
                 open_days[m.market, start] = await _open_days(session, m.market, start, now)
             days = open_days[m.market, start]

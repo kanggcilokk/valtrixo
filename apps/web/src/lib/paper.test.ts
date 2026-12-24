@@ -10,6 +10,7 @@ const mode = (x: Partial<PaperMode>): PaperMode => ({
   term: "days",
   passed: true,
   every_hours: 1,
+  filtered: true,
   active: true,
   started_at: null,
   checked: null,
@@ -43,6 +44,9 @@ test("the page says why nothing is bought, or what is still missing", () => {
   const weak = paperMarket([mode({ strong: false, distance_pct: -30.4, since: "2026-11-13T00:00:00Z" })]);
   assert.match(weak.text, /30% di bawah rata-rata 200 harinya, sejak 13 November 2026/);
   assert.match(weak.then, /tetap USDT/);
+  // BTC and ETH, long or short, do not wait for the market
+  const both = paperMarket([mode({ strong: false, distance_pct: -30.4 }), mode({ mode: "futures_trend", filtered: false })]);
+  assert.match(both.then, /LONG\/SHORT di BTC dan ETH tetap jalan/);
   assert.match(paperMarket([mode({ strong: true, distance_pct: 4 })]).then, /boleh membuka/);
   assert.match(paperMarket([mode({})]).text, /belum mulai/);
   assert.match(paperMarket([mode({ passed: false })]).text, /Belum ada mode yang lolos/);

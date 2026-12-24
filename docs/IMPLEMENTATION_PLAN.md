@@ -588,6 +588,22 @@ the measurements and what was tried: [TRADING_MODES.md](TRADING_MODES.md), "Orde
 Database: migration `0018` adds two empty columns. Rollback: `migrate.sh --rollback <commit>`, which closes orders that are
 still waiting; their coins then get hourly signals again.
 
+## Step 5g: BTC and ETH futures, long and short — complete
+
+| Work | Where |
+| --- | --- |
+| The rule: long above the 20, 50 and 100-day averages, short below all three, out when two have turned or at a stop; only at the start of a trend | `decision/trend.py` |
+| Tested like every mode, on futures candles and funding from March 2020, against accounts that follow the same sides at the wrong time | `decision/modes.py` (`futures_trend` and six comparisons), `decision/evaluate.py` (`evaluate_trend`, `--only trend`) |
+| Followed live from the same functions, in any market | `decision/paper.py` (`follow_trend`), `decision/paper_service.py` |
+| Your own position in the journal ends by the same rule | `decision/linked.py`, `decision/service.py` |
+| A card per coin on Ringkasan and Sinyal; every mode's result after tax on Riset › Performa | `trend` in `GET /api/decisions/paper`, `components/TrendCards.tsx`, `after_tax` in the reports |
+
+It opens nothing, and shows no cards, before it has passed its test on the server. The other modes did not change. The rules, the
+measurements and what speaks against it: [TRADING_MODES.md](TRADING_MODES.md), "BTC and ETH, long and short".
+
+Database: no migration. Rollback: the previous commit; it ignores the rows of this mode. A running PAPER trade of it then stays
+as it is.
+
 ## Step 6: coins held for the long term — complete
 
 | Work | Where |

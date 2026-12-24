@@ -3,11 +3,13 @@
 import { Explain } from "@/components/Explain";
 import { Ladder } from "@/components/Ladder";
 import { useLiveData } from "@/components/LiveData";
+import { TrendCards } from "@/components/TrendCards";
 import { Empty, ErrorNote } from "@/components/States";
 import { ActionLink, Chip, Figure, Figures, gainTone, More, Panel, PaperChip } from "@/components/ui";
 import { when } from "@/lib/format";
 import { priceFromResult } from "@/lib/ladder";
 import { EXIT_WORDS, MODE_NAMES, ORDERS_MODE, between, cadence, days, paperMarket, percent0, trialState, waitingNote } from "@/lib/paper";
+import { TREND_MODE, trendMode } from "@/lib/trend";
 import type { PaperMode, PaperResponse, PaperTrade } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 
@@ -340,7 +342,10 @@ export function PaperModes() {
   const d = res.data;
   if (res.error) return <ErrorNote message={res.error} />;
   if (!d?.enabled) return null;
-  const running = d.modes.flatMap((m) => m.running.map((t) => ({ t, m })));
+  const trend = trendMode(d);
+  const others = d.modes.filter((m) => m.mode !== TREND_MODE);
+  const running = others.flatMap((m) => m.running.map((t) => ({ t, m })));
+  const ordered = [...d.modes.filter((m) => m.mode === TREND_MODE), ...others];
   const market = paperMarket(d.modes);
   const orders = d.modes.find((m) => m.mode === ORDERS_MODE && m.active);
   const notes = [...new Set(d.modes.map((m) => m.note).filter(Boolean))];
@@ -357,6 +362,7 @@ export function PaperModes() {
           </p>
         ))}
       </div>
+      {trend ? <TrendCards paper={d} mode={trend} /> : null}
       {orders ? <Orders m={orders} /> : null}
       {running.length ? (
         <div className="grid gap-5 xl:grid-cols-2">
@@ -365,7 +371,7 @@ export function PaperModes() {
           ))}
         </div>
       ) : (
-        <Panel title="Trade yang jalan">
+        <Panel title={trend ? "Koin lain" : "Trade yang jalan"}>
           <Empty>Belum ada. Kalau tidak ada setup yang memenuhi syarat, tidak ada sinyal.</Empty>
         </Panel>
       )}
@@ -379,7 +385,7 @@ export function PaperModes() {
           </p>
         }
       >
-        <Results modes={d.modes} />
+        <Results modes={ordered} />
       </Panel>
       <Finished modes={d.modes} />
       <Trial modes={d.trials} />

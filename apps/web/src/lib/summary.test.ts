@@ -32,7 +32,7 @@ const trade = (over: Partial<PaperTrade>): PaperTrade => ({
   ...over,
 });
 const mode = (running: PaperTrade[], orders: PaperTrade[] = []) => ({ mode: "spot_hours", term: "days", active: true, ready: false, orders, running }) as unknown as PaperMode;
-const paper = (...running: PaperTrade[]): PaperResponse => ({ enabled: true, version: "4.0-uji", modes: [mode(running)], trials: [] });
+const paper = (...running: PaperTrade[]): PaperResponse => ({ enabled: true, version: "4.0-uji", modes: [mode(running)], trend: [], trials: [] });
 const advice = (over: Partial<Decision>): Decision => ({
   market: "spot",
   symbol: "ETHUSDT",
