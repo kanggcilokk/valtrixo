@@ -25,6 +25,7 @@ from valtrixo.api.routes_backtest import router as backtest_router
 from valtrixo.api.routes_decisions import router as decisions_router
 from valtrixo.api.routes_forecast import router as forecast_router
 from valtrixo.api.routes_futures import router as futures_router
+from valtrixo.api.routes_opportunities import router as opportunities_router
 from valtrixo.api.routes_ops import router as ops_router
 from valtrixo.api.routes_portfolio import router as portfolio_router
 from valtrixo.api.routes_signals import router as signals_router
@@ -172,6 +173,7 @@ def create_app(
     app.include_router(backtest_router)
     app.include_router(ai_router)
     app.include_router(signals_router)
+    app.include_router(opportunities_router)
     app.include_router(ops_router)
     app.include_router(ws_router)
     return app

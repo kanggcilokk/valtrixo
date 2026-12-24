@@ -81,6 +81,17 @@ transactions on every read (docs/PORTFOLIO.md).
 states `PENDING_ENTRY` and `INVALIDATED`. `alert_settings` gains `notify_decisions`. A futures contract without a Spot
 pair of the same name gets an `assets` row with `exchange_status = 'FUTURES_ONLY'`, never part of the Spot universe.
 
+### Opportunity tracking (step 7a, migration `0019`)
+
+Written by the tracker only ([OPPORTUNITIES.md](OPPORTUNITIES.md)). No other table refers to these or is referred to by them.
+
+| Table | Purpose | Key | Notable constraints |
+| --- | --- | --- | --- |
+| `opportunities` | Every setup the strategies found: `verdict` `issued` (with `refs` to the signal or PAPER trade) or `rejected` (with every reason in `reasons`), and how it ended after costs | `id`; unique (`market`, `symbol`, `side`, `strategy`, `signal_at`) | state `waiting`, `open`, `closed` or `missed`; Spot is long only; `ended_at` exactly when it has ended |
+| `opportunity_events` | Its stages (`found`, `entry`, `tp1`, `tp2`, `closed`, `missed`, and `linked` when an engine made its signal later) by the candle's time, and when each was written | `id`; unique (`opportunity_id`, `stage`) | append-only (trigger) |
+| `market_regimes` | BTC's trend and volatility after each daily close | (`market`, `closes_at`) | written once per day, never changed |
+| `opportunity_state` | How far the tracker has looked: `worker`, and one row per pair | `key` | |
+
 ### AI analyst (phase 3)
 
 | Table | Purpose | Key | Notable constraints |
@@ -117,7 +128,7 @@ Run by the worker shortly after start and then every 6 hours (`repositories.appl
 | 4h, 1d, 1w | kept | 〃 (`0` = keep) |
 | Market snapshots | 1 day | `SNAPSHOT_RETENTION_DAYS` |
 | Scanner runs | 90 days (unless a signal references them) | `SCANNER_RUN_RETENTION_DAYS` |
-| Signals, signal events, decision events, messages, backtests, journal | kept | never deleted automatically |
+| Signals, signal events, decision events, messages, backtests, journal, opportunities, regimes | kept | never deleted automatically |
 
 ## Capacity planning
 
@@ -147,7 +158,7 @@ alembic downgrade -1          # roll back one revision
 alembic check                 # fail if models and migrations differ
 alembic revision --autogenerate -m "describe change"   # then review the generated file by hand
 ```
-Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0018`
+Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0019`
 (`0002` journal checks, `0003` backtest jobs, `0004` AI analyst, `0005` live signals and alerts, `0006` futures:
 market and side on signals, live strategies and journal trades; leverage and funding on journal trades; futures
 risk settings; `futures_symbols`; short backtest trades; `0007` Spot portfolio: three new tables, nothing else
@@ -166,7 +177,8 @@ term: `purpose` on `portfolio_assets`, empty for existing coins, and the tables 
 drops them, so the choices are lost and the fundamentals are downloaded again; `0017` higher or lower: `chance_up` on
 `forecasts`, empty for existing rows, and the trigger that protects predictions covers it too; its downgrade drops the column; `0018` orders in the
 morning: `order_until` on `mode_trades` and `listed_at` on `mode_state`, empty for existing rows; its downgrade marks waiting
-orders as missed and drops both).
+orders as missed and drops both; `0019` opportunity tracking: four new tables, nothing else changed. Every statement is
+`IF NOT EXISTS` or `OR REPLACE`, so it can run twice; its downgrade drops the four with what was recorded).
 
 On the VPS, migrations run only through `deploy/vps/migrate.sh` (backup and confirmation first; see
 DEPLOYMENT_GUIDE.md).

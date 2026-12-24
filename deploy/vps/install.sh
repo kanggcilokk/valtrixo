@@ -295,6 +295,7 @@ if [ $SKIP_SERVICES -eq 0 ]; then
 	systemctl enable --now valtrixo-train.timer valtrixo-guard.timer >/dev/null 2>&1
 	systemctl restart valtrixo-api valtrixo-worker valtrixo-web
 	ok "valtrixo-api, valtrixo-worker, valtrixo-web running"
+	systemctl try-restart valtrixo-opportunities >/dev/null 2>&1 || true # new code, only if it was switched on
 	ok "forecast model training scheduled for Sundays 19:00 UTC (does nothing unless FORECAST_MODEL_ENABLED=true)"
 	ok "decision engine evaluation runs after it (does nothing unless DECISION_ENGINE_ENABLED=true)"
 	ok "guard checks every five minutes and warns on Telegram (deploy/vps/guard.sh)"

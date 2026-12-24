@@ -1,0 +1,40 @@
+# /etc/systemd/system/valtrixo-opportunities.service — writes down every setup the strategies find, why it was
+# refused, and how it ended. Apart from valtrixo-worker: when this one fails, signals, PAPER and Telegram go on.
+# install.sh copies this file but does not start it. Switch it with:
+#   bash /root/valtrixo/deploy/vps/opportunities.sh on | off | status
+# Follow it with: journalctl -u valtrixo-opportunities -f
+[Unit]
+Description=Valtrixo opportunity tracker
+After=network-online.target postgresql.service
+Wants=network-online.target
+# after a rollback to a release without it, it is skipped quietly
+ConditionPathExists=/opt/valtrixo/services/engine/valtrixo/opportunity/worker.py
+StartLimitIntervalSec=1h
+StartLimitBurst=10
+
+[Service]
+User=valtrixo
+WorkingDirectory=/opt/valtrixo/services/engine
+EnvironmentFile=/opt/valtrixo/services/engine/.env
+Environment=MALLOC_ARENA_MAX=2
+ExecStart=/opt/valtrixo/services/engine/.venv/bin/python -m valtrixo.opportunity.worker
+# it leaves with 0 when OPPORTUNITIES_ENABLED is not true, and then stays off
+Restart=on-failure
+RestartSec=60
+# 2: its tables are not there yet, so trying again does not help
+RestartPreventExitStatus=2
+KillSignal=SIGTERM
+TimeoutStopSec=60
+# always behind the main worker, and the first to go when memory is short
+Nice=15
+CPUWeight=20
+CPUQuota=50%
+IOSchedulingClass=idle
+MemoryMax=600M
+OOMScoreAdjust=900
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target
