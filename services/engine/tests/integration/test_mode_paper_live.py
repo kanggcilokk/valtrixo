@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 import numpy as np
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -17,6 +18,7 @@ from tests.fake_telegram import TOKEN, FakeTelegram
 from tests.integration.test_ai_api import READ, SECRET, to_candles
 from tests.integration.test_decisions import contract, info
 from valtrixo.ai.crypto import KeyBox
+from valtrixo.api.links import check_link
 from valtrixo.api.main import create_app
 from valtrixo.core.config import Settings
 from valtrixo.core.timeframes import DAY_MS, HOUR_MS, Timeframe, ms_to_datetime, now_ms
@@ -499,6 +501,121 @@ async def test_the_strategy_itself_decides_on_the_daily_close(world: World) -> N
     t = (await world.trades("spot_days")).get("ETHUSDT")
     assert t is not None and t.state == "waiting" and t.price == pytest.approx(p * 1.05)
     assert "SOLUSDT" not in await world.trades("spot_days")
+
+
+# ------------------------------------------------------------------------------------------------ trials
+WEAK = ("spot_hours_weak", "futures_hours_long_weak")
+
+
+async def weak_market(w: World, monkeypatch: pytest.MonkeyPatch, *reports: str) -> None:
+    """BTC far below its average, and SOL breaking out in every hour that a mode looks at it."""
+    await w.history("BTCUSDT", FALLING, 9e8)
+    await w.history("ETHUSDT", RISING / 10, 5e8)
+    await w.history("SOLUSDT", RISING, 2e8)
+    for key in reports:
+        await w.report(key, "failed" if key in WEAK else "paper")
+
+    async def found(_self: Any, _s: Any, _m: mo.Mode, coins: dict[str, Bars], _at: int) -> list[Any]:
+        return [
+            ps._Candidate(x, w.last[x], w.last[x] * 0.05, 1e8) for x in ("SOLUSDT", "ETHUSDT") if x in coins
+        ][:1]
+
+    monkeypatch.setattr(ps.ModesPaper, "_days", found)
+
+
+async def test_a_trial_records_what_the_filter_holds_back_and_the_modes_stay_as_they_are(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await weak_market(world, monkeypatch, "spot_hours", "futures_hours_long", *WEAK)
+    await world.close()
+    assert await world.trades("spot_hours") == {} and await world.trades("futures_hours_long") == {}
+    for key in WEAK:  # a failed history test is no obstacle: it is the figures' source, not a pass
+        (t,) = (await world.trades(key)).values()
+        assert t.symbol == "SOLUSDT" and t.taken and t.potential["win"] == 0.4
+    texts = world.telegram.texts()
+    assert sum("Uji coba mode dimulai" in x for x in texts) == 1
+    assert sum("Uji tanpa filter BTC dimulai" in x for x in texts) == 1
+    assert sum("ikut uji coba mulai sekarang" in x for x in texts) == 0
+    spot = next(x for x in texts if "BUY SOL" in x)
+    assert (
+        "uji tanpa filter" in spot and "Mode utama tidak ambil" in spot and "Jangan pakai uang asli" in spot
+    )
+    assert any("LONG SOL" in x and "Sama dengan BUY Spot dari uji ini" in x for x in texts)
+    log = {m.fingerprint: m.kind for m in await world.rows(NotificationLog)}
+    assert {v for k, v in log.items() if k.startswith(("mode:", "modes:trial"))} == {"trial"}
+    await world.engine.process(world.now - BAR)  # the same candle again changes nothing
+    assert world.telegram.texts() == texts
+
+    # its stop is told as part of the trial too
+    await world.step()
+    await world.step({"SOLUSDT": 0.80})
+    (t,) = (await world.trades("spot_hours_weak")).values()
+    assert t.state == "closed" and t.result < 0
+    assert any("JUAL SOL" in x and "uji tanpa filter" in x for x in world.telegram.texts())
+
+    # BTC is healthy again: the mode buys, also what the trial still holds, and the trial opens nothing
+    await world.step(bars=2)  # the next full hour, in which the trial buys it back
+    before = [x for x in await world.rows(ModeTrade) if x.mode in WEAK]
+    assert {(x.mode, x.symbol) for x in before if x.state != "closed"} == {(k, "SOLUSDT") for k in WEAK}
+    await world.next_midnight({"BTCUSDT": 2.0})
+    await world.step(bars=4)
+    assert len([x for x in await world.rows(ModeTrade) if x.mode in WEAK]) == len(before)
+    assert "SOLUSDT" in await world.trades("spot_hours")
+    texts = world.telegram.texts()
+    assert sum("Pasar sehat lagi" in x for x in texts) == 1  # once, from the modes
+    assert any(x.startswith("🟢 <b>BUY SOL</b> (PAPER)") for x in texts)
+
+
+async def test_a_trial_waits_for_its_own_figures_and_can_be_silenced_or_switched_off(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await weak_market(world, monkeypatch, "spot_hours")
+    out = await world.close()
+    assert out["modes"]["spot_hours_weak"] == {"waiting": "belum diukur di histori"}
+    assert await world.rows(ModeTrade) == []
+
+    await world.report(WEAK[0], "failed")
+    world.engine = world.build(TRIAL_MODES_ENABLED=False)
+    await world.step(bars=4)
+    assert await world.rows(ModeTrade) == []
+
+    world.engine = world.build()
+    async with world.sessions() as s, s.begin():
+        await s.execute(update(AlertSettings).values(notify_trial=False))
+    sent = world.telegram.texts()
+    await world.step(bars=4)
+    assert set(await world.trades(WEAK[0])) == {"SOLUSDT"} and await world.trades(WEAK[1]) == {}
+    assert world.telegram.texts() == sent  # recorded, but muted
+    assert {m.status for m in await world.rows(NotificationLog) if m.kind == "trial"} == {"muted"}
+
+
+async def test_the_page_keeps_the_trial_apart_and_nothing_can_be_linked_to_it(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await weak_market(world, monkeypatch, "spot_hours", *WEAK)
+    options = {"API_READ_TOKEN": READ, "API_WS_TICKET_SECRET": "s" * 32, "DECISION_ENGINE_ENABLED": True}
+    app = create_app(Settings(**options), world.sessions)
+    off = create_app(Settings(**options, TRIAL_MODES_ENABLED=False), world.sessions)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as api:
+        empty = (await api.get("/api/decisions/paper", headers=R)).json()
+        await world.close()
+        await world.step()
+        got = (await api.get("/api/decisions/paper", headers=R)).json()
+        linkable = (await api.get("/api/decisions/linkable?market=spot", headers=R)).json()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=off), base_url="http://t") as api:
+        assert (await api.get("/api/decisions/paper", headers=R)).json()["trials"] == []
+    assert [m["mode"] for m in empty["trials"]] == list(WEAK) and empty["trials"][0]["started_at"] is None
+    spot = got["trials"][0]
+    assert spot["passed"] and spot["strong"] is False and spot["started_at"]
+    assert not spot["ready"] and spot["needs"] == []  # it can never ask for real money
+    assert spot["expected"]["average_pct"] == 2.0 and [t["symbol"] for t in spot["running"]] == ["SOLUSDT"]
+    assert all(not m["running"] and m["mode"] not in WEAK for m in got["modes"])
+    assert linkable == []
+
+    (t,) = (await world.trades(WEAK[0])).values()
+    async with world.sessions() as s:
+        with pytest.raises(HTTPException, match="uji tanpa filter BTC"):
+            await check_link(s, t.id, "SOLUSDT", "spot", "long", t.signal_at)
 
 
 # -------------------------------------------------------------------------------------------------- api

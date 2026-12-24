@@ -36,6 +36,7 @@ const TEXT: Record<string, { title: string; rule: string }> = {
 const DAILY = "Dicek sekali sehari (cadangan)";
 const COMPARE: Record<string, string> = {
   spot_hours_any: "Tanpa filter BTC",
+  spot_hours_weak: "Hanya saat BTC lemah (yang ditahan filter)",
   spot_hours_10: "Hanya 10 koin paling ramai",
   spot_hours_20: "20 koin paling ramai",
   spot_hours_all: "Semua koin",
@@ -43,6 +44,7 @@ const COMPARE: Record<string, string> = {
   spot_weeks_any: "Tanpa filter BTC",
   spot_weeks_late: "Telat masuk 1 hari",
   futures_hours_long_any: "Tanpa filter BTC",
+  futures_hours_long_weak: "Hanya saat BTC lemah (yang ditahan filter)",
   futures_hours_long_10: "Hanya 10 koin paling ramai",
   futures_hours_long_20: "20 koin paling ramai",
   futures_hours_long_all: "Semua koin",

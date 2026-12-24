@@ -557,6 +557,22 @@ sent stay in the log as `decision`.
 
 Tested with a stand-in for Telegram, which cannot show how the real app draws the messages.
 
+## Step 5e: a PAPER trial without the BTC filter — complete
+
+| Work | Where |
+| --- | --- |
+| Two rules that buy only what the BTC filter holds back; tested every week with the others | `decision/modes.py` (`TRIALS`), `decision/evaluate.py` |
+| The older years are measured per rule, so a new one does not measure the others again | `decision/evaluate.py` (`older_years`) |
+| Followed on live prices with an account of their own | `decision/paper_service.py`, `decision/progress.py` |
+| Messages that cannot be taken for a signal, with their own switch; a short part in the weekly recap | `decision/{paper_messages,messages,weekly}.py`, migration `0015` |
+| "Uji tanpa filter BTC" on the Sinyal page | `trials` in `GET /api/decisions/paper`, `app/signals/paper-modes.tsx` |
+
+The modes, their filter, levels, results and conditions for real money did not change; an integration test runs them next to
+the trial. What to expect from it: [TRADING_MODES.md](TRADING_MODES.md), "The trial without the BTC filter".
+
+Database: a switch with a default and one more allowed kind. The trial's trades use `mode_trades` as it is. Rollback:
+`TRIAL_MODES_ENABLED=false`, or `migrate.sh --rollback <commit>`; the previous release does not look at the trial's trades.
+
 ## Later: one app with Porto (not scheduled)
 
 Signal history and indicators in Asset analysis, a watchlist, and integration with the Porto portfolio

@@ -26,6 +26,9 @@ weak coins while they bounce, in a market that is healthy as a whole.
 Waiting for the daily close cost part of the move, so the short-term modes now look every hour, with the
 levels and stops of the daily rules. The daily versions stay as spares: PAPER uses them when the hourly ones
 fail. Changed rules get new keys, so the other modes and their PAPER trades go on as they were.
+
+``TRIALS`` are the buys the market filter holds back: the same rule, only while BTC is below its average. They
+are no candidates. PAPER follows them apart from the modes, to see on new days whether the filter is worth it.
 """
 
 from __future__ import annotations
@@ -123,9 +126,15 @@ def _hours(key: str, market: str, side: int, strategies: tuple[str, ...], **kw: 
     return Mode(key, market, side, "days", strategies, needs=1, every=HOUR_MS, **kw)
 
 
+def _held_back(key: str, market: str, of: str) -> Mode:
+    """The hourly buys that ``of`` leaves out, because BTC is below its average."""
+    return Mode(key, market, 1, "days", HOURLY_TREND, needs=-1, every=HOUR_MS, coins=LARGEST, of=of)
+
+
 MODES: tuple[Mode, ...] = (
     _hours("spot_hours", "spot", 1, HOURLY_TREND, coins=LARGEST),
     _hours("spot_hours_any", "spot", 1, HOURLY_TREND, coins=LARGEST, market_filter=False, of="spot_hours"),
+    _held_back("spot_hours_weak", "spot", of="spot_hours"),
     _hours("spot_hours_10", "spot", 1, HOURLY_TREND, coins=10, of="spot_hours"),
     _hours("spot_hours_20", "spot", 1, HOURLY_TREND, coins=20, of="spot_hours"),
     _hours("spot_hours_all", "spot", 1, HOURLY_TREND, of="spot_hours"),
@@ -143,6 +152,7 @@ MODES: tuple[Mode, ...] = (
         market_filter=False,
         of="futures_hours_long",
     ),
+    _held_back("futures_hours_long_weak", "futures", of="futures_hours_long"),
     _hours("futures_hours_long_10", "futures", 1, HOURLY_TREND, coins=10, of="futures_hours_long"),
     _hours("futures_hours_long_20", "futures", 1, HOURLY_TREND, coins=20, of="futures_hours_long"),
     _hours("futures_hours_long_all", "futures", 1, HOURLY_TREND, of="futures_hours_long"),
@@ -168,6 +178,9 @@ MODES: tuple[Mode, ...] = (
         "futures_days_short", "futures", -1, "days", BREAKDOWN, market_filter=False, of="futures_hours_fade"
     ),
 )
+
+# on PAPER as well, but apart: no part of the modes' results, nothing to follow with money
+TRIALS = ("spot_hours_weak", "futures_hours_long_weak")
 
 
 @dataclass(frozen=True, slots=True)

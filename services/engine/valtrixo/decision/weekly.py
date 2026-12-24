@@ -31,7 +31,7 @@ from valtrixo.decision import ready as rd
 from valtrixo.decision.messages import DECISION_WORDS, coin
 from valtrixo.decision.paper_messages import market_words
 from valtrixo.decision.paper_service import PAPER_GROUPS
-from valtrixo.decision.progress import Progress, progress
+from valtrixo.decision.progress import Progress, progress, trials
 from valtrixo.forecast.history import BTC
 from valtrixo.portfolio.ledger import QUOTE, Kind, LedgerState, Tx, replay
 from valtrixo.signals.bars import Bars
@@ -49,6 +49,8 @@ NAMES = {
     "spot_weeks": "Spot panjang",
     "futures_hours_fade": "SHORT",
     "futures_days_fade": "SHORT",
+    "spot_hours_weak": "Spot pendek",
+    "futures_hours_long_weak": "LONG",
 }
 
 
@@ -96,6 +98,7 @@ class Week:
     money: Money | None = None  # None: no transactions
     closed: list[float] = field(default_factory=list)  # USDT, the owner's own trades in the journal
     open: int = 0
+    trials: list[Row] = field(default_factory=list)  # without the market filter; those that have started
 
 
 # ------------------------------------------------------------------------------------------------ words
@@ -160,6 +163,14 @@ def _since(rows: Sequence[Row]) -> str:
     return layout.section("Sejak uji coba dimulai", *lines)
 
 
+def _trials(rows: Sequence[Row]) -> str:
+    cells: list[Sequence[str]] = [("", "Trade", "Hasil")]
+    cells += [(r.name, f"{r.trades}", _signed(r.return_pct)) for r in rows]
+    return layout.section(
+        "Uji tanpa filter BTC", layout.table(cells), "Buat dilihat saja, tidak dihitung ke syarat uang asli."
+    )
+
+
 def _money(m: Money) -> str:
     lines = []
     if m.total is None:
@@ -191,6 +202,7 @@ def text(w: Week) -> str:
         layout.section("Pasar", *_market(w)),
         layout.section("Trade PAPER minggu ini", *_paper(w)) if w.modes is not None else "",
         _since(w.modes) if w.modes else "",
+        _trials(w.trials) if w.trials else "",
         _money(w.money) if w.money is not None else "",
         _journal(w),
         layout.small("PAPER artinya uji coba tanpa uang asli.") if w.modes is not None else "",
@@ -285,6 +297,9 @@ async def collect(session: AsyncSession, settings: Settings, end_ms: int) -> Wee
             _row(next((p for p in group if p.active), group[0]))
             for keys in PAPER_GROUPS
             if (group := [p for p in found if p.mode.key in keys])
+        ]
+        w["trials"] = [
+            _row(p) for p in await trials(session, settings, end) if p.state is not None or p.trades
         ]
         w["opened"] = sum(t.state != "missed" and start < t.signal_at <= end for t in trades)
         w["ended"] = [

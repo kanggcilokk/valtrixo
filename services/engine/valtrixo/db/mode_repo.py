@@ -48,6 +48,17 @@ async def passed_reports(session: AsyncSession, version: str) -> dict[str, Setup
     return {r.strategy_key: r for r in (await session.execute(q)).scalars() if r.strategy_key not in out}
 
 
+async def tests(session: AsyncSession, version: str, keys: Collection[str]) -> dict[str, SetupRecord]:
+    """The newest history test per record key, whatever came out of it."""
+    q = (
+        select(SetupRecord)
+        .where(SetupRecord.engine_version == version, SetupRecord.strategy_key.in_(keys))
+        .ext(distinct_on(SetupRecord.strategy_key))
+        .order_by(SetupRecord.strategy_key, desc(SetupRecord.id))
+    )
+    return {r.strategy_key: r for r in (await session.execute(q)).scalars()}
+
+
 async def states(session: AsyncSession) -> dict[str, ModeState]:
     return {s.mode: s for s in (await session.execute(select(ModeState))).scalars()}
 
@@ -73,12 +84,14 @@ async def by_id(session: AsyncSession, ids: Collection[int]) -> dict[int, ModeTr
     return {t.id: t for t in (await session.execute(q)).scalars()}
 
 
-async def recent(session: AsyncSession, version: str, market: str, since: datetime) -> list[ModeTrade]:
-    """Signals that were sent, newest first."""
+async def recent(
+    session: AsyncSession, version: str, market: str, since: datetime, without: Collection[str] = ()
+) -> list[ModeTrade]:
+    """Signals that were sent, newest first, not those of the modes ``without``."""
     q = (
         select(ModeTrade)
         .where(ModeTrade.version == version, ModeTrade.market == market, ModeTrade.taken)
-        .where(ModeTrade.signal_at >= since)
+        .where(ModeTrade.signal_at >= since, ModeTrade.mode.not_in(without))
         .order_by(desc(ModeTrade.signal_at), ModeTrade.symbol)
     )
     return list((await session.execute(q)).scalars())

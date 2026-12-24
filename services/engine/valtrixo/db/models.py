@@ -755,6 +755,7 @@ class AlertSettings(Base):
     # decision engine: changed advice for held coins and open futures positions, and system warnings
     notify_decisions: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     notify_weekly: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    notify_trial: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
@@ -1145,7 +1146,7 @@ class NotificationLog(Base):
     sent_at: Mapped[datetime | None] = _ts()
 
     __table_args__ = (
-        CheckConstraint("kind IN ('signal','exit','decision','health','weekly')", name="kind"),
+        CheckConstraint("kind IN ('signal','exit','decision','health','weekly','trial')", name="kind"),
         CheckConstraint("status IN ('queued','sent','failed','muted')", name="status"),
         Index("ix_notification_log_queued", "id", postgresql_where="status = 'queued'"),
     )

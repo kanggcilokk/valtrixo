@@ -336,6 +336,37 @@ Trades of the same week move together, so 30 of them are worth fewer than 30 ind
 the mode works live as it did in the test, and is a reason to start small with 1% risk. **It is no proof that it will
 earn.** Changing a number here after results came in makes the table worthless.
 
+### The trial without the BTC filter
+
+Since step 5e the hourly Spot and futures buys have a trial next to them: `spot_hours_weak` and
+`futures_hours_long_weak` (`TRIALS` in `decision/modes.py`). They follow the same rule with the same coins, stops and
+costs, but only while BTC is **below** its 200-day average, so exactly the trades the filter holds back. The filter
+itself stays as it is.
+
+Why: with BTC below its average since 13 November 2026 the modes are silent, and silence teaches nothing about the
+filter. On the server's three years the versions without a filter ended about where those with it did, with deeper falls.
+
+What to expect, measured before the trial was built (ten large coins, August 2022 to December 2026, 0.1% fee):
+
+| Bought while BTC was | Trades | Won | Average trade | Account |
+| --- | --- | --- | --- | --- |
+| above its average (the mode) | 362 | 52% | +2.4% (±1.2) | +133%, fall 22% |
+| below it (the trial) | 135 | 41% | −0.05% (±1.7) | +5%, fall 20% |
+
+Per year the held-back trades went −3.3% (2022), +7.8% (2023), −0.4% (2024), +6.7% (2025, three trades) and −1.0% (2026)
+on average. So nothing here says that the trial will earn. It shows what the filter keeps out, on days that nobody has
+seen yet.
+
+- **Apart from the modes.** An account of its own, no part of a mode's results, of the conditions for real money, or of the
+  market messages. A mode ignores what a trial holds; a trial leaves out coins that its mode still holds.
+- **When it starts.** It needs no passed test, but it does wait for its own row in the weekly test, whose figures go into
+  its first message and stand next to its results.
+- **Not to be followed.** Its messages start with 🧪 and "uji tanpa filter", say what is recorded instead of what to do,
+  and have a switch of their own (Pengaturan › Telegram). A purchase cannot be recorded as following it.
+- **Off:** `TRIAL_MODES_ENABLED=false` and a restart of worker and API.
+
+The weekly test shows both as "Hanya saat BTC lemah" among the comparisons, for the older years too.
+
 ## Running it
 
 `valtrixo-evaluate.service` runs it after the engine's own evaluation, every week. By hand:
@@ -347,7 +378,8 @@ cd /opt/valtrixo/services/engine && .venv/bin/python -m valtrixo.decision.evalua
 
 The first run downloads daily candles back to April 2018, for coins that were delisted since then too, so it takes longer.
 They stay in the cache. The first run after step 4i also downloads July 2020 to November 2023 for the second test of the
-short-term modes, into `forecast/older`; that can take more than an hour because the request budget is kept low. The
+short-term modes, into `forecast/older`; that can take more than an hour because the request budget is kept low. A rule
+that is added later (the trial of step 5e) needs that download once more, but only that rule is measured. The
 results are stored under `mode:…@2020`, the folder is removed, and later weeks only read them. If that download fails, the
 weekly test goes on without it and tries again the next time. In a rehearsal with the history in place the whole evaluation took about three minutes and
 0.57 GB. Results are rows in `setup_records` with `strategy_key` `mode:…` and `engine_version` `4.0-uji`. Rows of earlier versions stay and are no longer shown.
@@ -357,7 +389,8 @@ migration `0011`, which adds `mode_trades` and `mode_state`.
 
 ## Rollback
 
-1. **Switch off:** `MODES_PAPER_ENABLED=false`, restart worker and API. No new PAPER trades; those stored stay.
+1. **Switch off:** `MODES_PAPER_ENABLED=false`, restart worker and API. No new PAPER trades; those stored stay. Only the
+   trial without the filter: `TRIAL_MODES_ENABLED=false`.
 2. **Previous release:** `migrate.sh --rollback <commit>` undoes migration `0011`: `mode_trades` and `mode_state` are
    dropped with the PAPER results in them. Nothing else changes.
 

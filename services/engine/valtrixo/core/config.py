@@ -189,6 +189,8 @@ class Settings(BaseSettings):
     decision_engine_enabled: bool = Field(default=False, alias="DECISION_ENGINE_ENABLED")
     # PAPER trades of the trading modes that passed their history test; needs the decision engine -----------
     modes_paper_enabled: bool = Field(default=True, alias="MODES_PAPER_ENABLED")
+    # The buys that the modes' market filter holds back, followed apart from them to judge the filter --------
+    trial_modes_enabled: bool = Field(default=True, alias="TRIAL_MODES_ENABLED")
     # Telegram messages about the signals of engine v1.0, whose history test lost money. They are still made,
     # followed and logged ------------------------------------------------------------------------------------
     old_engine_messages_enabled: bool = Field(default=False, alias="OLD_ENGINE_MESSAGES_ENABLED")

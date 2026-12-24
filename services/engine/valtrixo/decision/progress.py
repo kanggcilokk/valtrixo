@@ -20,6 +20,7 @@ from valtrixo.decision import modes as mo
 from valtrixo.decision import paper as pp
 from valtrixo.decision import ready as rd
 from valtrixo.decision.paper_service import PAPER_MODES, active, selected, siblings
+from valtrixo.decision.paper_service import trials as paper_trials
 from valtrixo.forecast.history import BTC
 from valtrixo.signals.bars import Bars
 
@@ -48,7 +49,7 @@ class Progress:
 
     @property
     def ready(self) -> bool:
-        return rd.ready(self.needs)
+        return bool(self.needs) and rd.ready(self.needs)
 
 
 def _ms(at: datetime) -> int:
@@ -102,7 +103,7 @@ def _expected(report: SetupRecord | None) -> dict[str, float]:
 async def progress(session: AsyncSession, settings: Settings, now: datetime) -> list[Progress]:
     """Every mode that trades on PAPER, did so before, or still has to pass its test."""
     reports = await mrepo.passed_reports(session, mo.MODES_VERSION)
-    states = await mrepo.states(session)
+    states = await _states(session)
     rows = await mrepo.trades(session, mo.MODES_VERSION, PAPER_MODES)
     chosen = active(reports)
     open_days: dict[tuple[str, datetime], int] = {}
@@ -115,8 +116,6 @@ async def progress(session: AsyncSession, settings: Settings, now: datetime) -> 
         if not mine and m.key not in chosen and (m.key != group[0] or any(k in chosen for k in group)):
             continue  # another version of it runs, and this one never did
         state = states.get(m.key)
-        if state is not None and state.version != mo.MODES_VERSION:
-            state = None
         report = reports.get(mo.row_key(m))
         start = state.started_at if state else None
         days = 0
@@ -129,3 +128,30 @@ async def progress(session: AsyncSession, settings: Settings, now: datetime) -> 
         needs = rd.needs(m.key in chosen, days, done, got.max_drawdown_pct, expected)
         out.append(Progress(m, m.key in chosen, report, state, mine, got, expected, needs))
     return out
+
+
+async def trials(session: AsyncSession, settings: Settings, now: datetime) -> list[Progress]:
+    """The buys that the market filter holds back. No conditions are kept for them: they never lead to real
+    money, so ``needs`` is empty and they are never ready."""
+    if not settings.trial_modes_enabled:
+        return []
+    found = paper_trials()
+    tested = await mrepo.tests(session, mo.MODES_VERSION, [mo.row_key(m) for m in found])
+    states = await _states(session)
+    rows = await mrepo.trades(session, mo.MODES_VERSION, mo.TRIALS)
+    out = []
+    for m in found:
+        if m.market == "futures" and not settings.futures_enabled:
+            continue
+        mine, state, report = (
+            [t for t in rows if t.mode == m.key],
+            states.get(m.key),
+            tested.get(mo.row_key(m)),
+        )
+        got = results(mine, state.started_at if state else None, now)
+        out.append(Progress(m, report is not None, report, state, mine, got, _expected(report), []))
+    return out
+
+
+async def _states(session: AsyncSession) -> dict[str, ModeState]:
+    return {k: s for k, s in (await mrepo.states(session)).items() if s.version == mo.MODES_VERSION}

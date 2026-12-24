@@ -10,6 +10,8 @@ export const MODE_NAMES: Record<string, string> = {
   spot_weeks: "Spot jangka panjang",
   futures_hours_fade: "Futures SHORT",
   futures_days_fade: "Futures SHORT",
+  spot_hours_weak: "Spot jangka pendek",
+  futures_hours_long_weak: "Futures LONG",
 };
 
 export const EXIT_WORDS: Record<string, string> = {
@@ -73,4 +75,12 @@ export function paperMarket(modes: PaperMode[]): { text: string; then: string } 
         text: `BTC ${away}% di bawah rata-rata 200 harinya${since}.`,
         then: "Selama itu tidak ada trade baru dan uangnya tetap USDT. Kamu dikabari di Telegram begitu pasarnya sehat lagi.",
       };
+}
+
+/** What the trial without the BTC filter is doing now. */
+export function trialState(trials: PaperMode[]): string {
+  if (!trials.some((m) => m.passed)) return "Mulainya sendiri setelah uji histori berikutnya, Senin dini hari, karena angka historinya diukur dulu.";
+  const known = trials.find((m) => m.strong !== null);
+  if (!known) return "Mulainya sendiri di candle berikutnya setelah worker jalan.";
+  return known.strong ? "BTC sedang di atas rata-rata 200 harinya, jadi tidak ada yang ditahan dan uji ini tidak membuka trade." : "Sekarang uji ini jalan, karena BTC di bawah rata-rata 200 harinya.";
 }
