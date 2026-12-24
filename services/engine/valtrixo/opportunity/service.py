@@ -8,6 +8,9 @@ What it reads belongs to the main worker, and it reads it in read-only transacti
 four tables. It sends nothing and asks Binance only for funding and for candles of coins that left the
 universe. When it stops for a while it continues where it was, up to four days back.
 
+No transaction is open while it waits for Binance, and none lasts for a whole cycle: an open one keeps
+PostgreSQL from cleaning up after every other program, the main worker included.
+
 One opportunity at a time: while one of a strategy runs on a pair, a new setup of the same strategy there is
 only counted on it (``repeats``), as the history test does. A setup that became a signal always gets a row.
 """
@@ -49,6 +52,7 @@ from valtrixo.db.models import (
 )
 from valtrixo.db.session import session_factory
 from valtrixo.decision import modes as mo
+from valtrixo.decision import paper as pp
 from valtrixo.decision import records as rec
 from valtrixo.decision import rules as dr
 from valtrixo.decision import trend as tr
@@ -57,7 +61,7 @@ from valtrixo.decision.service import RECORD_MAX_AGE, DecisionService, _Market, 
 from valtrixo.forecast.history import BTC
 from valtrixo.market.binance_futures import Premium
 from valtrixo.opportunity import detect, follow, gates, regime
-from valtrixo.opportunity.source import BinanceSource, SourceError, merge
+from valtrixo.opportunity.source import BinanceSource, SourceError, check_candles, merge
 from valtrixo.paper.live import CANDLES, SignalEngine, _Run
 from valtrixo.risk.sizing import PortfolioState
 from valtrixo.signals.bars import Bars
@@ -76,8 +80,11 @@ CATCH_UP_MS = 4 * DAY_MS
 HOLD_MS = 6 * HOUR_MS  # a close whose candles are not complete yet is waited for this long
 FETCH_AFTER_MS = 6 * HOUR_MS  # candles missing longer than this are asked from Binance
 REGIME_DAYS = 1500
-LOCK = 5_019_001  # advisory lock: one tracker at a time
+GIVE_UP_AFTER = 14 * 24  # hourly cycles without the data an opportunity needs; then it ends without a result
 WORKER = "worker"  # key of the state row of the process itself
+NO_DATA = "no_data"  # exit reason of an opportunity whose end could not be found out
+RESTS = "binance_rests_until"  # in its details: Binance asked to be left alone
+WAITING = "waiting_for_data"  # in its details: which opportunities, and for how many cycles
 FACTS = (
     *rec.NEEDED,
     "structure_stop",
@@ -141,6 +148,8 @@ class _Cycle:
     coins: dict[tuple[str, int], set[str]] = field(default_factory=dict)
     ends: dict[int, int] = field(default_factory=dict)  # by id() of a row that waits for its funding
     counts: dict[str, int] = field(default_factory=dict)
+    waited: dict[str, int] = field(default_factory=dict)  # cycles, by opportunity, before this one
+    waits: dict[str, int] = field(default_factory=dict)  # and with it
 
     def add(self, name: str, n: int = 1) -> None:
         self.counts[name] = self.counts.get(name, 0) + n
@@ -177,6 +186,7 @@ class OpportunityTracker:
         self.engine = DecisionService(settings, borrowed)
         self.modes = ModesPaper(settings, borrowed)
         self.holes: set[tuple[str, str, str, int]] = set()  # candles that Binance does not have either
+        self.silent: dict[tuple[str, str], tuple[int, int]] = {}  # last candle of a pair, and when it was so
 
     # ------------------------------------------------------------------------------------- transactions
     @asynccontextmanager
@@ -240,12 +250,7 @@ class OpportunityTracker:
         until = await self.due()
         if until is None:
             return None
-        async with self.db.connect() as held, held.begin():  # one tracker at a time, for the whole cycle
-            got = (await held.execute(text("SELECT pg_try_advisory_xact_lock(:k)"), {"k": LOCK})).scalar_one()
-            if not got:
-                log.warning("opportunity.locked")
-                return None
-            return await self.cycle(until)
+        return await self.cycle(until)
 
     async def cycle(self, until: int) -> dict[str, Any]:
         began = time.monotonic()
@@ -253,26 +258,48 @@ class OpportunityTracker:
         self.modes._days_of.clear()
         await self._record_regimes(until)
         c = await self._load(until)
+        last = c.details.get(WORKER, {})
+        self.source.rest_until(int(last.get(RESTS, 0)))
+        c.waited = dict(last.get(WAITING, {}))
         failed: dict[str, str] = {}
-        for market in c.markets:
-            pairs = c.symbols[market] | {s for m, s in c.rows if m == market}
-            for symbol in sorted(pairs):
-                try:
-                    await self._pair(c, market, symbol)
-                except Exception as exc:  # the others go on; this one is tried again in the next cycle
-                    failed[f"{market}:{symbol}"] = f"{type(exc).__name__}: {exc}"[:200]
-                    log.exception("opportunity.pair_failed", extra=ctx(market=market, symbol=symbol))
+        for market, symbol in self._order(c):
+            try:
+                await self._pair(c, market, symbol)
+            except Exception as exc:  # the others go on; this one is tried again in the next cycle
+                failed[f"{market}:{symbol}"] = f"{type(exc).__name__}: {exc}"[:200]
+                log.exception("opportunity.pair_failed", extra=ctx(market=market, symbol=symbol))
         summary = {
             "until": until,
             "pairs": sum(len(x) for x in c.symbols.values()),
             **c.counts,
             "failed": failed,
             "seconds": round(time.monotonic() - began, 1),
+            WAITING: c.waits,
         }
+        if self.source.paused_until > self.clock():
+            summary[RESTS] = self.source.paused_until
         async with self.writing() as session:
             await orepo.save_state(session, WORKER, ms_to_datetime(until), summary)
-        log.info("opportunity.cycle", extra=ctx(**{k: v for k, v in summary.items() if k != "failed"}))
+        log.info(
+            "opportunity.cycle",
+            extra=ctx(**{k: v for k, v in summary.items() if k not in ("failed", WAITING)}),
+        )
         return summary
+
+    @staticmethod
+    def _order(c: _Cycle) -> list[tuple[str, str]]:
+        """Every pair to look at. What has waited longest for Binance asks first, or the last ones of the
+        alphabet would never get an answer when there is more to ask than a cycle may."""
+        waited: dict[tuple[str, str], int] = {}
+        for name, n in c.waited.items():
+            market, symbol, _ = name.split(":", 2)
+            waited[market, symbol] = max(n, waited.get((market, symbol), 0))
+        pairs = [
+            (m, s)
+            for m in c.markets
+            for s in sorted(c.symbols[m] | {s for market, s in c.rows if market == m})
+        ]
+        return sorted(pairs, key=lambda p: -waited.get(p, 0))
 
     # ------------------------------------------------------------------------------------------ loading
     @staticmethod
@@ -444,6 +471,7 @@ class OpportunityTracker:
         running = [r for r in rows if _runs(r)]
         details = dict(c.details.get(key, {}))
         cursor = c.cursors.get(key)
+        before = ms_to_datetime(cursor) if cursor is not None else None
         scanned = symbol in c.symbols[market]
         if not scanned and not running:
             return
@@ -463,8 +491,9 @@ class OpportunityTracker:
             plans = [_ms(r.signal_at) for r in running if r.kind == "plan"]
             m15 = frames[Timeframe.M15]
             if plans and (not len(m15) or min(plans) < int(m15.open_time[0])):
-                size = (c.until - min(plans)) // M15 + 1
-                more = await self._bars(session, market, symbol, Timeframe.M15, size, min(plans), c.until)
+                start = min(plans) - HOUR_MS  # with some that are known, to begin a question to Binance with
+                size = (c.until - start) // M15 + 1
+                more = await self._bars(session, market, symbol, Timeframe.M15, size, start, c.until)
                 m15 = merge(more, m15)
             d1 = frames[Timeframe.D1]
             daily = [_ms(r.signal_at) for r in running if r.kind != "plan"]
@@ -482,6 +511,10 @@ class OpportunityTracker:
         if cursor is not None:
             cursor = await self._look(c, market, symbol, frames, candles, rows, new, cursor, details)
         async with self.writing() as session:
+            if not await orepo.untouched(session, key, before, [r.id for r in running]):
+                log.warning("opportunity.taken", extra=ctx(market=market, symbol=symbol))
+                c.add("taken")  # by a second tracker that was faster: what it wrote counts
+                return
             session.add_all([*rows, *new])
             await session.flush()
             told = {id(r): r for r in (*running, *new)} | candles.linked
@@ -502,36 +535,68 @@ class OpportunityTracker:
         daily: list[int],
     ) -> None:
         """Fill what the database lacks of the candles that running opportunities need."""
+        starts, anchor = plans, None
         if daily:
             day = c.until // DAY_MS * DAY_MS
             x.d1, x.d1_to = await self._fill(c, market, symbol, x.d1, min(daily), day)
             newest = int(x.d1.open_time[-1]) + DAY_MS if len(x.d1) else min(daily)
-            plans = [*plans, min(newest, c.until)]
-        x.m15, x.m15_to = await self._fill(c, market, symbol, x.m15, min(plans), c.until)
+            starts = [*plans, min(newest, c.until)]
+            if len(x.d1):  # a day ends at the close of its last quarter hour
+                anchor = (newest - M15, float(x.d1.close[-1]))
+        x.m15, x.m15_to = await self._fill(c, market, symbol, x.m15, min(starts), c.until, anchor)
+
+    def missing(self, market: str, symbol: str, b: Bars, start: int, end: int) -> list[int]:
+        """Candles of [start, end) that ``b`` lacks, without those that never existed."""
+        want = np.arange(start, end, b.timeframe.milliseconds, dtype=np.int64)
+        lost = want[~np.isin(want, b.open_time)].tolist()
+        return [t for t in lost if (market, symbol, b.timeframe.value, t) not in self.holes]
 
     async def _fill(
-        self, c: _Cycle, market: str, symbol: str, b: Bars, start: int, end: int
+        self,
+        c: _Cycle,
+        market: str,
+        symbol: str,
+        b: Bars,
+        start: int,
+        end: int,
+        anchor: tuple[int, float] | None = None,
     ) -> tuple[Bars, int]:
         """``b`` with the candles it lacks in [start, end), and how far it is complete now."""
-        tf = b.timeframe
-        want = np.arange(start, end, tf.milliseconds, dtype=np.int64)
-        lost = [
-            t
-            for t in want[~np.isin(want, b.open_time)].tolist()
-            if (market, symbol, tf.value, t) not in self.holes
-        ]
+        lost = self.missing(market, symbol, b, start, end)
         if not lost:
             return b, end
         away = symbol not in c.symbols[market]
-        if not away and c.now - (lost[0] + tf.milliseconds) < FETCH_AFTER_MS:
+        if not away and c.now - (lost[0] + b.timeframe.milliseconds) < FETCH_AFTER_MS:
             return b, lost[0]  # the main worker fills short gaps by itself
         try:
-            got = await self.source.candles(market, symbol, tf, lost[0], lost[-1] + tf.milliseconds)
-        except SourceError:
+            return await self.fetch(market, symbol, b, lost, end, anchor), end
+        except SourceError as exc:
+            log.info("opportunity.no_candles", extra=ctx(market=market, symbol=symbol, why=str(exc)[:160]))
             return b, lost[0]
-        there = set(got.open_time.tolist())
-        self.holes |= {(market, symbol, tf.value, t) for t in lost if t not in there}
-        return merge(b, got), end
+
+    async def fetch(
+        self,
+        market: str,
+        symbol: str,
+        b: Bars,
+        lost: list[int],
+        end: int,
+        anchor: tuple[int, float] | None = None,
+    ) -> Bars:
+        """``b`` with the candles ``lost`` from Binance. Asked from the last candle that is known, so that an
+        empty or shortened answer is noticed (``source.check_candles``) instead of taken for a coin that did
+        not trade. Only what lies before a later candle of the same answer is remembered as never traded."""
+        tf = b.timeframe
+        i = int(np.searchsorted(b.open_time, lost[0])) - 1
+        if i >= 0 and (anchor is None or not b.open_time[i] < anchor[0] < lost[0]):
+            anchor = int(b.open_time[i]), float(b.close[i])  # the nearest one before
+        if anchor is None:
+            raise SourceError("no candle is known to begin with")
+        got = await self.source.candles(market, symbol, tf, anchor[0], end)
+        check_candles(got, b.open_time[(b.open_time >= anchor[0]) & (b.open_time < end)], anchor)
+        there, last = set(got.open_time.tolist()), int(got.open_time[-1])
+        self.holes |= {(market, symbol, tf.value, t) for t in lost if t not in there and t < last}
+        return merge(b, got)
 
     # ---------------------------------------------------------------------------------------- following
     async def _advance(self, c: _Cycle, r: Opportunity, x: _Candles) -> None:
@@ -540,10 +605,18 @@ class OpportunityTracker:
         complete = x.m15_to >= c.until and (r.kind == "plan" or x.d1_to >= c.until // DAY_MS * DAY_MS)
 
         def ended(p: follow.Path) -> follow.Path:
-            """No candles for days, and Binance has none either: the coin has stopped trading."""
+            """No candles for days, and Binance has none either: the coin has stopped trading. Two cycles in
+            a row have to say so, because it cannot be taken back."""
             if not complete or not len(x.m15):
                 return p
             last = int(x.m15.open_time[-1]) + M15
+            if c.until - last < pp.GONE_MS:
+                return p
+            seen, first = self.silent.setdefault((r.market, r.symbol), (last, c.until))
+            if seen != last:
+                self.silent[r.market, r.symbol] = last, c.until
+            if seen != last or first == c.until:
+                return p
             return follow.stopped_trading(p, float(x.m15.close[-1]), last, c.until)
 
         path = ended(self._path(c, r, x, costs, side, signal))
@@ -551,19 +624,36 @@ class OpportunityTracker:
             assert path.entry_ms is not None and path.end_ms is not None
             try:
                 paid = await self.source.funding(r.symbol, path.entry_ms, path.end_ms)
-            except SourceError:
-                r.waits_for = "funding"
+            except SourceError as exc:
+                log.info("opportunity.no_funding", extra=ctx(symbol=r.symbol, why=str(exc)[:160]))
                 c.ends[id(r)] = path.end_ms
-                c.add("waiting")
+                self._wait(c, r, x, "funding", path.end_ms)
                 return  # still open here: its result is not known yet
             path = ended(self._path(c, r, x, costs, side, signal, paid))
-        r.waits_for = None if complete or path.over else "candles"
-        if r.waits_for:
-            c.add("waiting")
+            x.settled[id(r)] = len(paid.time)
+        r.waits_for = None
         self._write(r, path, min(x.m15_to, c.until))
         x.paths[id(r)] = path
         if path.over:
             c.add(path.state)
+        elif not complete:
+            self._wait(c, r, x, "candles", x.m15_to if r.kind == "plan" else min(x.m15_to, x.d1_to))
+
+    def _wait(self, c: _Cycle, r: Opportunity, x: _Candles, what: str, known_to: int) -> None:
+        """It waits for candles or funding, for two weeks of cycles at most. Then it ends without a result,
+        because any result would be made up."""
+        name = f"{r.market}:{r.symbol}:{r.side}:{r.strategy}:{_ms(r.signal_at)}"
+        n = c.waited.get(name, 0) + 1
+        if n <= GIVE_UP_AFTER:
+            r.waits_for, c.waits[name] = what, n
+            c.add("waiting")
+            return
+        path = follow.Path(end_ms=known_to, reason=NO_DATA, state="missed", stop=r.stop)
+        path.steps.append(follow.Step("missed", known_to, None))
+        r.waits_for = None
+        self._write(r, path, known_to)
+        x.paths[id(r)] = path
+        c.add(NO_DATA)
 
     def _path(
         self,
@@ -740,10 +830,7 @@ class OpportunityTracker:
         """How far the candles after a new opportunity are complete. What is missing is filled next time."""
 
         def to(b: Bars, start: int, end: int) -> int:
-            want = np.arange(start, end, b.timeframe.milliseconds, dtype=np.int64)
-            lost = want[~np.isin(want, b.open_time)].tolist()
-            tf = b.timeframe.value
-            return next((t for t in lost if (r.market, r.symbol, tf, t) not in self.holes), end)
+            return next(iter(self.missing(r.market, r.symbol, b, start, end)), end)
 
         start = _ms(r.signal_at)
         if r.kind != "plan":
@@ -912,6 +999,7 @@ class _Candles:
     d1_to: int = 2**62
     paths: dict[int, follow.Path] = field(default_factory=dict)
     linked: dict[int, Opportunity] = field(default_factory=dict)  # became a signal after it was written
+    settled: dict[int, int] = field(default_factory=dict)  # how many settlements its funding consists of
 
     def events_of(self, r: Opportunity, now: datetime) -> list[dict[str, Any]]:
         first = {
@@ -922,6 +1010,9 @@ class _Candles:
             "details": {"verdict": r.verdict, "refs": r.refs},
         }
         path = self.paths.get(id(r))
+        end = {"reason": r.exit_reason, "result": r.result, "result_r": r.result_r}
+        if id(r) in self.settled:
+            end["settlements"] = self.settled[id(r)]
         linked = first | {"stage": "linked", "occurred_at": now, "price": None}
         return ([linked] if id(r) in self.linked else [first]) + [
             {
@@ -929,9 +1020,7 @@ class _Candles:
                 "stage": s.stage,
                 "occurred_at": ms_to_datetime(s.at_ms),
                 "price": s.price,
-                "details": {"reason": r.exit_reason, "result": r.result, "result_r": r.result_r}
-                if s.stage in ("closed", "missed")
-                else {},
+                "details": end if s.stage in ("closed", "missed") else {},
             }
             for s in (path.steps if path else [])
         ]

@@ -152,6 +152,16 @@ async def states(session: AsyncSession) -> dict[str, OpportunityState]:
     return {s.key: s for s in (await session.execute(select(OpportunityState))).scalars()}
 
 
+async def untouched(session: AsyncSession, key: str, at: datetime | None, running: Collection[int]) -> bool:
+    """Whether a pair is still as it was read: looked at up to ``at``, and these opportunities not ended. Both
+    are kept from changing until this transaction ends."""
+    q = select(OpportunityState.at).where(OpportunityState.key == key).with_for_update()
+    if (await session.execute(q)).scalar_one_or_none() != at:
+        return False
+    rows = select(Opportunity.id).where(Opportunity.id.in_(running), Opportunity.state.in_(RUNNING))
+    return len((await session.execute(rows.with_for_update())).scalars().all()) == len(running)
+
+
 async def save_state(session: AsyncSession, key: str, at: datetime | None, details: dict[str, Any]) -> None:
     stmt = pg_insert(OpportunityState).values(key=key, at=at, details=details)
     await session.execute(

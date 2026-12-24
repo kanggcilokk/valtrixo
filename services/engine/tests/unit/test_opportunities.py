@@ -3,11 +3,15 @@ The results have to be those of the history test and of PAPER, or comparing them
 
 from __future__ import annotations
 
+import asyncio
+import dataclasses
 import math
 import re
+import time
 from pathlib import Path
 from typing import Any
 
+import httpx
 import numpy as np
 import pytest
 
@@ -24,7 +28,7 @@ from valtrixo.decision import trend as tr
 from valtrixo.decision.paper_service import ModesPaper
 from valtrixo.forecast.features import Funding
 from valtrixo.opportunity import detect, follow, gates, regime
-from valtrixo.opportunity.source import merge
+from valtrixo.opportunity.source import BinanceSource, SourceError, check_candles, merge, settlements_due
 from valtrixo.signals.bars import Bars, aggregate
 from valtrixo.signals.strategies import REQUIRED_TFS, any_strategy
 
@@ -604,6 +608,183 @@ def test_a_position_costs_the_same_as_live_sizing_says() -> None:
     entry = entry_price(100.0, SPOT, 1)
     assert follow.loss_at_stop(entry, 95.0, SPOT) == pytest.approx(entry - 95 + 0.0016 * (entry + 95))
     assert math.isclose(SPOT.fee + SPOT.market_cost, 0.0016)
+
+
+# --------------------------------------------------------------------------------------------- Binance
+class Binance:
+    """Answers every request with ``answer``, on a clock that stands still unless it is moved."""
+
+    def __init__(self, answer: Any, **more: Any) -> None:
+        self.answer, self.now, self.asked = answer, T0 + 5 * HOUR_MS, 0
+        settings = Settings(_env_file=None, BINANCE_REQUEST_TIMEOUT_SECONDS=1)
+        self.source = BinanceSource(
+            settings, clock=lambda: self.now, transport=httpx.MockTransport(self._handle), **more
+        )
+
+    def _handle(self, request: httpx.Request) -> httpx.Response:
+        self.asked += 1
+        got = self.answer(request) if callable(self.answer) else self.answer
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+    async def ask(self, market: str) -> Any:
+        if market == "funding":
+            return await self.source.funding("XUSDT", T0, T0 + HOUR_MS)
+        return await self.source.candles(market, "XUSDT", Timeframe.M15, T0, T0 + HOUR_MS)
+
+
+HOUR, DAY = 3600, 86400
+
+
+@pytest.mark.parametrize("market", ["spot", "futures", "funding"])
+@pytest.mark.parametrize(
+    ("status", "asked_for", "pause_s"),
+    [
+        (418, 3 * DAY, 3 * DAY),  # a ban: as long as Binance says
+        (429, 20, HOUR),  # a rate limit: an hour at least, it is the address of the main worker
+        (429, 2 * HOUR, 2 * HOUR),
+        (418, None, HOUR),
+        (418, 10**12, 7 * DAY),  # nonsense does not stop it for good
+        (451, None, HOUR),
+        (403, None, 600),
+        (503, None, 600),
+    ],
+)
+async def test_binance_is_left_alone_for_as_long_as_it_asks(
+    market: str, status: int, asked_for: int | None, pause_s: int
+) -> None:
+    headers = {} if asked_for is None else {"retry-after": str(asked_for)}
+    b = Binance(httpx.Response(status, json={"code": -1003, "msg": "no"}, headers=headers))
+    with pytest.raises(SourceError):
+        await b.ask(market)
+    pause = b.source.paused_until - b.now
+    assert pause_s * 1000 <= pause <= pause_s * 1000 + 61_000
+    b.source.begin()  # the next cycles
+    for later in (0, pause - 1000):
+        b.now += later
+        for m in ("spot", "futures", "funding"):  # nothing at all is asked, on either market
+            with pytest.raises(SourceError):
+                await asyncio.wait_for(b.ask(m), 1)
+        b.now -= later
+    assert b.asked == 1
+    if asked_for == 10**12:
+        return  # the Spot client itself believes it, so only a restart helps there
+    b.now += pause
+    b.answer = httpx.Response(200, json=[])
+    assert len(await asyncio.wait_for(b.ask("spot"), 1)) == 0 and b.asked == 2
+
+
+async def test_no_request_takes_longer_than_it_may(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Whatever it is that keeps a request: here the limiter, which sleeps until a ban is over."""
+    monkeypatch.setattr("valtrixo.opportunity.source.REQUEST_S", 0.05)
+    b = Binance(httpx.Response(200, json=[]))
+    b.source.spot.limiter.block_for(259_200)
+    began = time.monotonic()
+    with pytest.raises(SourceError, match="no answer in time"):
+        await b.ask("spot")
+    assert time.monotonic() - began < 2 and b.asked == 0 and b.source.paused_until > b.now
+
+
+@pytest.mark.parametrize("market", ["spot", "futures", "funding"])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(200, text="<html>maintenance</html>"),
+        httpx.Response(200, json={"msg": "ok"}),
+        httpx.Response(200, json=None),
+        httpx.Response(200, json=[["x"]]),
+        httpx.Response(200, json=[1, 2]),
+        httpx.Response(418, headers={"retry-after": "Wed, 21 Oct 2026 07:28:00 GMT"}),
+        httpx.ReadTimeout("slow"),
+        httpx.RemoteProtocolError("gone"),
+    ],
+)
+async def test_an_odd_answer_is_no_answer(market: str, answer: Any) -> None:
+    b = Binance(answer)
+    with pytest.raises(SourceError):
+        await b.ask(market)
+    assert b.source.paused_until >= b.now + 10 * 60_000
+
+
+async def test_a_pair_that_binance_does_not_know_keeps_the_others_going() -> None:
+    b = Binance(httpx.Response(400, json={"code": -1121, "msg": "Invalid symbol."}))
+    for market in ("spot", "futures", "funding"):
+        with pytest.raises(SourceError, match="400"):
+            await b.ask(market)
+    assert b.asked == 3 and b.source.paused_until == 0
+
+
+async def test_a_cycle_asks_only_so_much() -> None:
+    b = Binance(httpx.Response(200, json=[]), per_cycle=2)
+    for _ in range(2):
+        await b.ask("spot")
+    with pytest.raises(SourceError, match="used up"):
+        await b.ask("spot")
+    b.source.begin()
+    await b.ask("spot")
+    b.source.seconds_left = 0
+    with pytest.raises(SourceError, match="used up"):
+        await b.ask("spot")
+    assert b.asked == 3
+
+
+def test_only_an_answer_that_holds_what_is_known_is_believed() -> None:
+    b = frames_from_15m(trending_15m(400, seed=3))[Timeframe.M15]
+    anchor, known = (int(b.open_time[100]), float(b.close[100])), b.open_time[100:110]
+    check_candles(cut(b, 100, 300), known, anchor)
+    check_candles(cut(b, 100, 110), known, anchor)  # nothing new: the coin may not trade any more
+    bad = [cut(b, 100, 100), cut(b, 101, 300), cut(b, 99, 300), cut(b, 100, 109), cut(b, 110, 300)]
+    high, low, close = b.high.copy(), b.low.copy(), b.close.copy()
+    high[150], low[151], close[100] = b.low[150] * 0.9, 0.0, b.close[100] * 1.0001
+    for o in ({"high": high}, {"low": low}, {"close": close}):
+        bad.append(cut(dataclasses.replace(b, **o), 100, 300))
+    nan = b.close.copy()
+    nan[200] = np.nan
+    bad.append(cut(dataclasses.replace(b, close=nan), 100, 300))
+    for got in bad:
+        with pytest.raises(SourceError):
+            check_candles(got, known, anchor)
+
+
+async def test_funding_counts_only_when_every_settlement_is_there() -> None:
+    entry, end = T0 + 9 * HOUR_MS, T0 + 34 * HOUR_MS + M15
+    every = [T0 + h * HOUR_MS + 3 for h in range(0, 40, 4)]  # a contract that settles every four hours
+
+    def said(times: list[int]) -> Any:
+        rows = [{"symbol": "XUSDT", "fundingTime": t, "fundingRate": "0.0001"} for t in times]
+        return lambda q: httpx.Response(
+            200, json=[x for x in rows if x["fundingTime"] >= int(q.url.params["startTime"])]
+        )
+
+    assert settlements_due(entry, end) == [T0 + h * HOUR_MS for h in (16, 24, 32)]
+    b = Binance(said(every))
+    b.now = T0 + 40 * HOUR_MS
+    got = await b.source.funding("XUSDT", entry, end)
+    assert got.time.tolist() == [T0 + h * HOUR_MS + 3 for h in (12, 16, 20, 24, 28, 32)] and b.asked == 1
+    short = await b.source.funding("XUSDT", T0 + 26 * HOUR_MS, T0 + 27 * HOUR_MS)
+    assert len(short.time) == 0 and b.asked == 1  # nothing was due: a real zero
+    for bad in ([], every[:7], [t for t in every if t != T0 + 16 * HOUR_MS + 3], every[4:]):
+        b = Binance(said(bad))
+        with pytest.raises(SourceError, match="lacks the funding"):
+            await b.source.funding("XUSDT", entry, end)
+    b = Binance(said([]))  # also when no settlement was due in so short a time
+    with pytest.raises(SourceError, match="lacks the funding"):
+        await b.source.funding("XUSDT", T0 + 26 * HOUR_MS, T0 + 27 * HOUR_MS)
+
+
+async def test_long_funding_histories_are_read_page_by_page() -> None:
+    every = [T0 + h * HOUR_MS for h in range(2500)]
+
+    def page(q: httpx.Request) -> httpx.Response:
+        start = int(q.url.params["startTime"])
+        rows = [{"fundingTime": t, "fundingRate": "0.0001"} for t in every if t >= start][:1000]
+        return httpx.Response(200, json=rows)
+
+    b = Binance(page)
+    b.now = T0 + 2500 * HOUR_MS
+    got = await b.source.funding("XUSDT", T0 + HOUR_MS, T0 + 2400 * HOUR_MS)
+    assert got.time.tolist() == every[2:2401] and b.asked == 3
 
 
 # --------------------------------------------------------------------------------------- apart from PAPER

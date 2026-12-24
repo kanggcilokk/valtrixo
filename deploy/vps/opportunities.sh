@@ -41,6 +41,10 @@ SELECT 'Siklus akhir: ' || coalesce((SELECT to_char(at AT TIME ZONE 'Asia/Jakart
   || coalesce(details->>'seconds', '?') || ' detik, gagal di '
   || (SELECT count(*) FROM jsonb_object_keys(coalesce(details->'failed', '{}'::jsonb))) || ' pair'
   FROM opportunity_state WHERE key = 'worker'), 'belum pernah');
+SELECT 'Binance     : tidak ditanya dulu sampai '
+  || to_char(to_timestamp((details->>'binance_rests_until')::bigint / 1000) AT TIME ZONE 'Asia/Jakarta', 'DD Mon YYYY HH24:MI')
+  || ' WIB, karena sedang menolak permintaan'
+  FROM opportunity_state WHERE key = 'worker' AND (details->>'binance_rests_until')::bigint > extract(epoch FROM now()) * 1000;
 SELECT 'Peluang     : ' || count(*) || ' (' || count(*) FILTER (WHERE verdict = 'issued') || ' jadi sinyal, '
   || count(*) FILTER (WHERE verdict = 'rejected') || ' ditolak, '
   || count(*) FILTER (WHERE state IN ('waiting','open')) || ' masih jalan)' FROM opportunities;

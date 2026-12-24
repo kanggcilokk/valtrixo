@@ -5,9 +5,13 @@ from __future__ import annotations
 
 import asyncio
 import itertools
-from collections.abc import AsyncIterator
+import re
+import time
+from collections.abc import AsyncIterator, Callable
+from datetime import timedelta
 from typing import Any
 
+import asyncpg
 import httpx
 import numpy as np
 import pytest
@@ -46,12 +50,10 @@ from valtrixo.db.session import create_engine
 from valtrixo.decision import modes as mo
 from valtrixo.decision import records as rec
 from valtrixo.decision import rules as dr
-from valtrixo.market.binance_rest import BinanceRestClient
-from valtrixo.market.rate_limit import WeightLimiter
-from valtrixo.opportunity import detect, service
+from valtrixo.opportunity import detect, follow, service
 from valtrixo.opportunity.service import OpportunityTracker
 from valtrixo.opportunity.source import BinanceSource
-from valtrixo.opportunity.verify import report, verify
+from valtrixo.opportunity.verify import exit_code, report, verify
 from valtrixo.opportunity.worker import run
 from valtrixo.paper.live import SignalEngine
 from valtrixo.signals.bars import Bars, aggregate
@@ -95,7 +97,8 @@ class World:
                 noise=0.006,
                 period=1500 + 400 * i,
             )
-            m15 = Bars(m15.timeframe, m15.open_time, m15.open, m15.high, m15.low, m15.close, m15.volume * 1e4)
+            prices = (np.round(x, 6) for x in (m15.open, m15.high, m15.low, m15.close))  # as Binance has them
+            m15 = Bars(m15.timeframe, m15.open_time, *prices, np.round(m15.volume * 1e4, 3))
             self.bars[symbol] = {tf: m15 if tf is Timeframe.M15 else aggregate(m15, tf) for tf in KEEP}
         self.stored: dict[tuple[str, Timeframe], int] = {}
         self.telegram, self.futures = FakeTelegram(), FakeFutures()
@@ -118,27 +121,46 @@ class World:
             clock=lambda: self.now,
         )
         self.spot_requests: list[httpx.Request] = []
+        self.asked: list[tuple[str, str]] = []  # what the tracker asked Binance: which path, and which pair
+        self.trouble: Callable[[httpx.Request], httpx.Response | None] | None = None
+        self.gate: asyncio.Event | None = None  # while it is there and not set, Binance does not answer
         self.db = create_engine(self.settings)
         self.tracker = self.new_tracker()
 
     def new_tracker(self) -> OpportunityTracker:
-        spot = BinanceRestClient(
-            "http://spot", WeightLimiter(1000), max_retries=0, transport=httpx.MockTransport(self._spot)
-        )
-        futures = self.futures.client()
-        source = BinanceSource(self.settings, spot=spot, futures=futures, clock=lambda: self.now)
+        transport = httpx.MockTransport(self._binance)
+        source = BinanceSource(self.settings, clock=lambda: self.now, transport=transport)
         return OpportunityTracker(self.settings, self.db, source=source, clock=lambda: self.now)
+
+    async def _binance(self, request: httpx.Request) -> httpx.Response:
+        """Binance as the tracker sees it, on both markets."""
+        self.asked.append((request.url.path, request.url.params["symbol"]))
+        if self.gate is not None:
+            await self.gate.wait()
+        bad = self.trouble(request) if self.trouble else None
+        if bad is not None:
+            return bad
+        if request.url.path.startswith("/api/"):
+            return self._spot(request)
+        if request.url.path == "/fapi/v1/klines":
+            return self._klines(request)
+        return self.futures.handler(request)
 
     def _spot(self, request: httpx.Request) -> httpx.Response:
         self.spot_requests.append(request)
+        return self._klines(request)
+
+    def _klines(self, request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=self.answer(request))
+
+    def answer(self, request: httpx.Request) -> list[list[Any]]:
         q = request.url.params
         b = self.bars[q["symbol"]][Timeframe(q["interval"])]
         a, z = np.searchsorted(b.open_time, [int(q["startTime"]), int(q["endTime"]) + 1])
-        rows = [
+        return [
             [int(b.open_time[i]), *(str(x[i]) for x in (b.open, b.high, b.low, b.close, b.volume))]
             for i in range(a, min(z, a + 1000))
         ]
-        return httpx.Response(200, json=rows)
 
     async def feed(self, until: int, only: tuple[str, ...] = COINS) -> None:
         """Candles that have closed by ``until``, on both markets."""
@@ -216,6 +238,43 @@ class World:
                 )
             )
 
+    async def leaves(self, symbol: str) -> None:
+        """A coin leaves the universe of both markets: the main worker stores no candles of it any more."""
+        async with self.sessions() as s, s.begin():
+            out = {"in_universe": False, "universe_rank": None}
+            await s.execute(update(Asset).where(Asset.symbol == symbol).values(**out))
+            await s.execute(update(FuturesSymbol).where(FuturesSymbol.symbol == symbol).values(**out))
+
+    async def goes_on(
+        self, hours: int, without: str | tuple[str, ...], *, find: bool = False
+    ) -> dict[str, Any]:
+        """One cycle ``hours`` later, with new candles of the other coins only."""
+        self.now += hours * HOUR_MS
+        await self.feed(self.now // HOUR_MS * HOUR_MS, tuple(x for x in COINS if x not in without))
+        with pytest.MonkeyPatch.context() as m:
+            if not find:
+                m.setattr(detect, "plan_setups", lambda *_a: [])  # only what runs goes on
+            got = await self.tracker.tick()
+        assert got is not None and got["failed"] == {}, got
+        return got
+
+    def truth(self, r: Opportunity) -> follow.Path:
+        """How a short-term opportunity really goes, on every candle there is by now."""
+        b = self.bars[r.symbol][Timeframe.M15].until(self.tracker.target() - 1)
+        costs, side = follow.costs_from(r.costs), 1 if r.side == "long" else -1
+        return follow.follow_plan(
+            b, r.strategy, side, ms(r.signal_at), r.price, r.atr, r.structure_stop, costs
+        )
+
+    async def forget(self) -> None:
+        """Everything the tracker wrote, except how the market was."""
+        async with self.sessions() as s, s.begin():
+            await s.execute(text("ALTER TABLE opportunity_events DISABLE TRIGGER USER"))
+            await s.execute(text("DELETE FROM opportunity_events"))
+            await s.execute(text("ALTER TABLE opportunity_events ENABLE TRIGGER USER"))
+            await s.execute(text("DELETE FROM opportunities"))
+            await s.execute(update(OpportunityState).values(at=ms_to_datetime(self.start)))
+
     async def everything_else(self) -> dict[str, str]:
         """A fingerprint of every table that existed before the tracker."""
         async with self.sessions() as s:
@@ -258,6 +317,32 @@ async def world(sessions: async_sessionmaker[AsyncSession], migrated_db: str) ->
 
 def ms(at: Any) -> int:
     return int(at.timestamp() * 1000)
+
+
+def facts(rows: list[Opportunity]) -> list[tuple[Any, ...]]:
+    # what depended on the moment itself (spread, forecast, portfolio) may differ, so reasons are left out
+    return [
+        (
+            r.market,
+            r.symbol,
+            r.side,
+            r.strategy,
+            r.signal_at,
+            r.complete,
+            r.verdict,
+            r.price,
+            r.atr,
+            r.state,
+            r.entry_at,
+            r.ended_at,
+            r.exit_reason,
+            r.result,
+            r.result_r,
+            r.repeats,
+            r.last_seen_at,
+        )
+        for r in rows
+    ]
 
 
 # ----------------------------------------------------------------------------------------- the whole way
@@ -373,40 +458,10 @@ async def test_an_issued_long_term_buy_ends_as_its_paper_trade(world: World) -> 
 async def test_one_cycle_after_a_day_away_finds_the_same(world: World) -> None:
     """Hour by hour, or one cycle after the tracker was off for a day: the same opportunities and results."""
 
-    def facts(rows: list[Opportunity]) -> list[tuple[Any, ...]]:
-        # what depended on the moment itself (spread, forecast, portfolio) may differ, so reasons are left out
-        return [
-            (
-                r.market,
-                r.symbol,
-                r.side,
-                r.strategy,
-                r.signal_at,
-                r.complete,
-                r.verdict,
-                r.price,
-                r.atr,
-                r.state,
-                r.entry_at,
-                r.ended_at,
-                r.exit_reason,
-                r.result,
-                r.result_r,
-                r.repeats,
-                r.last_seen_at,
-            )
-            for r in rows
-        ]
-
     await world.begin()
     await world.hours(26)
     by_hour = facts(await world.opportunities())
-    async with world.sessions() as s, s.begin():
-        await s.execute(text("ALTER TABLE opportunity_events DISABLE TRIGGER USER"))
-        await s.execute(text("DELETE FROM opportunity_events"))
-        await s.execute(text("ALTER TABLE opportunity_events ENABLE TRIGGER USER"))
-        await s.execute(text("DELETE FROM opportunities"))
-        await s.execute(update(OpportunityState).values(at=ms_to_datetime(world.start)))
+    await world.forget()
     got = await world.new_tracker().tick()
     assert got is not None and got["failed"] == {} and got.get("skipped") is None
     rows = await world.opportunities()
@@ -473,11 +528,38 @@ async def test_reading_cannot_write(world: World) -> None:
             await s.execute(text("UPDATE assets SET universe_rank = 9"))
 
 
-async def test_two_trackers_do_not_work_at_once(world: World) -> None:
-    async with world.db.connect() as c, c.begin():
-        await c.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": service.LOCK})
-        assert await world.begin() is None
-    assert await world.begin() is not None
+async def test_two_trackers_at_once_write_everything_once(world: World) -> None:
+    await world.begin()
+    other, taken = world.new_tracker(), 0
+    for _ in range(20):
+        await world.hours(1, engine=False, track=False)
+        both = await asyncio.gather(world.tracker.tick(), other.tick())
+        assert all(x is None or x["failed"] == {} for x in both), both
+        taken += sum(x.get("taken", 0) for x in both if x)
+    await world.leaves("SOLUSDT")  # what still runs there has no state of its own that moves
+    for _ in range(4):
+        await world.goes_on(6, "SOLUSDT")
+        await other.cycle(other.target())
+    twice = facts(await world.opportunities())
+    events = [(e.opportunity_id, e.stage) for e in await world.rows(OpportunityEvent)]
+    assert taken > 20 and len(events) == len(set(events))
+
+    now = world.now  # and the same time with one tracker
+    await world.forget()
+    world.now = world.start + 20 * HOUR_MS + 26 * MINUTE_MS
+    async with world.sessions() as s, s.begin():
+        await s.execute(update(Asset).values(in_universe=True))
+        await s.execute(update(Asset).where(Asset.symbol == "SOLUSDT").values(universe_rank=3))
+        await s.execute(update(FuturesSymbol).values(in_universe=True))
+        await s.execute(
+            update(FuturesSymbol).where(FuturesSymbol.symbol == "SOLUSDT").values(universe_rank=3)
+        )
+    world.tracker = world.new_tracker()
+    assert await world.tracker.tick() is not None
+    await world.leaves("SOLUSDT")
+    for _ in range(4):
+        await world.goes_on(6, "SOLUSDT")
+    assert world.now == now and facts(await world.opportunities()) == twice and len(twice) > 5
 
 
 async def test_the_switch(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -604,7 +686,8 @@ async def test_a_coin_that_leaves_the_universe_is_followed_with_candles_from_bin
             assert got is not None and got["failed"] == {}
     done = {r.id: r for r in await world.opportunities()}
     for r in running:
-        assert done[r.id].state in ("closed", "missed") and done[r.id].exit_reason != "gone"
+        assert done[r.id].state in ("closed", "missed")
+        assert end_of(done[r.id]) == end_of(world.truth(r))
     assert world.spot_requests and all(q.url.params["symbol"] == "SOLUSDT" for q in world.spot_requests)
     looked = {x.key: ms(x.at) for x in await world.rows(OpportunityState)}
     assert looked["spot:SOLUSDT"] <= left < looked["spot:ETHUSDT"]  # and it is no longer looked at
@@ -613,6 +696,269 @@ async def test_a_coin_that_leaves_the_universe_is_followed_with_candles_from_bin
         q += " WHERE a.symbol = 'SOLUSDT' AND c.open_time > :t"
         stored = (await s.execute(text(q), {"t": ms_to_datetime(left)})).scalar_one()
     assert stored == 0  # nothing was written to the shared candles
+
+
+def end_of(x: Opportunity | follow.Path) -> tuple[Any, ...]:
+    """What came of it, before funding."""
+    if isinstance(x, Opportunity):
+        got = None if x.result is None else x.result + (x.funding or 0.0)
+        ended, entered = ms(x.ended_at) if x.ended_at else None, ms(x.entry_at) if x.entry_at else None
+        state, reason, entry = x.state, x.exit_reason, x.entry_price
+    else:
+        got, ended, entered, entry = x.result, x.end_ms, x.entry_ms, x.entry
+        state, reason = x.state, x.reason
+    return state, reason, entered, ended, pytest.approx(entry), pytest.approx(got, abs=1e-12)
+
+
+# ------------------------------------------------------------------------------ when Binance does not answer
+def reply(rows: Any, status: int = 200, **headers: str) -> httpx.Response:
+    return httpx.Response(status, json=rows, headers=headers)
+
+
+async def test_a_long_ban_neither_holds_the_tracker_nor_the_cleaning_of_the_database(world: World) -> None:
+    """PR 37 before it was merged: after a ban of days the tracker slept until its end, in the middle of a
+    transaction, and nothing in the whole database could be cleaned up meanwhile."""
+    await world.begin()
+    await world.hours(20, engine=False)
+    await world.leaves("SOLUSDT")
+    running = [r for r in await world.opportunities() if (r.market, r.symbol) == ("spot", "SOLUSDT")]
+    running = [r for r in running if r.kind == "plan" and r.state in ("waiting", "open")]
+    assert running
+
+    # while Binance keeps it waiting it has no transaction open
+    world.asked.clear()
+    world.gate = asyncio.Event()
+    world.trouble = lambda _q: reply({"code": -1003, "msg": "banned"}, 418, **{"retry-after": "259200"})
+    cycle = asyncio.create_task(world.goes_on(1, "SOLUSDT"))
+    while not world.asked:
+        await asyncio.sleep(0.05)
+        assert not cycle.done()
+    async with world.sessions() as s, s.begin():
+        q = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+        q += " AND pid <> pg_backend_pid() AND (xact_start IS NOT NULL OR backend_xmin IS NOT NULL)"
+        assert (await s.execute(text(q))).scalar_one() == 0
+    assert await cleaned_up(world) > 100
+    asked = len(world.asked)
+    world.gate.set()
+    got = await asyncio.wait_for(cycle, 30)
+    world.gate = None
+
+    # it goes on every hour, asks nothing for three days, and a restart does not make it forget
+    banned_at = world.now
+    assert got["binance_rests_until"] >= banned_at + 3 * DAY_MS and len(world.asked) == asked
+    for i in range(12):
+        if i == 5:
+            world.tracker = world.new_tracker()
+        began = time.monotonic()
+        got = await asyncio.wait_for(world.goes_on(6, "SOLUSDT", find=i < 2), 60)
+        assert time.monotonic() - began < 30
+        assert len(world.asked) == asked and got["binance_rests_until"] > world.now
+    assert await cleaned_up(world) > 100
+    rows = {r.id: r for r in await world.opportunities()}
+    assert all(rows[r.id].waits_for == "candles" and rows[r.id].result == r.result for r in running)
+    assert max(ms(r.signal_at) for r in rows.values()) > banned_at  # the others were looked at as always
+
+    world.trouble = None
+    await world.goes_on(6, "SOLUSDT")
+    assert len(world.asked) > asked
+    await world.goes_on(24 * 5, "SOLUSDT")
+    rows = {r.id: r for r in await world.opportunities()}
+    assert all(end_of(rows[r.id]) == end_of(world.truth(r)) and rows[r.id].waits_for is None for r in running)
+
+
+async def cleaned_up(world: World) -> int:
+    """The main worker's retention, and then the dead rows that VACUUM can take away: it has to be all."""
+    async with world.sessions() as s, s.begin():
+        old = await repo.apply_retention(s, {"1d": DAYS - 13}, ms_to_datetime(world.now))
+    assert old["candles_1d"] > 0
+    said: list[str] = []
+    c = await asyncpg.connect(world.url.replace("+asyncpg", ""))
+    try:
+        c.add_log_listener(lambda _c, m: said.append(m.message))
+        await c.execute("UPDATE market_candles SET volume = volume WHERE timeframe = '1d'")
+        await c.execute("VACUUM (VERBOSE) market_candles")
+    finally:
+        await c.close()
+    got = re.search(
+        r"tuples: (\d+) removed, \d+ remain, (\d+) are dead but not yet removable", "\n".join(said)
+    )
+    assert got is not None and int(got[2]) == 0, said
+    return int(got[1])
+
+
+BAD: dict[str, Callable[[World, httpx.Request], httpx.Response]] = {
+    "nothing": lambda _w, _q: reply([]),
+    "not a pair": lambda _w, _q: reply({"code": -1121, "msg": "Invalid symbol."}, 400),
+    "only the end": lambda w, q: reply(w.answer(q)[3:]),
+    "without the start": lambda w, q: reply(w.answer(q)[1:]),
+    "another price": lambda w, q: reply(
+        [[t, *(str(float(x) * 1.1) for x in more)] for t, *more in w.answer(q)]
+    ),
+    "no prices": lambda w, q: reply([[t, "0", "0", "0", "0", "0"] for t, *_ in w.answer(q)]),
+    "half a row": lambda w, q: reply([x[:3] for x in w.answer(q)]),
+    "a page": lambda _w, _q: httpx.Response(200, text="<html>maintenance</html>"),
+    "an object": lambda _w, _q: reply({"msg": "ok"}),
+    "null": lambda _w, _q: reply(None),
+}
+
+
+async def test_an_empty_or_odd_answer_never_makes_a_result(world: World) -> None:
+    """PR 37 before it was merged: one empty answer counted as "these candles do not exist" for good, and the
+    opportunity ended at another time with another result."""
+    await world.begin()
+    await world.hours(20, engine=False)
+    await world.leaves("SOLUSDT")
+    mine = [r for r in await world.opportunities() if r.symbol == "SOLUSDT" and r.kind == "plan"]
+    running = [r for r in mine if r.state in ("waiting", "open")]
+    assert {r.market for r in running} == {"spot", "futures"}
+    for name, bad in BAD.items():
+        world.trouble = lambda q, bad=bad: bad(world, q) if "klines" in q.url.path else None  # type: ignore[misc]
+        asked = len(world.asked)
+        await world.goes_on(1, "SOLUSDT")
+        assert len(world.asked) > asked, name
+        rows = {r.id: r for r in await world.opportunities()}
+        for r in running:
+            now = rows[r.id]
+            assert (now.waits_for, now.state, now.result) == ("candles", r.state, r.result), name
+        assert world.tracker.holes == set(), name
+    world.trouble = lambda q: reply([]) if "fundingRate" in q.url.path else None
+    await world.goes_on(24 * 6, "SOLUSDT")  # the candles are there now, but no funding
+    rows = {r.id: r for r in await world.opportunities()}
+    for r in running:
+        if r.market == "spot":
+            assert end_of(rows[r.id]) == end_of(world.truth(r))
+        elif world.truth(r).state == "closed":
+            assert rows[r.id].waits_for == "funding" and rows[r.id].state in ("waiting", "open")
+    world.trouble = None
+    await world.goes_on(1, "SOLUSDT")
+    rows = {r.id: r for r in await world.opportunities()}
+    assert all(end_of(rows[r.id]) == end_of(world.truth(r)) and rows[r.id].waits_for is None for r in running)
+    assert any(rows[r.id].funding for r in running)
+    _, checks = await verify(world.tracker, days=12, sample=0)
+    assert all(c.ok and not c.unchecked for c in checks), report([], checks)
+
+
+async def test_the_check_finds_a_wrong_result_of_a_coin_that_left(world: World) -> None:
+    await world.begin()
+    await world.hours(20, engine=False)
+    await world.leaves("SOLUSDT")
+    before = {r.id for r in await world.opportunities() if r.state in ("waiting", "open")}
+    await world.goes_on(24 * 5, "SOLUSDT")
+    done = [r for r in await world.opportunities() if r.id in before and r.symbol == "SOLUSDT"]
+    done = [r for r in done if r.state == "closed" and r.kind == "plan"]
+    spot, futures = (next(r for r in done if r.market == m) for m in ("spot", "futures"))
+
+    def by_name(checks: list[Any]) -> dict[str, Any]:
+        return {" ".join(c.name.split(" ")[:3]): c for c in checks}
+
+    head, checks = await verify(world.tracker, days=12, sample=0)
+    assert exit_code(checks) == 0 and "diambil ulang dari Binance" in report(head, checks)
+    everything = [r for r in await world.opportunities() if r.kind == "plan"]
+    assert by_name(checks)["Hasil sama kalau"].looked == len(everything)
+
+    world.trouble = lambda _q: reply([])  # it says so when it cannot check, and does not call it right
+    head, checks = await verify(world.tracker, days=12, sample=0)
+    assert exit_code(checks) == 2 and "BELUM" in report(head, checks) and "BEDA" not in report(head, checks)
+    assert any(f"#{spot.id} " in x for x in by_name(checks)["Hasil sama kalau"].unchecked)
+    assert any(f"#{futures.id} " in x for x in by_name(checks)["Funding lengkap di"].unchecked)
+
+    world.trouble = None  # what an answer without some of the candles had made of it before
+    async with world.sessions() as s, s.begin():
+        later = spot.ended_at + timedelta(minutes=45)
+        q = update(Opportunity).where(Opportunity.id == spot.id)
+        await s.execute(q.values(ended_at=later, result=spot.result - 0.004))
+        await s.execute(text("ALTER TABLE opportunity_events DISABLE TRIGGER USER"))
+        e = OpportunityEvent
+        one = update(e).where(e.opportunity_id == futures.id, e.stage == "closed")
+        await s.execute(one.values(details={"settlements": 0}))
+        await s.execute(text("ALTER TABLE opportunity_events ENABLE TRIGGER USER"))
+    head, checks = await verify(world.tracker, days=12, sample=0)
+    assert exit_code(checks) == 1 and "BEDA" in report(head, checks)
+    assert any(f"#{spot.id} " in x for x in by_name(checks)["Hasil sama kalau"].wrong)
+    assert any(f"#{futures.id} " in x for x in by_name(checks)["Funding lengkap di"].wrong)
+
+
+async def test_the_check_looks_at_what_still_runs_too(world: World) -> None:
+    await world.begin()
+    await world.hours(20, engine=False)
+    rows = [r for r in await world.opportunities() if r.kind == "plan"]
+    entered = next(r for r in rows if r.state == "open")
+    _, checks = await verify(world.tracker, days=3, sample=0)
+    followed = next(c for c in checks if c.name.startswith("Hasil sama kalau"))
+    assert followed.looked == len(rows) and not followed.wrong
+    async with world.sessions() as s, s.begin():
+        q = update(Opportunity).where(Opportunity.id == entered.id)
+        await s.execute(q.values(entry_price=entered.entry_price * 1.002))
+    _, checks = await verify(world.tracker, days=3, sample=0)
+    followed = next(c for c in checks if c.name.startswith("Hasil sama kalau"))
+    assert len(followed.wrong) == 1 and f"#{entered.id} " in followed.wrong[0]
+
+
+async def test_what_has_waited_longest_asks_first(world: World) -> None:
+    """Or, with more to ask than a cycle may, the end of the alphabet would wait until it is given up."""
+    await world.begin()
+    await world.hours(20, engine=False)
+    away = ("ETHUSDT", "SOLUSDT")
+    for symbol in away:
+        await world.leaves(symbol)
+    rows = [r for r in await world.opportunities() if r.symbol in away and r.ended_at is None]
+    need = {(r.market, r.symbol) for r in rows}
+    assert len(need) > 2
+    world.asked.clear()
+    for _ in need:
+        world.tracker.source.per_cycle = 1
+        await world.goes_on(1, away)
+    asked = {("futures" if path.startswith("/fapi") else "spot", symbol) for path, symbol in world.asked}
+    assert asked == need and len(world.asked) == len(need)
+
+
+async def test_what_cannot_be_found_out_ends_without_a_result(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service, "GIVE_UP_AFTER", 3)
+    await world.begin()
+    await world.hours(20, engine=False)
+    await world.leaves("SOLUSDT")
+    running = [r.id for r in await world.opportunities() if r.symbol == "SOLUSDT" and r.ended_at is None]
+    world.trouble = lambda _q: reply({"code": -1121, "msg": "Invalid symbol."}, 400)
+    for i in range(4):
+        got = await world.goes_on(1, "SOLUSDT")
+        assert got.get("no_data", 0) == (len(running) if i == 3 else 0)
+        if i == 1:
+            world.tracker = world.new_tracker()  # the count outlives a restart
+    rows = [r for r in await world.opportunities() if r.id in running]
+    assert running and all((r.state, r.exit_reason) == ("missed", "no_data") for r in rows)
+    assert all((r.result, r.result_r, r.funding, r.entry_at, r.waits_for) == (None,) * 5 for r in rows)
+    ends = {e.opportunity_id: e for e in await world.rows(OpportunityEvent) if e.stage == "missed"}
+    assert all(ends[i].details["reason"] == "no_data" for i in running)
+    head, checks = await verify(world.tracker, days=3, sample=0)
+    assert all(c.ok for c in checks) and "berakhir tanpa hasil" in report(head, checks)
+
+
+async def test_a_coin_without_trades_has_ended_only_when_two_cycles_say_so(world: World) -> None:
+    await world.begin()
+    await world.hours(20, engine=False)
+    await world.leaves("SOLUSDT")
+    running = [r for r in await world.opportunities() if (r.symbol, r.kind) == ("SOLUSDT", "plan")]
+    running = [r for r in running if r.state in ("waiting", "open")]
+    last = world.now // HOUR_MS * HOUR_MS
+
+    def halted(q: httpx.Request) -> httpx.Response | None:
+        return reply([x for x in world.answer(q) if x[0] < last]) if "klines" in q.url.path else None
+
+    world.trouble = halted
+    await world.goes_on(24 * 4, "SOLUSDT")
+    rows = {r.id: r for r in await world.opportunities()}
+    assert not any(rows[r.id].exit_reason == "gone" for r in running)
+    await world.goes_on(1, "SOLUSDT")
+    rows = {r.id: r for r in await world.opportunities()}
+    gone = [rows[r.id] for r in running if rows[r.id].exit_reason == "gone"]
+    assert gone and all(ms(r.ended_at) == last for r in gone)
+    _, checks = await verify(world.tracker, days=12, sample=0)
+    assert exit_code(checks) == 0, report([], checks)
+    world.trouble = None  # but there were trades: the check notices
+    _, checks = await verify(world.tracker, days=12, sample=0)
+    assert exit_code(checks) == 1, report([], checks)
 
 
 async def test_candles_that_are_late_are_waited_for_and_then_given_up(world: World) -> None:

@@ -41,7 +41,7 @@ async def run(settings: Settings, stop: asyncio.Event, tracker: OpportunityTrack
         return 0
     small: dict[str, Any] = {}
     if settings.database_pooler_mode != "transaction":
-        small = {"pool_size": 2, "max_overflow": 1}
+        small = {"pool_size": 1, "max_overflow": 1}
     own = tracker or OpportunityTracker(settings, create_engine(settings, **small))
     failures = 0
     try:

@@ -85,7 +85,25 @@ The same for all of them, refused or not, or their results could not be compared
 - `result` is a share of the position, `result_r` the same in units of what a stop loses, costs included.
 
 It is worked out again from the candles in every cycle, like the PAPER trades, so a restart cannot make it drift. What has
-ended is never changed. When funding is not there yet, it stays open and says so in `waits_for`.
+ended is never changed. When candles or funding are not there yet, it stays open and says so in `waits_for`.
+
+### What it believes of Binance
+
+Candles come from the database. Binance is asked only for settled funding, which nobody stores, and for the candles of a
+coin that left the universe. An empty or shortened answer looks exactly like a coin that did not trade, and a result
+worked out from it would be wrong for good. So an answer counts only when it can be believed:
+
+- **Candles** are asked for from one that is known already. The answer has to begin with that one, at the same price, and
+  hold every other one that is known. Only a candle that is missing *between* others of such an answer counts as never
+  traded; the end of an answer never does.
+- **Funding** has to hold the settlement at the last 00, 08 or 16 UTC before the entry and every one that was held
+  through: every contract settles then.
+- A coin has **stopped trading** (`exit_reason = 'gone'`, at its last price) when two cycles in a row get a believable
+  answer without a trade for three days.
+- Anything else (empty, HTTP 400, a page instead of data, impossible prices) is no answer. The opportunity waits, and the
+  next cycle asks again.
+- After 336 cycles without an answer (two weeks) it ends as `missed` with `exit_reason = 'no_data'` and **without a
+  result**: any result would be made up. `waiting_for_data` in the `worker` row of `opportunity_state` counts them.
 
 ### The market regime
 
@@ -107,8 +125,12 @@ them yet; whether a strategy does better in one of them is what phase 3 has to f
   which have no foreign key to or from another table.
 - Its transactions are short, one pair each, with a limit on how long they may run or wait for a lock.
 - It runs behind the worker: low priority for CPU and disk, 600 MB of memory at most, first to go when memory is short.
-- It asks Binance for at most 40 things per hour, usually a handful, and for nothing for an hour after a rate limit,
-  because the worker shares the address.
+- It asks Binance for at most 40 things per cycle, usually a handful, because the worker shares the address. After a rate
+  limit or a ban it asks for nothing until that is over, an hour at least, also after a restart (`binance_rests_until` in
+  the `worker` row, and a line in `status`). No request takes longer than 90 seconds, whatever keeps it.
+- While it waits for Binance it has no transaction open, and none lasts for a whole cycle. An open one would keep
+  PostgreSQL from cleaning up dead rows in every table, those of PAPER and the daily retention included.
+- Two trackers at once do no harm: a pair is written only when it is still as it was read.
 - It holds no Telegram client.
 
 One pair that fails is skipped and looked at again in the next cycle; the others go on.
@@ -149,10 +171,19 @@ bash /root/valtrixo/deploy/vps/opportunities.sh verify             # the last 7 
 bash /root/valtrixo/deploy/vps/opportunities.sh verify --days 30
 ```
 
-It reads only, and works everything out a second time from the stored candles: the regimes, that every opportunity is a
-setup with that price and ATR, that no setup is missing (300 random hours), that entry, exit and result come out the same,
-that every signal and PAPER trade is among the issued ones with the same result, and that nothing hangs. `BEDA` lines
-name what does not add up.
+It reads only, and works everything out a second time: the regimes, that every opportunity is a setup with that price and
+ATR, that no setup is missing (300 random hours), that entry, exit and result come out the same (what still runs, as far as
+it has come), that the funding is complete, that every signal and PAPER trade is among the issued ones with the same result,
+and that nothing hangs.
+
+It uses the stored candles. Funding, and the candles of coins that left the universe, are not stored: it asks Binance for
+them again, by the same rules, so an answer that was wrong the first time is found.
+
+| Line | Means | Exit code |
+| --- | --- | --- |
+| `OK` | everything that was looked at adds up | 0 |
+| `BELUM` | nothing wrong, but a part could not be checked: Binance did not answer. Run it again later | 2 |
+| `BEDA` | something does not add up; the lines below name it | 1 |
 
 By hand, in `sudo -u postgres psql valtrixo`:
 
@@ -195,12 +226,27 @@ their stages. They are part of the daily backup. A cycle took two to three secon
 
 ## Rehearsed
 
-The whole worker (engine 1.0, three strategies switched on, the PAPER modes, Telegram through a stand-in) ran over real
-Binance candles of 9 coins on both markets, 10 to 15 August 2025, 480 steps: once alone, once with the tracker running at the
-same time, once with a tracker that was made to fail 545 times. All 38 older tables and all 112 messages came out the same,
-41,084 rows, apart from wall-clock times. In the third run two WAIT entries that the engine writes in the same instant had
-swapped their numbers; that query has no order. The tracker found the same 387 opportunities both times, and `verify` found
-nothing wrong. Not run yet: against live Binance, and under the server's systemd.
+**Next to the engine.** The whole worker (engine 1.0, three strategies switched on, the PAPER modes, Telegram through a
+stand-in) ran over real Binance candles of 9 coins on both markets, 10 to 15 August 2025, 480 steps: once alone, once with
+the tracker running at the same time, once with a tracker that was made to fail 545 times. All 38 older tables and all 112
+messages came out the same, 41,084 rows, apart from wall-clock times and one thing: with the tracker, two WAIT entries that
+the engine writes in the same instant can swap their numbers, because that query has no order. The tracker found the same
+387 opportunities every time.
+
+**As a service.** On a separate machine with systemd, PostgreSQL 16, the real installer and 100 pairs of real candles, with
+a stand-in for Binance: start, stop, restart, a killed process, a restarted or missing database, missing tables, a reboot,
+`migrate.sh` forward and back. Two days of catching up, killed twice and with a restart of PostgreSQL in between, wrote the
+same 625 opportunities and 1,713 stages as one undisturbed run.
+
+**When Binance misbehaves.**
+
+| | Before | Now |
+| --- | --- | --- |
+| HTTP 418 with `Retry-After` of three days | the next cycle never ended, and no dead row could be cleaned up meanwhile | every cycle ends as usual, one request in all, everything can be cleaned up |
+| One empty answer or HTTP 400 for candles of 10 pairs that had left | 3 wrong opportunities, called right by `verify` | 0; `verify` names those 3 |
+| One empty answer for funding | 26 wrong results, called right by `verify` | 0 |
+
+Not run yet: against live Binance.
 
 ## What comes later
 

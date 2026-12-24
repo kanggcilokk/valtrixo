@@ -4,8 +4,13 @@
     python -m valtrixo.opportunity.verify --days 30
 
 Every opportunity is found again and followed again from the stored candles, by the same rules, and has to
-come out the same. Every signal and PAPER trade has to be among the issued ones. The exit code is 1 when
-something does not add up, so it can be used in a script. It asks Binance nothing.
+come out the same. Every signal and PAPER trade has to be among the issued ones.
+
+Funding is not stored, and neither are the candles of a coin that left the universe. Those are asked from
+Binance again, slowly, with a budget of its own. An answer that was wrong the first time is found this way.
+What could not be asked is told apart (``BELUM``): it is not called right.
+
+Exit codes: 0 everything adds up, 1 something does not, 2 nothing is wrong but a part could not be checked.
 """
 
 from __future__ import annotations
@@ -26,17 +31,26 @@ from valtrixo.db import opportunity_repo as orepo
 from valtrixo.db.models import MarketRegime, ModeTrade, Opportunity, OpportunityEvent
 from valtrixo.db.session import create_engine
 from valtrixo.decision import modes as mo
+from valtrixo.decision import paper as pp
 from valtrixo.decision import records as rec
 from valtrixo.decision import rules as dr
+from valtrixo.decision import trend as tr
+from valtrixo.decision.paper_service import DAILY_BARS
 from valtrixo.decision.records import MIN_TRADES
 from valtrixo.forecast.history import BTC
 from valtrixo.opportunity import detect, follow, regime
-from valtrixo.opportunity.service import WORKER, OpportunityTracker, _ms
+from valtrixo.opportunity.service import NO_DATA, RESTS, WORKER, OpportunityTracker, _ms
+from valtrixo.opportunity.source import BinanceSource, SourceError, settlements_due
+from valtrixo.signals.bars import Bars
 
 SAMPLE = 300  # closes that are searched again for setups nobody wrote down
 SAME = 1e-9
 LONGEST_HOURS = max(dr.plan_for(k).max_hold_hours for k in detect.tracked("futures"))
 LONGEST_MS = follow.ENTRY_MS + int(LONGEST_HOURS * HOUR_MS)
+REQUESTS, SECONDS = 300, 1200.0  # what one check may ask Binance, at the tracker's own slow pace
+# How far beyond the end its reason reaches: a coin that stopped trading has no candle in the days after, and
+# an entry can turn out to be invalid at the open of the candle that it would have been made on.
+BEYOND = {"gone": pp.GONE_MS, "invalid": rec.M15}
 KEEP_M15_DAYS = 50  # the main worker keeps 60, and a close needs six days of them before it
 
 
@@ -45,6 +59,7 @@ class Check:
     name: str
     looked: int = 0
     wrong: list[str] = field(default_factory=list)
+    unchecked: list[str] = field(default_factory=list)  # neither right nor wrong: the data is not there
     note: str = ""
 
     @property
@@ -164,35 +179,128 @@ async def check_missed(
 
 
 async def check_followed(t: OpportunityTracker, rows: Sequence[Opportunity]) -> Check:
-    """Finished short-term opportunities followed again on the stored candles."""
+    """Short-term opportunities followed again, one pair after the other: finished ones to their end, others
+    as far as the tracker has come. Candles that the database does not have are asked from Binance, whatever
+    the tracker was told at the time."""
     c = Check("Hasil sama kalau diikuti ulang dari candle, dengan aturan uji histori")
-    away = 0
+    pairs: dict[tuple[str, str], list[Opportunity]] = {}
+    given_up = 0
     for r in rows:
-        if r.kind != "plan" and r.entry_at is not None:  # decided on daily candles: entered at the next open
-            async with t.reading() as s:
-                d1 = await t._bars(s, r.market, r.symbol, Timeframe.D1, 1, None, _ms(r.signal_at) + DAY_MS)
-            if len(d1) and int(d1.open_time[0]) == _ms(r.signal_at):
-                c.looked += 1
-                if r.entry_at != r.signal_at or not _near(r.entry_ref, float(d1.open[0])):
-                    c.wrong.append(_label(r))
-        if r.kind != "plan" or r.ended_at is None or r.exit_reason == "gone":
+        if r.kind != "plan" or r.followed_to is None:
             continue
-        signal, end = _ms(r.signal_at), _ms(r.ended_at)
-        size = (end - signal) // rec.M15
+        if r.exit_reason == NO_DATA:
+            given_up += 1
+        else:
+            pairs.setdefault((r.market, r.symbol), []).append(r)
+    asked = 0
+    for (market, symbol), mine in sorted(pairs.items()):
+        until = {r.id: _ms(r.ended_at or r.followed_to) + BEYOND.get(r.exit_reason or "", 0) for r in mine}
+        start, end = min(_ms(r.signal_at) for r in mine), max(until.values())
         async with t.reading() as s:
-            b = await t._bars(s, r.market, r.symbol, Timeframe.M15, int(size) + 2, signal, end)
-        if len(b) != size:
-            away += 1  # its coin left the universe: those candles came from Binance and were not kept
+            size = (end - start) // rec.M15 + 6
+            b = await t._bars(s, market, symbol, Timeframe.M15, int(size), start - 4 * rec.M15, end)
+        lacking = [r for r in mine if t.missing(market, symbol, b, _ms(r.signal_at), until[r.id])]
+        if lacking:
+            first, last = min(_ms(r.signal_at) for r in lacking), max(until[r.id] for r in lacking)
+            try:
+                b = await t.fetch(market, symbol, b, t.missing(market, symbol, b, first, last), last)
+                asked += len(lacking)
+            except SourceError as exc:
+                c.unchecked += [f"{_label(r)}: {exc}" for r in lacking]
+                mine = [r for r in mine if r not in lacking]
+        for r in mine:
+            c.looked += 1
+            if not _again(r, b):
+                c.wrong.append(_label(r))
+    if asked:
+        c.note = f"{asked} dicek dengan candle yang diambil ulang dari Binance"
+    if given_up:
+        c.note += f"{'; ' if c.note else ''}{given_up} berakhir tanpa hasil karena datanya tidak bisa didapat"
+    return c
+
+
+def _again(r: Opportunity, b: Bars) -> bool:
+    """Whether a short-term opportunity comes out the same on these candles."""
+    signal, end = _ms(r.signal_at), _ms(r.ended_at or r.followed_to)
+    side, costs = 1 if r.side == "long" else -1, follow.costs_from(r.costs)
+    gone = r.exit_reason == "gone"
+    if gone or r.ended_at is None:
+        b = b.until(end + BEYOND.get(r.exit_reason or "", 0) - 1)
+    p = follow.follow_plan(b, r.strategy, side, signal, r.price, r.atr, r.structure_stop, costs)
+    if gone and len(b):
+        last = int(b.open_time[-1]) + rec.M15
+        p = follow.stopped_trading(p, float(b.close[-1]), last, end + pp.GONE_MS)
+    before_funding = None if r.result is None else r.result + (r.funding or 0.0)
+    ended = _ms(r.ended_at) if r.ended_at is not None else None
+    same = (p.state, p.reason, p.end_ms, p.hits) == (r.state, r.exit_reason, ended, r.hits)
+    return same and _near(p.entry, r.entry_price) and _near(p.result, before_funding)
+
+
+async def check_daily(t: OpportunityTracker, rows: Sequence[Opportunity], day: int) -> Check:
+    """Opportunities of the two daily rules on daily candles: entered at the open after the signal, and ended
+    on the same day, for the same reason. ``day`` is the newest that the tracker has seen the end of."""
+    c = Check("Peluang harian: entry, hari berakhir, dan alasannya sama")
+    nothing = Bars.from_candles(Timeframe.M15, [])
+    for r in rows:
+        if r.kind == "plan" or r.entry_at is None:
             continue
-        side, costs = 1 if r.side == "long" else -1, follow.costs_from(r.costs)
-        p = follow.follow_plan(b, r.strategy, side, signal, r.price, r.atr, r.structure_stop, costs)
+        signal = _ms(r.signal_at)
+        end = min(day, signal + DAY_MS if r.ended_at is None else _day_end(_ms(r.ended_at)))
+        size = max((end - signal) // DAY_MS + tr.WARMUP_DAYS + 5, DAILY_BARS)
+        async with t.reading() as s:
+            d1 = await t._bars(s, r.market, r.symbol, Timeframe.D1, int(size), None, end)
+            btc = await t._bars(s, "spot", BTC, Timeframe.D1, int(size) + mo.MARKET_DAYS, None, end)
+        lost = t.missing(r.market, r.symbol, d1, signal, end)
+        if lost:
+            try:
+                d1 = await t.fetch(r.market, r.symbol, d1, lost, end)
+            except SourceError as exc:
+                c.unchecked.append(f"{_label(r)}: {exc}")
+                continue
+        costs, side = follow.costs_from(r.costs), 1 if r.side == "long" else -1
+        if r.kind == "weeks":
+            market = mo.Market.of(btc) if r.market_exit else follow.always(d1)
+            p = follow.follow_weeks(d1, nothing, signal, r.atr, market, costs)
+        else:
+            p = follow.follow_trend(d1, nothing, signal, r.atr, side, mo.rule_of("futures_trend"), costs)
         c.looked += 1
-        before_funding = None if r.result is None else r.result + (r.funding or 0.0)
-        same = (p.state, p.reason, p.end_ms) == (r.state, r.exit_reason, end)
-        if not same or not _near(p.entry, r.entry_price) or not _near(p.result, before_funding):
+        same = p.entry_ms is None or (p.entry_ms == _ms(r.entry_at) and _near(p.entry_ref, r.entry_ref))
+        if r.state == "closed" and r.exit_reason != "gone":
+            ended = p.end_ms is not None and _day_end(p.end_ms) == _day_end(_ms(r.ended_at))
+            same = same and ended and p.reason == r.exit_reason
+            if r.exit_reason != "stop":  # a stop is known to the quarter hour, and its price with it
+                same = same and _near(p.result, (r.result or 0.0) + (r.funding or 0.0), 1e-6)
+        if not same:
             c.wrong.append(_label(r))
-    if away:
-        c.note = f"{away} tidak bisa diulang: candlenya tidak disimpan di server"
+    return c
+
+
+def _day_end(at: int) -> int:
+    return -(-at // DAY_MS) * DAY_MS
+
+
+async def check_funding(t: OpportunityTracker, rows: Sequence[Opportunity]) -> Check:
+    """The funding of a result has to consist of every settlement between its entry and its exit."""
+    c = Check("Funding lengkap di semua hasil Futures")
+    mine = [r for r in rows if r.market == "futures" and r.state == "closed"]
+    async with t.reading() as s:
+        q = select(OpportunityEvent.opportunity_id, OpportunityEvent.details).where(
+            OpportunityEvent.stage == "closed", OpportunityEvent.opportunity_id.in_([r.id for r in mine])
+        )
+        details = {i: d for i, d in (await s.execute(q)).all()}
+    for r in sorted(mine, key=lambda r: (r.symbol, r.signal_at)):
+        assert r.entry_at is not None and r.ended_at is not None
+        entry, end = _ms(r.entry_at), _ms(r.ended_at)
+        had, due = int(details.get(r.id, {}).get("settlements", 0)), len(settlements_due(entry, end))
+        if had >= due:
+            try:
+                due = len((await t.source.funding(r.symbol, entry, end)).time)
+            except SourceError as exc:
+                c.unchecked.append(f"{_label(r)}: {exc}")
+                continue
+        c.looked += 1
+        if had != due:
+            c.wrong.append(f"{_label(r)}: {had} kali funding, seharusnya {due}")
     return c
 
 
@@ -297,12 +405,16 @@ async def verify(t: OpportunityTracker, days: int = 7, sample: int = SAMPLE) -> 
     head = [f"Terakhir jalan    : jam {worker.at + timedelta(hours=7):%d %b %Y %H:%M} WIB"]
     if t.clock() - _ms(worker.at) > 3 * HOUR_MS:
         head[0] += " (sudah lebih dari 3 jam)"
+    t.source.rest_until(int(worker.details.get(RESTS, 0)))  # not while Binance wants to be left alone
+    t.source.begin()
     book = _Book(t, since)
     checks = [
         await check_regimes(t, since),
         await check_found(book, rows),
         await check_missed(t, book, [*older, *rows], since, sample),
         await check_followed(t, rows),
+        await check_daily(t, [*older, *rows], _ms(worker.at) // DAY_MS * DAY_MS),
+        await check_funding(t, rows),
         *await check_issued(t, rows, since),
         await check_unfinished(t, [*older, *rows]),
     ]
@@ -312,26 +424,37 @@ async def verify(t: OpportunityTracker, days: int = 7, sample: int = SAMPLE) -> 
 def report(head: Sequence[str], checks: Sequence[Check]) -> str:
     out = [*head, ""]
     for c in checks:
-        sign = "OK   " if c.ok else "BEDA "
-        out.append(f"{sign}{c.name}: {c.looked} dicek" + (f", {len(c.wrong)} beda" if c.wrong else ""))
+        sign = "BEDA " if c.wrong else "BELUM" if c.unchecked else "OK   "
+        said = [f"{c.looked} dicek"]
+        said += [f"{len(c.wrong)} beda"] if c.wrong else []
+        said += [f"{len(c.unchecked)} belum bisa dicek"] if c.unchecked else []
+        out.append(f"{sign} {c.name}: {', '.join(said)}")
         if c.note:
-            out.append(f"     {c.note}")
-        out += [f"     - {x}" for x in c.wrong[:10]]
-        if len(c.wrong) > 10:
-            out.append(f"     ... dan {len(c.wrong) - 10} lagi")
+            out.append(f"      {c.note}")
+        for found in (c.wrong, c.unchecked):
+            out += [f"      - {x}" for x in found[:10]]
+            if len(found) > 10:
+                out.append(f"      ... dan {len(found) - 10} lagi")
     return "\n".join(out)
+
+
+def exit_code(checks: Sequence[Check]) -> int:
+    if not checks or not all(c.ok for c in checks):
+        return 1
+    return 2 if any(c.unchecked for c in checks) else 0
 
 
 async def _main(days: int) -> int:
     settings: Settings = get_settings()
-    t = OpportunityTracker(settings, create_engine(settings), clock=now_ms)
+    source = BinanceSource(settings, per_cycle=REQUESTS, cycle_s=SECONDS)
+    t = OpportunityTracker(settings, create_engine(settings), source=source, clock=now_ms)
     try:
         head, checks = await verify(t, days)
     finally:
         await t.source.aclose()
         await t.db.dispose()
     print(report(head, checks))
-    return 0 if checks and all(c.ok for c in checks) else 1
+    return exit_code(checks)
 
 
 def main() -> None:
