@@ -8,39 +8,38 @@ import { DAILY, GROUPS, groupOf, isActive, MENU, type NavGroup } from "@/lib/nav
 const linkClass = (active: boolean) =>
   `flex min-h-9 items-center rounded-sm px-3 ${active ? "bg-raised font-medium text-paper shadow-[inset_3px_0_0_var(--color-paper)]" : "text-muted hover:bg-raised/60 hover:text-paper"}`;
 
-/** Laptop: a sidebar that stays in place, with the three working groups and Pengaturan at the bottom. */
+/** Laptop: a sidebar that stays in place, with the pages for trading, Riset, and Pengaturan at the bottom. */
 export function Rail() {
   const pathname = usePathname();
-  const settings = GROUPS.find((g) => g.key === "pengaturan") as NavGroup;
-  const inSettings = groupOf(pathname).key === "pengaturan";
+  const here = pathname === MENU ? null : groupOf(pathname).key;
+  const [trading, riset, settings] = (["trading", "riset", "pengaturan"] as const).map((k) => GROUPS.find((g) => g.key === k) as NavGroup);
+  const group = (g: NavGroup) => (
+    <Link href={g.items[0].href} aria-current={here === g.key ? "page" : undefined} className={linkClass(here === g.key)}>
+      {g.label}
+    </Link>
+  );
   return (
-    <nav aria-label="Menu" className="sticky top-0 hidden h-dvh w-56 shrink-0 flex-col overflow-y-auto border-r border-rule bg-panel px-3 py-5 md:flex">
+    <nav aria-label="Menu" className="sticky top-0 hidden h-dvh w-52 shrink-0 flex-col overflow-y-auto border-r border-rule bg-panel px-3 py-5 md:flex">
       <Link href="/" className="px-3 pb-6">
         <span className="block text-lg font-[680] leading-none tracking-[0.01em]" style={{ fontStretch: "122%" }}>
           Valtrixo
         </span>
       </Link>
-      {GROUPS.filter((g) => g.key !== "pengaturan").map((g) => (
-        <div key={g.key} className="pb-4">
-          <h2 className="px-3 pb-1 text-xs text-faint">{g.label}</h2>
-          <ul className="space-y-0.5">
-            {g.items.map((i) => {
-              const active = isActive(i.href, pathname);
-              return (
-                <li key={i.href}>
-                  <Link href={i.href} aria-current={active ? "page" : undefined} className={linkClass(active)}>
-                    {i.label}
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      ))}
+      <ul className="space-y-1">
+        {trading.items.map((i) => {
+          const active = isActive(i.href, pathname);
+          return (
+            <li key={i.href}>
+              <Link href={i.href} aria-current={active ? "page" : undefined} className={linkClass(active)}>
+                {i.label}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="mt-3 border-t border-rule pt-3">{group(riset)}</div>
       <div className="mt-auto border-t border-rule pt-3">
-        <Link href={settings.items[0].href} aria-current={inSettings ? "page" : undefined} className={linkClass(inSettings)}>
-          {settings.label}
-        </Link>
+        {group(settings)}
         <p className="px-3 pt-3 text-xs text-faint">Valtrixo tidak pernah memasang order. Setiap trade kamu yang eksekusi.</p>
       </div>
     </nav>
@@ -84,13 +83,13 @@ export function BottomBar() {
   );
 }
 
-/** Tabs for the pages inside a group: always for Pengaturan, on a phone for the groups behind "Lainnya". */
+/** Tabs for the pages inside Riset and Pengaturan. */
 export function SubNav() {
   const pathname = usePathname();
   const group = groupOf(pathname);
   if (pathname === MENU || group.key === "trading") return null;
   return (
-    <nav aria-label={group.label} className={`flex gap-1 overflow-x-auto border-b border-rule bg-panel px-3 md:px-6 ${group.key === "pengaturan" ? "" : "md:hidden"}`}>
+    <nav aria-label={group.label} className="flex gap-1 overflow-x-auto border-b border-rule bg-panel px-3 md:px-6">
       {group.items.map((i) => {
         const active = isActive(i.href, pathname);
         return (

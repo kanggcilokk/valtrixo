@@ -19,7 +19,7 @@ import type {
 import { useApi, useNow } from "@/lib/useApi";
 
 import { EngineNote, Pairs, Score } from "./decisions";
-import { PaperModes } from "./paper-modes";
+import { PaperModes, PaperTrial } from "./paper-modes";
 
 export const STATE_WORDS: Record<SignalState, string> = {
   CANDIDATE: "Kandidat",
@@ -308,23 +308,10 @@ export function SignalsView() {
   const ended = (x: LiveSignal[]) => x.filter((s) => CLOSED.includes(s.state));
   const open = running(strategies);
   const oldOpen = running(engine).length;
-
-  return (
-    <div className="space-y-5">
-      <PageHeader title="Sinyal" lead="Trade PAPER dari mode yang lolos uji histori. Sinyal artinya semua aturan terpenuhi di candle yang sudah tutup, bukan ramalan.">
-        <span className="text-xs">{live.data ? <EngineStatus engine={live.data.engine} /> : null}</span>
-      </PageHeader>
-      <PaperModes />
-      {d && !engineOn ? (
-        <Notice>
-          <p>
-            Mesin keputusan belum dinyalakan. Set <code>DECISION_ENGINE_ENABLED=true</code> di <code>.env</code> backend, lalu restart worker dan API.
-          </p>
-        </Notice>
-      ) : null}
-      {decisions.error ? <ErrorNote message={decisions.error} /> : null}
-      {signals.error ? <ErrorNote message={signals.error} /> : null}
-
+  const recorded = open.length + oldOpen;
+  // strategies switched on under Riset › Strategi: none of them has shown a profit, so they stand apart from the modes
+  const own = (
+    <>
       {watching.length || open.length || !engineOn ? (
         <Panel title={`Strategi yang kamu pantau${open.length ? ` (${open.length})` : ""}`} rows={open.length > 0} aside={<Link href="/strategy-lab" className={`text-xs ${inlineLink}`}>Atur strategi</Link>}>
           {signals.loading && !signals.data ? <Loading /> : null}
@@ -353,18 +340,38 @@ export function SignalsView() {
           <History list={ended(strategies)} />
         </Panel>
       ) : null}
+    </>
+  );
 
+  return (
+    <div className="space-y-5">
+      <PageHeader title="Sinyal" lead="Trade PAPER dari mode yang lolos uji histori. Sinyal artinya semua aturan terpenuhi di candle yang sudah tutup, bukan ramalan.">
+        <span className="text-xs">{live.data ? <EngineStatus engine={live.data.engine} /> : null}</span>
+      </PageHeader>
+      <PaperModes />
+      {d && !engineOn ? (
+        <Notice>
+          <p>
+            Mesin keputusan belum dinyalakan. Set <code>DECISION_ENGINE_ENABLED=true</code> di <code>.env</code> backend, lalu restart worker dan API.
+          </p>
+        </Notice>
+      ) : null}
+      {decisions.error ? <ErrorNote message={decisions.error} /> : null}
+      {signals.error ? <ErrorNote message={signals.error} /> : null}
+
+      {d && !engineOn ? own : null}
       {d && engineOn ? (
-        <More label={`Mesin lama v1.0${oldOpen ? ` (${oldOpen} sinyal berjalan)` : ""}`}>
-          <Notice>
-            <p>
-              Di uji histori mesin ini belum untung setelah biaya, jadi jangan diikuti. Sinyalnya cuma dicatat untuk laporan di{" "}
-              <Link href="/performance?view=sinyal" className={inlineLink}>
-                Riset › Performa
-              </Link>
-              .
-            </p>
-          </Notice>
+        <More label={`Cuma dicatat, jangan diikuti${recorded ? ` (${recorded} berjalan)` : ""}`}>
+          <p className="max-w-3xl text-muted">
+            Semua di bagian ini belum terbukti untung. Dicatat supaya bisa dinilai, laporannya di{" "}
+            <Link href="/performance?view=sinyal" className={inlineLink}>
+              Riset › Performa
+            </Link>
+            .
+          </p>
+          <PaperTrial />
+          {own}
+          <h2 className="heading pt-2">Mesin lama v1.0</h2>
           <EngineNote d={d} />
           <Panel title="Sinyal berjalan" rows={oldOpen > 0}>
             {oldOpen ? running(engine).map((s) => <OpenSignal key={s.id} s={s} />) : <Empty>Belum ada setup yang lolos semua syarat mesin ini.</Empty>}

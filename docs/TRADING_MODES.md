@@ -2,7 +2,7 @@
 
 **Status:** three modes passed their test on history and give PAPER signals (see "PAPER trades" below). A fourth, a new
 way of shorting, is tested by the server's weekly run and joins by itself if it passes. The engine of
-DECISION_ENGINE.md, version 1.0, runs next to them unchanged. The test's results are under Riset › Performa › Uji dua
+DECISION_ENGINE.md, version 1.0, runs next to them unchanged. The test's results are under Riset › Performa › Uji
 mode, the PAPER trades on the Sinyal page.
 
 Why: the first full test of the engine on the server (241 Spot and 350 futures pairs, delisted ones included) showed

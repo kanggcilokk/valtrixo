@@ -118,7 +118,7 @@ did. "Does the price end higher or lower than now?" is a smaller question, and i
 horizon (`forecast/side.py`): the average of a ridge logistic regression and 80 small boosted trees, on the same inputs,
 coins and test periods. It answers with a chance, for example 54% higher.
 
-An answer is shown for every horizon, proven or not, on Pasar › Analisis koin, Pasar › Forecast and Riset › Performa.
+An answer is shown for every horizon, proven or not, on Riset › Analisis koin, Riset › Forecast and Riset › Performa.
 Next to it stands how often answers of the same strength (50–52%, 52–55%, 55–60%, above 60%) were right in the test
 periods, and "terbukti" or "belum ada edge". On the chart the edge of the range on the likelier side is coloured, paler
 while it is not proven, and neither side when the chance is below 52%.
@@ -198,7 +198,7 @@ share most of their hours, so treat early numbers as an indication.
 
 A trained model is replaced every week, and its versions are measured as one.
 
-Forecast results are kept apart from trading results, which are on Trading › Sinyal and Jurnal.
+Forecast results are kept apart from trading results, which are on Sinyal and Jurnal.
 
 ## Switch, load and size
 

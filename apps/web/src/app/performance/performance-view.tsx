@@ -293,7 +293,7 @@ function SideCheck({ market }: { market: Market }) {
 }
 
 const VIEWS = [
-  { key: "mode", label: "Uji dua mode" },
+  { key: "mode", label: "Uji mode" },
   { key: "prediksi", label: "Prediksi harga" },
   { key: "sinyal", label: "Mesin lama" },
 ] as const;

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 
@@ -7,7 +8,7 @@ import { Button, Field, isDecimal, Message } from "@/components/Form";
 import { PageHeader } from "@/components/PageHeader";
 import { Ladder } from "@/components/Ladder";
 import { ErrorNote, Loading } from "@/components/States";
-import { Chip, DecisionChip, Figure, Figures, gainTone, Panel, Segments } from "@/components/ui";
+import { Chip, DecisionChip, Figure, Figures, gainTone, inlineLink, Panel, Segments } from "@/components/ui";
 import { needsAction } from "@/lib/decisions";
 import { choices, firstStop, signalLine, signalName } from "@/lib/follow";
 import { price, usdt, when } from "@/lib/format";
@@ -330,6 +331,9 @@ export function JournalView() {
   return (
     <div className="space-y-5">
       <PageHeader title="Jurnal" lead="Posisi futures dan trade yang kamu catat sendiri.">
+        <Link href="/risk" className={inlineLink}>
+          Kalkulator posisi
+        </Link>
         <Segments
           label="Jenis jurnal"
           options={[

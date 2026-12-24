@@ -356,7 +356,7 @@ function Mode({ m, others }: { m: ModeReport; others: ModeReport[] }) {
 
 /** Everything on this page as plain text, Spot and Futures together: to keep, or to paste somewhere. */
 export function reportText(all: ModeReport[], measuredAt: string | null): string {
-  const lines = [`Uji dua mode, dihitung ${measuredAt ? when(measuredAt) : "-"}`];
+  const lines = [`Uji mode, dihitung ${measuredAt ? when(measuredAt) : "-"}`];
   for (const m of all.filter((x) => !x.compare_with)) {
     lines.push("", `${TEXT[m.mode]?.title ?? m.mode}: ${VERDICT[m.verdict].label}`);
     lines.push(`Diuji ${day(m.from)} sampai ${day(m.to)}, ${m.coins} koin (${m.delisted_coins} delisting)`);
@@ -420,6 +420,9 @@ export function ModesView({ market }: { market: Market }) {
   const d = res.data;
   const run = d?.evaluation;
   const shown = (d?.modes ?? []).filter((m) => (market === "futures") === m.mode.startsWith("futures"));
+  const candidates = shown.filter((m) => !m.compare_with);
+  const failed = candidates.filter((m) => m.verdict === "failed");
+  const sheet = (m: ModeReport) => <Mode key={m.mode} m={m} others={shown.filter((o) => o.compare_with === m.mode)} />;
   return (
     <div className="space-y-5">
       {shown[0]?.market ? <MarketNow now={shown[0].market} /> : null}
@@ -443,11 +446,9 @@ export function ModesView({ market }: { market: Market }) {
           <span className="text-xs text-muted">Spot dan Futures sekaligus, jadi teks. Dihitung {d.measured_at ? when(d.measured_at) : "—"}.</span>
         </div>
       ) : null}
-      {shown
-        .filter((m) => !m.compare_with)
-        .map((m) => (
-          <Mode key={m.mode} m={m} others={shown.filter((o) => o.compare_with === m.mode)} />
-        ))}
+      {candidates.filter((m) => m.verdict !== "failed").map(sheet)}
+      {failed.length && failed.length === candidates.length ? <p className="text-muted">Belum ada mode yang lolos di sini, jadi tidak ada sinyalnya.</p> : null}
+      {failed.length ? <More label={`Yang tidak lolos (${failed.length})`}>{failed.map(sheet)}</More> : null}
       {shown.length ? (
         <More label="Cara ujinya">
           <p className="max-w-3xl text-muted">

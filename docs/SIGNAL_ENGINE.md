@@ -174,7 +174,7 @@ the **futures universe on futures candles only** (since step 2); Spot candles ar
   (`futures_metrics`).
 - A futures strategy is evaluated on a contract only when its newest stored futures 15m candle is the bar being
   processed and every timeframe is fresh. A late contract waits (listed as `futures_stale` in the engine's
-  status and on Trading › Sinyal); a later bar is tried again. The engine waits up to three minutes after a
+  status and on Sinyal); a later bar is tried again. The engine waits up to three minutes after a
   close for the futures universe to store the bar when a futures strategy runs live.
 - The signal is priced at the contract's **mark price** and sized with the leverage recommendation in
   RISK_MANAGEMENT.md (leverage, margin, approximate liquidation price), plus the current funding rate.
@@ -186,7 +186,7 @@ the **futures universe on futures candles only** (since step 2); Spot candles ar
   record, marked `FUTURES_ONLY` and never part of the Spot universe, so it can carry signals and journal trades.
 
 If Binance Futures cannot be reached (for example HTTP 451 from a restricted server location), the data service
-pauses and retries, the reason is shown on Pasar › Scanner › Futures and on Trading › Sinyal, no futures signal is
+pauses and retries, the reason is shown on Riset › Scanner › Futures and on Sinyal, no futures signal is
 created, and open futures paper trades catch up once data is available again. Spot signals are unaffected.
 `FUTURES_ENABLED=false` switches the futures data off; futures signals then wait.
 
@@ -205,7 +205,7 @@ first 15m open inside their zone, become `INVALIDATED` when the stop is touched 
   transaction as the `signals` update.
 - `setup_key` is `strategy:symbol:bar`; at most one open signal per pair and strategy.
 - Price-driven transitions use closed 15m candles. The worker's state (`signal_engine_state`) records the last
-  processed candle and any error, shown at the top of Trading › Sinyal.
+  processed candle and any error, shown at the top of Sinyal.
 
 ## Tests
 

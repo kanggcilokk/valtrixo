@@ -252,9 +252,9 @@ function Ready({ modes }: { modes: PaperMode[] }) {
       }
     >
       <ul className="divide-y divide-rule">
-        {[...modes]
+        {modes
+          .filter((m) => m.active)
           .sort((a, b) => Number(b.mode === TREND_MODE) - Number(a.mode === TREND_MODE))
-          .filter((m) => m.active || !m.passed)
           .map((m) => {
             const met = m.needs.filter((n) => n.met).length;
             return (
@@ -344,7 +344,7 @@ export function SummaryView() {
       </div>
 
       {d?.enabled ? <Holding list={d.decisions.filter((x) => x.kind !== "pair")} p={portfolio.data} /> : null}
-      {paper.data?.enabled && paper.data.modes.length ? <Ready modes={paper.data.modes} /> : null}
+      {paper.data?.enabled && paper.data.modes.some((m) => m.active) ? <Ready modes={paper.data.modes} /> : null}
     </div>
   );
 }
