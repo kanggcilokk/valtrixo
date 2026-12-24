@@ -7,6 +7,8 @@
 - Trained models (``forecast.train``) forecast next to the baselines from the same candles. An ``active`` one
   is in charge of its horizon; a ``candidate`` is only recorded for comparison. A model that is too old, or
   whose file is missing or was changed, is not used.
+- The models that say higher or lower (``forecast.side``) are recorded next to them, proven or not. Their rows
+  carry the random walk's range, because a direction has no range of its own.
 - Outcomes come from the hourly candle that closes at the target time. A coin that has left the universe is
   still scored: its price is fetched, so losers that drop out do not disappear from the results.
 """
@@ -41,6 +43,7 @@ from valtrixo.signals.bars import Bars
 
 if TYPE_CHECKING:
     from valtrixo.forecast.model import QuantileModel
+    from valtrixo.forecast.side import SideModel
 
 log = logging.getLogger(__name__)
 
@@ -120,6 +123,24 @@ class _Trained:
     model: QuantileModel
 
 
+@dataclass(frozen=True, slots=True)
+class _Side:
+    id: int
+    horizon: bl.Horizon
+    model: SideModel
+
+
+@dataclass(frozen=True, slots=True)
+class _Made:
+    """What one model made of one coin."""
+
+    id: int
+    horizon: bl.Horizon
+    quantiles: bl.Quantiles | None  # None: the random walk's
+    evidence: list[dict[str, float | str]] | None
+    chance_up: float | None = None
+
+
 @dataclass
 class _Round:
     """One market's work at one reference time."""
@@ -149,7 +170,9 @@ class ForecastService:
         self.funding: FundingSource = funding or own  # type: ignore[assignment]
         self.store = ModelStore(settings.data_dir)
         self._trained: dict[str, list[_Trained]] = {m: [] for m in MARKETS}
+        self._sides: dict[str, list[_Side]] = {m: [] for m in MARKETS}
         self._loaded: dict[int, QuantileModel] = {}
+        self._loaded_sides: dict[int, SideModel] = {}
         self._funding: dict[str, tuple[int, ft.Funding]] = {}
         self._model_problems: dict[str, list[str]] = {}
         self._models: dict[tuple[str, str, str], int] = {}
@@ -226,8 +249,10 @@ class ForecastService:
         go on without it."""
         problems: list[str] = []
         trained: list[_Trained] = []
+        sides: list[_Side] = []
+        since = ms_to_datetime(now - MODEL_MAX_AGE_MS)
         if self.settings.forecast_model_enabled:
-            rows = await fcrepo.trained_models(session, bl.TRAINED, ms_to_datetime(now - MODEL_MAX_AGE_MS))
+            rows = await fcrepo.trained_models(session, bl.TRAINED, since)
             for m in rows:
                 if m.market != market:
                     continue
@@ -247,7 +272,24 @@ class ForecastService:
                         m.id, bl.Horizon(m.horizon), m.status == "active", directional, self._loaded[m.id]
                     )
                 )
+            for m in await fcrepo.trained_models(session, bl.SIDE, since):
+                if m.market != market:
+                    continue
+                if tuple(m.features) != ft.names(market):
+                    problems.append(f"{market} {m.horizon}: model arah dilatih dengan fitur versi lain")
+                    continue
+                if m.id not in self._loaded_sides:
+                    try:
+                        file, sha = m.params["file"], m.params["sha256"]
+                        self._loaded_sides[m.id] = self.store.load_side(file, sha)
+                    except (ModelFileError, KeyError, ValueError) as exc:
+                        problems.append(f"{market} {m.horizon} arah: {exc}")
+                        continue
+                sides.append(_Side(m.id, bl.Horizon(m.horizon), self._loaded_sides[m.id]))
         self._trained[market] = trained
+        self._sides[market] = sides
+        keep = {t.id for ts in self._sides.values() for t in ts}
+        self._loaded_sides = {i: model for i, model in self._loaded_sides.items() if i in keep}
         in_use = {t.id for ts in self._trained.values() for t in ts}
         self._loaded = {i: model for i, model in self._loaded.items() if i in in_use}
         self._model_problems[market] = problems
@@ -311,18 +353,19 @@ class ForecastService:
         btc: dict[Timeframe, Bars],
         horizons: list[bl.Horizon],
         reference: int,
-    ) -> dict[int, tuple[bl.Quantiles, list[dict[str, float | str]] | None]]:
-        """Forecasts of the trained models that are due, by model id. Empty when their inputs are missing."""
+    ) -> list[_Made]:
+        """Forecasts of the trained models that are due. Empty when their inputs are missing."""
         due = [t for t in self._trained[market] if t.horizon in horizons]
-        if not due or self._late(btc, reference) is not None:
-            return {}
+        sides = [t for t in self._sides[market] if t.horizon in horizons]
+        if not (due or sides) or self._late(btc, reference) is not None:
+            return []
         funding = None
         if market == "futures":
             try:
                 funding = await self._settled(symbol, reference)
             except FundingUnavailableError as exc:
                 log.warning("forecast.funding_unavailable", extra=ctx(symbol=symbol, error=str(exc)))
-                return {}
+                return []
         rows = ft.build(
             market,
             frames[Timeframe.H1],
@@ -333,14 +376,18 @@ class ForecastService:
             funding=funding,
         )
         if len(rows.refs) == 0:
-            return {}
-        out: dict[int, tuple[bl.Quantiles, list[dict[str, float | str]] | None]] = {}
+            return []
+        out: list[_Made] = []
         for t in due:
             sigma = rows.sigma[t.horizon]
             q10, q50, q90 = t.model.predict(rows.x, sigma, directional=t.directional)[0].tolist()
             direction = bl.direction_of(q50, market, float(sigma[0]))
             reasons = _reasons(t.model, rows.x, ft.names(market)) if t.directional else None
-            out[t.id] = (bl.Quantiles(bl.TRAINED, q10, q50, q90, direction), reasons)
+            quantiles = bl.Quantiles(bl.TRAINED, q10, q50, q90, direction)
+            out.append(_Made(t.id, t.horizon, quantiles, reasons))
+        for s in sides:
+            chance = float(s.model.predict(rows.x)[0])
+            out.append(_Made(s.id, s.horizon, None, _reasons(s.model, rows.x, ft.names(market)), chance))
         return out
 
     async def issue(self, market: str) -> int:
@@ -410,27 +457,31 @@ class ForecastService:
         horizons: list[bl.Horizon],
         reference: int,
         now: int,
-        trained: dict[int, tuple[bl.Quantiles, list[dict[str, float | str]] | None]],
+        trained: list[_Made],
     ) -> list[dict[str, Any]]:
         price = Decimal(repr(float(frames[Timeframe.H1].close[-1])))
-        by_horizon = {t.id: t.horizon for t in self._trained[market]}
         rows = []
         for h in horizons:
             target = reference + h.spec.hours * HOUR_MS
             replaced = reference + h.spec.every_hours * HOUR_MS + h.spec.max_delay_ms
-            issued: list[tuple[int, bl.Quantiles, list[dict[str, float | str]] | None]] = [
-                (
+            baselines = {key: bl.forecast(key, context, h, market) for key in bl.BASELINES}
+            issued = [
+                _Made(
                     self._models[(key, market, h.value)],
-                    bl.forecast(key, context, h, market),
+                    h,
+                    q,
                     context.evidence if key == "random_walk" else None,
                 )
-                for key in bl.BASELINES
+                for key, q in baselines.items()
             ]
-            issued += [(i, q, why) for i, (q, why) in trained.items() if by_horizon[i] is h]
-            for model_id, q, evidence in issued:
+            for made in issued + [t for t in trained if t.horizon is h]:
+                q = made.quantiles or baselines["random_walk"]
+                direction = q.direction
+                if made.chance_up is not None:
+                    direction = bl.Direction.BULLISH if made.chance_up > 0.5 else bl.Direction.BEARISH
                 rows.append(
                     {
-                        "model_id": model_id,
+                        "model_id": made.id,
                         "symbol": symbol,
                         "reference_at": ms_to_datetime(reference),
                         "target_at": ms_to_datetime(target),
@@ -440,10 +491,11 @@ class ForecastService:
                         "q10": q.q10,
                         "q50": q.q50,
                         "q90": q.q90,
-                        "direction": q.direction.value,
+                        "direction": direction.value,
                         "uncertainty": bl.uncertainty(context, h).value,
                         "regime": context.regime.value if context.regime else None,
-                        "evidence": evidence,
+                        "evidence": made.evidence,
+                        "chance_up": made.chance_up,
                     }
                 )
         return rows
@@ -525,9 +577,11 @@ class ForecastService:
         return gone
 
 
-def _reasons(model: QuantileModel, x: ft.F32, features: tuple[str, ...]) -> list[dict[str, float | str]]:
-    """What moved the model's median, by group of inputs, strongest first. ``value`` is the push in units of
-    the coin's volatility."""
+def _reasons(
+    model: QuantileModel | SideModel, x: ft.F32, features: tuple[str, ...]
+) -> list[dict[str, float | str]]:
+    """What moved the model, by group of inputs, strongest first. ``value`` is the push: on the median in
+    units of the coin's volatility, or on the chance of ending higher in log odds."""
     pushed = dict(zip(features, model.contributions(x)[0].tolist(), strict=True))
     groups = {g: sum(pushed.get(f, 0.0) for f in members) for g, members in ft.GROUPS.items()}
     strongest = sorted(groups.items(), key=lambda kv: -abs(kv[1]))[:MAX_REASONS]

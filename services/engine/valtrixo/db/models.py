@@ -947,6 +947,7 @@ class Forecast(Base):
     evidence: Mapped[list[Any] | None] = mapped_column(
         JSONB(none_as_null=True)
     )  # on the random-walk row only, to save space
+    chance_up: Mapped[float | None] = mapped_column(Float)  # models that say higher or lower only
     # outcome, filled once
     status: Mapped[str] = mapped_column(String(8), nullable=False, server_default=text("'open'"))
     scored_at: Mapped[datetime | None] = _ts()
@@ -964,6 +965,7 @@ class Forecast(Base):
         CheckConstraint("direction IN ('BULLISH','BEARISH','NEUTRAL')", name="direction"),
         CheckConstraint("uncertainty IN ('low','normal','high')", name="uncertainty"),
         CheckConstraint("status IN ('open','scored','no_data')", name="status"),
+        CheckConstraint("chance_up > 0 AND chance_up < 1", name="chance_up"),
         CheckConstraint(
             "(status = 'scored') = (actual_price IS NOT NULL AND actual_return IS NOT NULL "
             "AND in_range IS NOT NULL AND pinball IS NOT NULL)",

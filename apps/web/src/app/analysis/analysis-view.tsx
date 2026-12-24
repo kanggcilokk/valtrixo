@@ -6,11 +6,12 @@ import { useCallback, useMemo, useState } from "react";
 
 import { CandleChart, toBar, type ChartBar } from "@/components/CandleChart";
 import { selectClass } from "@/components/Form";
+import { SideBar, SideRecord, SideWord } from "@/components/SideCall";
 import { useLiveData } from "@/components/LiveData";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorNote, Loading } from "@/components/States";
 import { Figure, Figures, inlineLink, Panel, Segments } from "@/components/ui";
-import { HORIZON_LABEL, cone, halfWidth, signedPct } from "@/lib/forecast";
+import { HORIZON_LABEL, cone, halfWidth, paysOff, signedPct } from "@/lib/forecast";
 import { bps, compactNumber, decimalsOf, direction, percent, price, when } from "@/lib/format";
 import {
   type Asset,
@@ -34,15 +35,61 @@ interface LiveState {
 const TF_SECONDS: Record<string, number> = { "1m": 60, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14_400, "1d": 86_400, "1w": 604_800 };
 const DIRECTION = { BULLISH: "naik", BEARISH: "turun", NEUTRAL: "netral" } as const;
 
+/** Higher or lower for every horizon, each with its record on unseen data. */
+function SidePanel({ forecasts }: { forecasts: HorizonForecast[] }) {
+  const sides = forecasts.flatMap((f) => (f.side ? [f.side] : []));
+  const cost = sides.find((s) => s.cost_pct != null)?.cost_pct;
+  if (!sides.length) {
+    return (
+      <Panel title="Naik atau turun">
+        <p className="text-muted">Belum ada tebakan. Muncul setelah training mingguan berikutnya di server.</p>
+      </Panel>
+    );
+  }
+  return (
+    <Panel
+      title="Naik atau turun"
+      flush
+      help={
+        <>
+          <p>Peluang harga lebih tinggi atau lebih rendah saat waktunya habis. &quot;Belum ada edge&quot; artinya tebakannya belum terbukti lebih baik dari asal tebak.</p>
+          {paysOff(sides) === false && cost != null ? (
+            <p>Gerak yang ditebak rata-rata masih lebih kecil dari biaya beli lalu jual ({cost.toFixed(2)}%). Pakai untuk membaca pasar, jangan jadi satu-satunya alasan masuk.</p>
+          ) : null}
+        </>
+      }
+    >
+      <ul className="divide-y divide-rule">
+        {forecasts.map((f) => (
+          <li key={f.horizon} className={`space-y-1.5 px-4 py-2.5 md:px-5 ${f.expired ? "opacity-60" : ""}`}>
+            <div className="flex justify-between gap-3">
+              <span className="text-muted">{HORIZON_LABEL[f.horizon]}</span>
+              <span className="num font-semibold">{f.side ? <SideWord s={f.side} /> : <span className="font-normal text-faint">menunggu putaran baru</span>}</span>
+            </div>
+            {f.side ? (
+              <>
+                <SideBar s={f.side} />
+                <div className="num flex justify-between gap-3 text-xs text-faint">
+                  <span>{f.expired ? "kedaluwarsa" : <SideRecord s={f.side} />}</span>
+                  <span className={f.side.proven ? "text-up" : ""}>{f.side.proven ? "terbukti" : "belum ada edge"}</span>
+                </div>
+              </>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  );
+}
+
 function ForecastPanel({ symbol, forecasts, shown, onShow }: { symbol: string; forecasts: HorizonForecast[]; shown: boolean; onShow: (v: boolean) => void }) {
-  const edge = forecasts.some((f) => f.edge && f.direction);
   return (
     <Panel
       title="Rentang wajar"
       flush
       help={
         <p>
-          Harga diperkirakan tetap di dalam rentang sekitar 8 dari 10 kali.{edge ? "" : " Arah naik atau turun belum terbukti, jadi tidak ditampilkan."}{" "}
+          Harga diperkirakan tetap di dalam rentang sekitar 8 dari 10 kali. Di chart, garis di sisi yang lebih mungkin berwarna.{" "}
           <Link href={`/forecast?symbol=${symbol}`} className={inlineLink}>
             Rincian
           </Link>
@@ -187,7 +234,13 @@ export function AnalysisView() {
           )}
         </div>
 
-        <div className="space-y-5">
+        {ranges.length ? (
+          <div className="xl:row-span-2">
+            <SidePanel forecasts={ranges} />
+          </div>
+        ) : null}
+
+        <div className="grid items-start gap-5 md:grid-cols-2">
           {ranges.length ? <ForecastPanel symbol={symbol} forecasts={ranges} shown={showCone} onShow={setShowCone} /> : null}
           <Panel title={`Data ${tf}`}>
             <dl className="space-y-2">

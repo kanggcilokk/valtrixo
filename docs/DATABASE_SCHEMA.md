@@ -59,12 +59,12 @@ Conventions:
 Holdings, average cost, P/L and the USDT balance are not stored: they are replayed from the active
 transactions on every read (docs/PORTFOLIO.md).
 
-### Forecasts (steps 3a and 3b, migration `0009`)
+### Forecasts (steps 3a, 3b and 3c, migrations `0009` and `0017`)
 
 | Table | Purpose | Key | Notable constraints |
 | --- | --- | --- | --- |
-| `forecast_models` | Model registry: one row per model, version, market and horizon with its parameters, features, training period, validation results and status. Trained models (`lightgbm`) name their file under `<data_dir>/forecast/models` and its SHA-256 in `params` | `id`; unique (key, version, market, horizon) | status `baseline`, `candidate`, `active` or `retired`; at most one `active` per market and horizon (partial unique index) |
-| `forecasts` | One forecast (10/50/90% quantiles of the log return, direction, uncertainty, regime, evidence) and its outcome | `id`; unique (symbol, model, reference time); FK model (restrict) | quantiles in order; target after reference; a scored row has its outcome; trigger refuses changing a prediction, changing a closed row, DELETE and TRUNCATE; partial index on open rows |
+| `forecast_models` | Model registry: one row per model, version, market and horizon with its parameters, features, training period, validation results and status. Trained models (`lightgbm`, and `side` for higher or lower) name their file under `<data_dir>/forecast/models` and its SHA-256 in `params` | `id`; unique (key, version, market, horizon) | status `baseline`, `candidate`, `active` or `retired`; at most one `active` per market and horizon (partial unique index) |
+| `forecasts` | One forecast (10/50/90% quantiles of the log return, direction, uncertainty, regime, evidence; `chance_up` for the models that say higher or lower) and its outcome | `id`; unique (symbol, model, reference time); FK model (restrict) | quantiles in order; target after reference; a scored row has its outcome; trigger refuses changing a prediction, changing a closed row, DELETE and TRUNCATE; partial index on open rows |
 
 ### Decision engine (step 4, migration `0010`)
 
@@ -147,7 +147,7 @@ alembic downgrade -1          # roll back one revision
 alembic check                 # fail if models and migrations differ
 alembic revision --autogenerate -m "describe change"   # then review the generated file by hand
 ```
-Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0016`
+Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0017`
 (`0002` journal checks, `0003` backtest jobs, `0004` AI analyst, `0005` live signals and alerts, `0006` futures:
 market and side on signals, live strategies and journal trades; leverage and funding on journal trades; futures
 risk settings; `futures_symbols`; short backtest trades; `0007` Spot portfolio: three new tables, nothing else
@@ -163,7 +163,8 @@ a new table, nothing else changed; its downgrade drops it with the texts; `0014`
 `alert_settings` and one more kind in `notification_log`; its downgrade files sent recaps under `decision`; `0015` the trial
 without the BTC filter: another switch and kind in the same two tables, with the same downgrade; `0016` coins held for the long
 term: `purpose` on `portfolio_assets`, empty for existing coins, and the tables `coin_days` and `coin_sources`; its downgrade
-drops them, so the choices are lost and the fundamentals are downloaded again).
+drops them, so the choices are lost and the fundamentals are downloaded again; `0017` higher or lower: `chance_up` on
+`forecasts`, empty for existing rows, and the trigger that protects predictions covers it too; its downgrade drops the column).
 
 On the VPS, migrations run only through `deploy/vps/migrate.sh` (backup and confirmation first; see
 DEPLOYMENT_GUIDE.md).

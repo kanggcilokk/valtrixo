@@ -88,6 +88,7 @@ class Regime(StrEnum):
 
 BASELINES = ("random_walk", "momentum")
 TRAINED = "lightgbm"  # key of the trained models (forecast/model.py) in the registry
+SIDE = "side"  # key of the models that say higher or lower (forecast/side.py)
 
 
 @dataclass(frozen=True, slots=True)
