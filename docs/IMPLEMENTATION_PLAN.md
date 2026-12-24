@@ -573,6 +573,24 @@ the trial. What to expect from it: [TRADING_MODES.md](TRADING_MODES.md), "The tr
 Database: a switch with a default and one more allowed kind. The trial's trades use `mode_trades` as it is. Rollback:
 `TRIAL_MODES_ENABLED=false`, or `migrate.sh --rollback <commit>`; the previous release does not look at the trial's trades.
 
+## Step 6: coins held for the long term — complete
+
+| Work | Where |
+| --- | --- |
+| A purpose per coin, chosen by the owner; coins without one keep the advice they had | `portfolio_assets.purpose`, `PATCH /api/portfolio/assets/{asset}`, Portfolio and Ringkasan pages |
+| The long-term rule: hold while BTC is above its 200-day average or cheap | `decision/longterm.py`, `decision/service.py` |
+| Its history test, every week, against holding and the general advice; no advice to sell without a pass | `longterm.history_test`, `evaluate.py` (`--only holdings`) |
+| Fundamentals from Coin Metrics, once a day | `market/onchain.py`, `db/onchain_repo.py`, `decision/fundamentals.py` |
+| The sheet of a coin: market, price range, fundamentals, and how well the rule is proven | `GET /api/portfolio/assets/{asset}/outlook`, `apps/web/src/app/portfolio/outlook.tsx` |
+
+`holdings.py`, the signals and the trading modes did not change. The research, with what did not work:
+[LONG_TERM.md](LONG_TERM.md).
+
+Database: migration `0016` adds one empty column and two tables. Rollback: `migrate.sh --rollback <commit>`.
+
+Not tested here: Coin Metrics from the server itself. Its answers were read once by hand on 24 December 2026, and the tests use a
+stand-in with the same shape.
+
 ## Later: one app with Porto (not scheduled)
 
 Signal history and indicators in Asset analysis, a watchlist, and integration with the Porto portfolio

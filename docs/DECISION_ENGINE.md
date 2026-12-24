@@ -112,6 +112,9 @@ What this says:
 
 ## Coins you hold
 
+This is the advice for coins held for the short term, and for coins without a purpose yet. For "jangka panjang" and "simpan" see
+[LONG_TERM.md](LONG_TERM.md).
+
 The line below which a coin is sold (`holdings.py`) is your own invalidation price if you filled it in, otherwise
 the higher of the last buy minus 2.5 daily ATR and the highest daily close since then minus 4 daily ATR.
 
@@ -173,6 +176,7 @@ can). A failed send is retried up to six times over half an hour; a new signal o
 | Entry, targets, exit, signal cancelled or expired | Entry, target tercapai, exit dan sinyal batal |
 | SELL or CLOSE advice, at most once a day per decision (HOLD is sent only when it replaces such advice); a proven forecast turning on an open signal, at most every four hours; one health warning when most pairs had no new data for two hours, repeated after six hours at the earliest | Aset dan posisimu |
 | A position that follows a signal: recorded, target reached, sell or close | Aset dan posisimu |
+| The long-term rule changed sides: for coins that were sold, and as information while the rule has not passed its test | Aset dan posisimu |
 | The weekly recap | Rekap mingguan |
 | The trial without the BTC filter: start, trades and how they ended | Uji tanpa filter BTC |
 

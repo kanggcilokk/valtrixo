@@ -8,6 +8,7 @@ import { useLiveData } from "@/components/LiveData";
 import { ErrorNote, Loading } from "@/components/States";
 import { ActionLink, Chip, DecisionChip, Figure, Figures, gainTone, inlineLink, Mark, Notice, PaperChip, Panel, type Tone } from "@/components/ui";
 import { usdt, when } from "@/lib/format";
+import { afterChoice, PURPOSE_NAME } from "@/lib/purpose";
 import { MODE_NAMES, paperMarket } from "@/lib/paper";
 import { NEED_LABEL, climb, headline, ladderOf, needText, resultOf, todos, type Todo } from "@/lib/summary";
 import type { AlertSettings, Decision, DecisionList, GuardState, PaperMode, PaperNeed, PaperResponse, PortfolioOverview, RiskStatus } from "@/lib/types";
@@ -169,7 +170,7 @@ function Holding({ list, p }: { list: Decision[]; p: PortfolioOverview | null })
       help={
         <p>
           Kiri garis = stop, kanan = target, kotak putih = harga sekarang. Persen di stop dan target dihitung dari harga sekarang. Kalau harga lewat stop, sarannya berubah jadi JUAL atau TUTUP. Koin yang tidak ikut sinyal
-          memakai garis stop umum yang lebih longgar dan tidak punya target.
+          dinilai sesuai tujuan yang kamu pilih di Portfolio.
         </p>
       }
     >
@@ -194,13 +195,17 @@ function Holding({ list, p }: { list: Decision[]; p: PortfolioOverview | null })
                   </p>
                   <p className="mt-1 text-xs text-muted">
                     {where}
-                    {d.details.mode ? `, sinyal ${MODE_NAMES[d.details.mode] ?? d.details.mode}` : spot ? ", bukan dari sinyal" : ""}
+                    {d.details.mode ? `, sinyal ${MODE_NAMES[d.details.mode] ?? d.details.mode}` : spot ? `, ${d.details.purpose ? PURPOSE_NAME[d.details.purpose] : "tujuan belum dipilih"}` : ""}
                   </p>
                   {notes.length ? <p className="mt-1 text-xs text-brass">{notes.join(" ")}</p> : null}
                 </div>
                 {result !== null ? <span className={`num text-md font-semibold ${gainTone(result)}`}>{pct(result)}</span> : null}
               </div>
-              <Ladder {...ladderOf(d, spot && alone ? held?.avg_cost : null)} />
+              {d.details.purpose === "long" || d.details.purpose === "keep" ? (
+                <p className="max-w-3xl text-muted">{d.reasons.join(" ")}</p>
+              ) : (
+                <Ladder {...ladderOf(d, spot && alone ? held?.avg_cost : null)} />
+              )}
             </li>
           );
         })}
@@ -281,7 +286,7 @@ export function SummaryView() {
   const guard = useApi<GuardState>("guard", 60_000);
   const alerts = useApi<AlertSettings>("alerts/settings", 300_000);
 
-  const d = decisions.data;
+  const d = decisions.data && { ...decisions.data, decisions: afterChoice(decisions.data.decisions, portfolio.data?.holdings ?? []) };
   const errors = [decisions.error, paper.error, risk.error, status.error].filter((x): x is string => x !== null);
   const known =
     d && paper.data && risk.data && status.data && now !== null

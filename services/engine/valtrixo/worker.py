@@ -32,6 +32,7 @@ from valtrixo.forecast.service import ForecastService
 from valtrixo.forecast.store import read_status
 from valtrixo.market.binance_rest import BinanceBannedError, BinanceRestClient, BinanceRestrictedLocationError
 from valtrixo.market.futures_data import FuturesDataService
+from valtrixo.market.onchain import OnchainService
 from valtrixo.market.rate_limit import WeightLimiter
 from valtrixo.paper.live import SignalEngine
 from valtrixo.scanner.engine import MarketDataEngine
@@ -57,6 +58,8 @@ class Supervisor:
         self.jobs = BacktestJobs(settings, self.sessions)
         self.futures_data = FuturesDataService(settings, self.sessions)  # futures universe, candles, metrics
         self.forecasts = ForecastService(settings, self.sessions)  # issues and scores price forecasts
+        self.onchain = OnchainService(settings, self.sessions)  # daily fundamentals
+        self._onchain_task: asyncio.Task[None] | None = None
         self.signals = SignalEngine(
             settings, self.sessions, ai_client_factory=lambda: AIClient(provider_config(settings))
         )
@@ -107,6 +110,7 @@ class Supervisor:
         details["retry_at"] = self._retry_at_ms or None
         details["futures"] = self.futures_data.status()
         details["forecasts"] = self.forecasts.status()
+        details["onchain"] = self.onchain.status()
         details["decisions"] = {
             "enabled": self.settings.decision_engine_enabled,
             "evaluation": read_status(self.settings.data_dir, "evaluation"),
@@ -151,6 +155,19 @@ class Supervisor:
             self.observed = "stopped"
             self._retry_at_ms = 0
 
+    def _fetch_onchain(self) -> None:
+        """Beside the loop: a slow answer from outside must not hold up the signals."""
+        if self._onchain_task is not None and not self._onchain_task.done():
+            return
+
+        async def work() -> None:
+            try:
+                await self.onchain.tick()
+            except Exception:
+                log.exception("worker.onchain_tick_failed")
+
+        self._onchain_task = asyncio.create_task(work())
+
     async def _score_ai(self) -> None:
         """Forward-score AI predictions against the candles that closed after them."""
         try:
@@ -186,6 +203,7 @@ class Supervisor:
                     except Exception:
                         log.exception("worker.signals_tick_failed")
                     if self._desired == "running":
+                        self._fetch_onchain()
                         try:
                             await self.forecasts.tick()  # after signals, a few symbols at a time
                         except Exception:
@@ -209,6 +227,11 @@ class Supervisor:
                 await self.futures_data.aclose()
             with contextlib.suppress(Exception):
                 await self.forecasts.aclose()
+            if self._onchain_task is not None:
+                self._onchain_task.cancel()
+                await asyncio.gather(self._onchain_task, return_exceptions=True)
+            with contextlib.suppress(Exception):
+                await self.onchain.aclose()
             with contextlib.suppress(Exception):
                 await self._heartbeat()
             await self.db.dispose()

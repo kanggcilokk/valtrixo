@@ -75,6 +75,7 @@ class AssetPatch(BaseModel):
     note: Annotated[str | None, Field(max_length=1000)] = None
     invalidation_price: Positive | None = None
     clear_invalidation: bool = False
+    purpose: Literal["short", "long", "keep"] | None = None  # what it is held for; None: leave it
 
 
 class AuditOut(BaseModel):
@@ -137,6 +138,7 @@ class HoldingOut(BaseModel):
     last_at: datetime | None
     note: str | None
     invalidation_price: DecimalStr | None
+    purpose: Literal["short", "long", "keep"] | None  # None: not chosen yet
 
 
 class PortfolioWarning(BaseModel):
@@ -161,6 +163,48 @@ class OverviewOut(BaseModel):
     holdings: list[HoldingOut]
     closed: list[HoldingOut]
     warnings: list[PortfolioWarning]
+
+
+class MarketOut(BaseModel):
+    """BTC as the long-term rule sees it."""
+
+    kind: Literal["healthy", "cheap", "weak", "unknown"]
+    hold: bool
+    since: datetime
+    distance_pct: float  # BTC from its 200-day average
+    mvrv: float | None
+
+
+class RangeOut(BaseModel):
+    days: int
+    low: float
+    high: float
+    inside: float  # share of the cases in history that ended inside such a range
+
+
+class FundamentalsOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    as_of: datetime
+    market_cap: float | None
+    size: Literal["large", "medium", "small"] | None
+    supply_change_pct: float | None
+    active_addresses: float | None
+    active_change_pct: float | None
+    mvrv: float | None
+
+
+class OutlookOut(BaseModel):
+    """A coin over months: the market, the range its own volatility allows, and its fundamentals. No direction
+    is predicted: nothing that was tested did that better than today's price."""
+
+    asset: str
+    price: float | None  # the last daily close, which the ranges start from
+    volatility_pct: float | None
+    market: MarketOut | None
+    ranges: list[RangeOut]
+    fundamentals: FundamentalsOut | None
+    test: dict[str, Any] | None  # the rule's newest history test on this server
 
 
 class AssetDetailOut(BaseModel):

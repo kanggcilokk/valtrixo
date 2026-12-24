@@ -790,6 +790,8 @@ class PortfolioAsset(Base):
     note: Mapped[str | None] = mapped_column(Text)  # the owner's reason for holding it
     invalidation_price: Mapped[Decimal | None] = mapped_column(Numeric)  # optional, set by the owner
     tracked_changed_at: Mapped[datetime | None] = _ts()
+    # what it is held for: "short" (holdings.py), "long" (longterm.py) or "keep" (not sold); None: not chosen
+    purpose: Mapped[str | None] = mapped_column(String(5))
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
@@ -798,6 +800,7 @@ class PortfolioAsset(Base):
     __table_args__ = (
         CheckConstraint(f"asset {ASSET_CODE_SQL}", name="asset_code"),
         CheckConstraint("invalidation_price IS NULL OR invalidation_price > 0", name="invalidation_positive"),
+        CheckConstraint("purpose IN ('short','long','keep')", name="purpose"),
     )
 
 
@@ -972,6 +975,32 @@ class Forecast(Base):
 
 
 # ----------------------------------------------------------------------------------- decision engine (step 4)
+class CoinDay(Base):
+    """Fundamentals of one coin on one day, from Coin Metrics (``market/onchain.py``). Measures it does not
+    have for a coin are empty."""
+
+    __tablename__ = "coin_days"
+
+    asset: Mapped[str] = mapped_column(String(20), nullable=False)
+    day: Mapped[datetime] = _ts(nullable=False)
+    price: Mapped[float | None] = mapped_column(Float)  # to check that it is the same coin as on Binance
+    market_cap: Mapped[float | None] = mapped_column(Float)
+    mvrv: Mapped[float | None] = mapped_column(Float)  # price over what holders paid on average
+    active_addresses: Mapped[float | None] = mapped_column(Float)
+
+    __table_args__ = (PrimaryKeyConstraint("asset", "day"),)
+
+
+class CoinSource(Base):
+    """Coins whose fundamentals were asked for, so that one Coin Metrics does not have is not asked for a year
+    of history again and again."""
+
+    __tablename__ = "coin_sources"
+
+    asset: Mapped[str] = mapped_column(String(20), primary_key=True)
+    asked_at: Mapped[datetime] = _ts(nullable=False)
+
+
 class SetupRecord(Base):
     """How the setups of one strategy did in history, by the decision engine's rules and after costs. Only a
     strategy whose record is not a loss may produce signals. ``strategy_key`` 'engine' holds the walk-forward

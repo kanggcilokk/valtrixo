@@ -108,7 +108,7 @@ valtrixo/
 | Module | Responsibility | Depends on |
 | --- | --- | --- |
 | `core` | Settings, timeframe arithmetic, typed domain models | — |
-| `market` | Binance I/O, validation, aggregation, universe rules. `aggregator` and `validation` are pure (no I/O). | `core` |
+| `market` | Binance I/O, validation, aggregation, universe rules; fundamentals from Coin Metrics (`onchain`). `aggregator` and `validation` are pure (no I/O). | `core` |
 | `db` | Schema, migrations, idempotent repositories | `core`, `market` (types only) |
 | `scanner` | Orchestrates market → db; computes freshness; scanner runs | `market`, `db` |
 | `risk` | Position sizing and journal statistics; pure functions with no I/O | — |

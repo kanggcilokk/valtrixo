@@ -87,6 +87,7 @@ def settings(tmp_path: Path, **over: Any) -> Settings:
         "FORECAST_MODEL_ENABLED": True,
         "FORECAST_TRAIN_DAYS": DAYS,
         "VALTRIXO_DATA_DIR": str(tmp_path),
+        "ONCHAIN_ENABLED": False,  # no test may ask the real service
     }
     return Settings(**(base | over))
 

@@ -813,8 +813,10 @@ export interface Decision {
   reasons: string[];
   risks: string[];
   details: {
-    line?: number;
-    line_source?: "owner" | "auto" | "journal";
+    line?: number | null;
+    line_source?: "owner" | "auto" | "journal" | null;
+    /** What the coin is held for, on advice that follows no signal; null when that was not chosen. */
+    purpose?: Purpose | null;
     target?: number | null;
     sell_pct?: number | null;
     quantity?: string;
@@ -1190,6 +1192,39 @@ export interface PortfolioHolding {
   last_at: string | null;
   note: string | null;
   invalidation_price: string | null;
+  /** What it is held for; null until the owner chose. */
+  purpose: Purpose | null;
+}
+
+export type Purpose = "short" | "long" | "keep";
+
+export interface CoinOutlook {
+  asset: string;
+  /** The last daily close, which the ranges start from. */
+  price: number | null;
+  volatility_pct: number | null;
+  market: { kind: "healthy" | "cheap" | "weak" | "unknown"; hold: boolean; since: string; distance_pct: number; mvrv: number | null } | null;
+  ranges: { days: number; low: number; high: number; inside: number }[];
+  fundamentals: {
+    as_of: string;
+    market_cap: number | null;
+    size: "large" | "medium" | "small" | null;
+    supply_change_pct: number | null;
+    active_addresses: number | null;
+    active_change_pct: number | null;
+    mvrv: number | null;
+  } | null;
+  /** The long-term rule's newest history test on this server. */
+  test: {
+    verdict: "passed" | "failed";
+    checks: { code: "enough" | "middle" | "worst" | "general" | "halves"; passed: boolean }[];
+    from: number;
+    to: number;
+    buys: number;
+    coins: number;
+    ways: Partial<Record<"hold" | "general" | "long", { average_pct: number; middle_pct: number; worst_tenth_pct: number; won: number; fall_pct: number }>>;
+    spells: { at: number; price: number; after_pct: Partial<Record<"90" | "180" | "365", number>>; deepest_pct: number | null }[];
+  } | null;
 }
 
 export interface PortfolioOverview {

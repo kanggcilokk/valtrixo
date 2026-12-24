@@ -67,7 +67,8 @@ Base URL: the `valtrixo-api` service (locally `http://localhost:8000`). Interact
 | PUT | `/api/portfolio/transactions/{id}` | write | Edit; later transactions are recomputed; 409 when a later sale would no longer fit |
 | POST | `/api/portfolio/transactions/{id}/reverse` | write | Cancel; it stays in the history; 409 when a later sale depends on it |
 | GET | `/api/portfolio/assets/{asset}` | read | One coin's holding and every transaction that changed it (fees paid in it included) |
-| PATCH | `/api/portfolio/assets/{asset}` | write | Tracking on or off, note, invalidation price |
+| PATCH | `/api/portfolio/assets/{asset}` | write | Tracking on or off, what it is held for (`purpose`: `short`, `long` or `keep`; the advice follows with the next 15m candle), note, invalidation price |
+| GET | `/api/portfolio/assets/{asset}/outlook` | read | A coin over months: BTC as the long-term rule sees it (`market`), tested price ranges for 90, 180 and 365 days, fundamentals from Coin Metrics, and the rule's newest history test. Parts without data are `null` or empty ([LONG_TERM.md](LONG_TERM.md)) |
 | GET | `/api/strategies` | read | Strategies (group `category`: `spot_short`, `futures` or `spot_long`; allowed `markets`; their own grid when they have one), rules, exit presets, default grid, modes |
 | POST | `/api/backtest/run` | write | Queue a backtest (202); the worker runs it |
 | GET | `/api/backtest/runs` | read | Recent backtests with headline metrics |

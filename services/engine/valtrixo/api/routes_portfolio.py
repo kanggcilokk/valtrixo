@@ -15,17 +15,23 @@ from valtrixo.api.schemas_portfolio import (
     AssetDetailOut,
     AssetPatch,
     AuditOut,
+    FundamentalsOut,
     HoldingOut,
+    MarketOut,
+    OutlookOut,
     OverviewOut,
     PortfolioWarning,
+    RangeOut,
     ReverseIn,
     TransactionIn,
     TransactionListOut,
     TransactionOut,
 )
+from valtrixo.core.timeframes import ms_to_datetime
 from valtrixo.db import mode_repo as mrepo
 from valtrixo.db import portfolio_repo as prepo
 from valtrixo.db.models import ModeTrade, PortfolioAsset, PortfolioTransaction, PortfolioTransactionAudit
+from valtrixo.decision import outlook as ol
 from valtrixo.portfolio.ledger import QUOTE, Kind, LedgerError, LedgerState, Tx, ValuedHolding, replay, value
 from valtrixo.portfolio.lots import split
 from valtrixo.portfolio.prices import PriceSource, PriceUnavailableError, UnknownSymbolError
@@ -251,8 +257,8 @@ async def reverse_transaction(
 async def patch_asset(
     asset: str, body: AssetPatch, session: SessionDep, prices: PricesDep, _: WriteRole
 ) -> AssetDetailOut:
-    """Turn tracking off (no more personal HOLD/SELL advice; history stays) or on, and keep a note or an
-    invalidation price."""
+    """Turn tracking off (no more personal HOLD/SELL advice; history stays) or on, say what the coin is held
+    for, and keep a note or an invalidation price. The advice follows with the next 15m candle."""
     row = await session.get(PortfolioAsset, asset.upper())
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "aset ini belum ada di portfolio")
@@ -265,6 +271,8 @@ async def patch_asset(
         row.invalidation_price = None
     elif body.invalidation_price is not None:
         row.invalidation_price = body.invalidation_price
+    if body.purpose is not None:
+        row.purpose = body.purpose
     await session.commit()
     return await asset_detail(asset, session, prices, _)
 
@@ -349,6 +357,7 @@ def _holding_out(
         last_at=v.last_at,
         note=row.note if row is not None else None,
         invalidation_price=row.invalidation_price if row is not None else None,
+        purpose=row.purpose if row is not None else None,
     )
 
 
@@ -428,4 +437,33 @@ async def asset_detail(asset: str, session: SessionDep, prices: PricesDep, _: Re
     return AssetDetailOut(
         holding=_holding_out(valued, row, meta),
         transactions=[_tx_out(t, audit.get(t.id), modes) for t in txs],
+    )
+
+
+@router.get("/assets/{asset}/outlook", response_model=OutlookOut)
+async def asset_outlook(asset: str, session: SessionDep, _: ReadRole) -> OutlookOut:
+    """The market, price ranges for the coming months, and the fundamentals of a coin."""
+    asset = asset.upper()
+    if await session.get(PortfolioAsset, asset) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "aset ini belum ada di portfolio")
+    now = int(_now().timestamp() * 1000)
+    report = await ol.test_report(session)
+    m = await ol.market(session, now)
+    c = await ol.coin(session, asset, now, report)
+    return OutlookOut(
+        asset=asset,
+        price=c.price,
+        volatility_pct=c.volatility_pct,
+        market=MarketOut(
+            kind=m.kind,
+            hold=m.hold,
+            since=ms_to_datetime(m.since),
+            distance_pct=m.distance_pct,
+            mvrv=m.mvrv,
+        )
+        if m is not None
+        else None,
+        ranges=[RangeOut(days=r.days, low=r.low, high=r.high, inside=r.inside) for r in c.ranges],
+        fundamentals=FundamentalsOut.model_validate(c.fundamentals) if c.fundamentals else None,
+        test=report,
     )

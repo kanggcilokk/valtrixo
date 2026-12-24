@@ -7,7 +7,7 @@ afterwards. The fingerprint is unique, so a restart or a repeated run cannot sen
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
 from typing import Any
 
@@ -22,6 +22,7 @@ from valtrixo.core.text import price_text
 from valtrixo.core.timeframes import ms_to_datetime, now_ms
 from valtrixo.db import decision_repo as drepo
 from valtrixo.db.models import AlertSettings, NotificationLog, Signal
+from valtrixo.decision import longterm as lt
 from valtrixo.decision.holdings import Advice
 from valtrixo.signals.exits import ExitPlan
 
@@ -143,6 +144,19 @@ def decision_text(
         layout.section("Alasan", layout.points([esc(x) for x in advice.reasons])) if advice.reasons else "",
         layout.section("Catatan", layout.points([esc(x) for x in advice.risks])) if advice.risks else "",
         layout.small(end),
+    )
+
+
+def long_term_text(m: lt.MarketNow, coins: Sequence[str], supported: bool) -> str:
+    """The long-term rule changed sides."""
+    title = "Jangka panjang: boleh pegang lagi" if m.hold else "Jangka panjang: di luar pasar dulu"
+    note = "" if supported else "Uji histori aturan ini belum lolos, jadi ini info, bukan saran."
+    return layout.message(
+        layout.title(layout.UP if m.hold else layout.DOWN, title),
+        f"{lt.market_words(m)} {lt.KIND_WORDS[m.kind]}",
+        layout.section("Buat koin jangka panjangmu", ", ".join(esc(c) for c in coins)),
+        lt.NOT_SAFE if m.kind == "cheap" else "",
+        layout.small(note) if note else "",
     )
 
 
