@@ -625,7 +625,7 @@ async def test_the_page_shows_what_runs_until_when_and_the_history_next_to_it(wo
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as api:
         empty = (await api.get("/api/decisions/paper", headers=R)).json()
         assert [m["mode"] for m in empty["modes"]] == [g[0] for g in ps.PAPER_GROUPS]
-        assert [m["every_hours"] for m in empty["modes"]] == [1, 1, 24, 1]
+        assert [m["every_hours"] for m in empty["modes"]] == [1, 1, 24, 1, 24]
         assert not any(m["passed"] for m in empty["modes"]) and empty["modes"][0]["started_at"] is None
         await healthy(world)
         await world.report()

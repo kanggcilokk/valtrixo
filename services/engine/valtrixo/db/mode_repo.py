@@ -94,6 +94,16 @@ async def by_id(session: AsyncSession, ids: Collection[int]) -> dict[int, ModeTr
     return {t.id: t for t in (await session.execute(q)).scalars()}
 
 
+async def last_closed(session: AsyncSession, mode: str, version: str) -> dict[str, ModeTrade]:
+    """Per coin the mode's trade that ended last."""
+    q = (
+        select(ModeTrade)
+        .where(ModeTrade.mode == mode, ModeTrade.version == version, ModeTrade.state == "closed")
+        .order_by(ModeTrade.exit_at, ModeTrade.id)
+    )
+    return {t.symbol: t for t in (await session.execute(q)).scalars()}
+
+
 async def recent(
     session: AsyncSession, version: str, market: str, since: datetime, without: Collection[str] = ()
 ) -> list[ModeTrade]:

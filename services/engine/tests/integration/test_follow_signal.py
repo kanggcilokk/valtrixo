@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from tests.integration.test_mode_paper_live import World, healthy, world  # noqa: F401
+from tests.integration.test_mode_paper_live import FALLING, RISING, World, healthy, world  # noqa: F401
 from tests.integration.test_portfolio_api import READ, WRITE, FakePrices
 from valtrixo.api.main import create_app
 from valtrixo.core.config import Settings
@@ -25,6 +25,7 @@ from valtrixo.db.models import (
 )
 from valtrixo.decision import modes as mo
 from valtrixo.decision import paper_service as ps
+from valtrixo.decision import trend as tr
 from valtrixo.decision.service import DecisionService
 from valtrixo.signals.bars import Bars
 
@@ -195,6 +196,59 @@ async def test_a_followed_futures_trade_in_the_journal(
     async with world.sessions() as s:
         (entry,) = (await s.execute(select(TradingJournal))).scalars()
         assert entry.exit_time is None  # only the owner closes it
+
+
+async def test_a_followed_short_on_btc_ends_when_its_trend_turns(
+    world: World,  # noqa: F811
+    api: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tr, "JOIN_DAYS", 10_000)  # BTC has been falling for a year here
+    await world.history("BTCUSDT", FALLING, 9e8)
+    await world.history("ETHUSDT", RISING / 10, 5e8)
+    await world.history("SOLUSDT", RISING, 2e8)
+    await world.report("futures_trend", side="both")
+    world.engine.decisions = DecisionService(world.engine.settings, world.engine)
+    await world.close()
+    await world.step()
+    signal = (await world.trades("futures_trend"))["BTCUSDT"]
+    offered = (await api.get("/api/decisions/linkable?market=futures")).json()
+    assert {(x["symbol"], x["side"], x["term"]) for x in offered} == {
+        ("BTCUSDT", "short", "trend"),
+        ("ETHUSDT", "long", "trend"),
+    }
+    price = world.last["BTCUSDT"]
+    entry = {
+        "symbol": "BTCUSDT",
+        "is_paper": False,
+        "market": "futures",
+        "side": "short",
+        "leverage": 1,
+        "quantity": "0.1",
+        "entry_price": f"{price:.2f}",
+        "entry_time": ms_to_datetime(world.now).isoformat(),
+        "mode_trade_id": signal.id,
+    }
+    created = await api.post("/api/journal", json=entry)
+    assert created.status_code == 201, created.text
+    sent = len(world.telegram.texts())
+    await world.step()
+    (mine,) = await own(world, "position")
+    assert mine.decision == "HOLD_SHORT" and mine.details["stop"] == pytest.approx(
+        price + 3 * signal.atr, rel=1e-3
+    )
+    assert mine.details["until"] is None and "dua dari tiga rata-rata" in " ".join(mine.reasons)
+    (told,) = world.telegram.texts()[sent:]
+    assert "ikut sinyal trend BTC dan ETH" in told and "Pasang stop itu sendiri" in told
+    # up a little every day, never through the stop: closed at the first close without a majority
+    for _ in range(40):
+        await world.next_midnight({"BTCUSDT": 1.012})
+        (mine,) = await own(world, "position")
+        if mine.decision == "CLOSE_SHORT":
+            break
+    said = " ".join(mine.reasons)
+    assert mine.decision == "CLOSE_SHORT" and ("sudah ganti arah" in said or "stop loss" in said)
+    assert "TUTUP SHORT BTC" in world.telegram.texts()[-1]
 
 
 async def test_a_long_term_position_is_sold_when_the_market_turns(

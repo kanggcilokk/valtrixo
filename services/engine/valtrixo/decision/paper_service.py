@@ -12,6 +12,9 @@ The short-term Spot mode also lists buy orders every morning at 00:00 UTC, for c
 level. An order is a trade that waits for its price; when it is hit a message says so, for those who placed
 it and for those who did not. Coins without an order get their signal when they break out, at any hour.
 
+The mode for BTC and ETH futures (``decision.trend``) is long, short or out, whatever the market filter says.
+It decides once a day and needs only those two contracts.
+
 Each short-term mode has spares: simpler versions of itself. Of them, the first that passed its test opens
 trades; the others only follow the ones they still have.
 
@@ -50,6 +53,7 @@ from valtrixo.decision import paper as pp
 from valtrixo.decision import paper_messages as text
 from valtrixo.decision import records as rec
 from valtrixo.decision import rules as dr
+from valtrixo.decision import trend as tr
 from valtrixo.forecast.features import Funding
 from valtrixo.forecast.history import BTC, in_spans, largest, month_starts, places
 from valtrixo.market.binance_futures import FuturesError
@@ -68,9 +72,11 @@ PAPER_GROUPS = (
     ("futures_hours_long", "futures_days_long"),
     ("spot_weeks",),
     ("futures_hours_fade", "futures_days_fade"),
+    ("futures_trend",),
 )
 PAPER_MODES = tuple(k for group in PAPER_GROUPS for k in group)
 NAMES = {
+    "futures_trend": "BTC dan ETH Futures, LONG atau SHORT (dicek tiap hari)",
     "spot_orders": "Spot jangka pendek (order pagi, sisanya dicek tiap jam)",
     "spot_hours": "Spot jangka pendek (dicek tiap jam)",
     "spot_days": "Spot jangka pendek (dicek tiap hari)",
@@ -91,7 +97,7 @@ def late_limit(m: mo.Mode) -> int:
     """How long after its candles closed a decision still makes sense; later, the next close decides."""
     if m.every < DAY_MS:
         return HOUR_MS // 2
-    return 3 * HOUR_MS if m.term == "days" else HOUR_MS
+    return HOUR_MS if m.term == "weeks" else 3 * HOUR_MS
 
 
 def selected() -> list[mo.Mode]:
@@ -125,6 +131,7 @@ class _Candidate:
     price: float
     atr: float
     volume: float
+    side: int = 0  # of a mode that takes both sides; 0: the mode's own
 
 
 class ModesPaper:
@@ -193,6 +200,10 @@ class ModesPaper:
         late = now - at
         btc = await self._daily(session, m.market, BTC, DAILY_BARS)
         known = len(btc) and int(btc.open_time[-1]) == day - DAY_MS
+        two = await self._coins(session, m, at) if m.term == "trend" else {}
+        if m.term == "trend":  # it has only two coins: wait for both
+            for b in two.values():
+                known = known and len(b) and int(b.open_time[-1]) == day - DAY_MS
         market = mo.market_now(btc) if known else None
         if market is None and (late <= late_limit(m) or state is None):
             return {"waiting": "candle harian BTC belum lengkap"}
@@ -210,19 +221,33 @@ class ModesPaper:
         state.strong, state.distance_pct = market["strong"], market["distance_pct"]
         state.since = ms_to_datetime(market["since"])
         await session.flush()
+        filtered = [x.key for x in selected() if x.market_filter]  # those that wait for a healthy market
         started = [
-            k for k, s in states.items() if s.version == mo.MODES_VERSION and k in PAPER_MODES and k != m.key
+            k for k, s in states.items() if s.version == mo.MODES_VERSION and k in filtered and k != m.key
         ]
+        first = next((k for k in chosen if k in filtered), None)
         if trial:
             pass  # ``run`` tells of all trials at once, and the market's turns are the modes' to tell
+        elif m.term == "trend":
+            if fresh:
+                key = f"modes:start:{mo.MODES_VERSION}:{m.key}"
+                stands = {symbol: tr.now(b, m.trend) for symbol, b in two.items()}
+                late_for = [
+                    (symbol, mo.SIDE_WORD[1 if x.vote > 0 else -1], x.days)
+                    for symbol, x in stands.items()
+                    if x is not None and x.days > tr.JOIN_DAYS
+                ]
+                body = text.trend_start_text(report.details, late_for)
+                await drepo.queue_message(session, key, "decision", body)
         elif fresh and started:  # it passed its test after the others had started
             by_key = {x.key: x for x in selected()}
             earlier = [by_key[k].every for k in siblings(m.key) if k in started]
             stops = ("harian" if min(earlier) >= DAY_MS else "per jam") if earlier else None
             body = text.joined_text(NAMES[m.key], stops, orders=bool(m.orders))
             await drepo.queue_message(session, f"modes:start:{mo.MODES_VERSION}:{m.key}", "decision", body)
-        elif m.key == chosen[0]:  # once, not per mode
-            await self._market_message(session, day, before, fresh, market, chosen)
+        elif m.key == first:  # once, not per mode
+            told = [k for k in chosen if k in filtered]
+            await self._market_message(session, day, before, fresh, market, told)
         new = 0
         if late > late_limit(m):
             state.note = (
@@ -305,6 +330,23 @@ class ModesPaper:
                 if paid is None:
                     return  # Binance Futures is unreachable: closed with the next candle
                 got = pp.follow_days(b, key, signal, first, t.price, t.atr, costs, m.side, paid)
+        elif m.term == "trend":
+            days = (run.bar - signal) // DAY_MS + tr.WARMUP_DAYS + 5
+            d1 = await self._daily(session, m.market, t.symbol, max(days, DAILY_BARS))
+            if not len(d1):
+                return
+            newest = int(d1.open_time[-1]) + DAY_MS
+            b = await self._bars(session, m.market, t.symbol, Timeframe.M15, 1000, newest, run.bar)
+            side = 1 if t.side == "long" else -1
+            entered = self._entered(t, side, costs)
+            got = pp.follow_trend(d1, b, signal, first, t.atr, side, m.trend, costs, entered)
+            if got.state == "closed":
+                paid = await self._funding(run, t.symbol, got)
+                if paid is None:
+                    return  # Binance Futures is unreachable: closed with the next candle
+                got = pp.follow_trend(d1, b, signal, first, t.atr, side, m.trend, costs, entered, paid)
+            if not len(b):
+                b = d1
         else:
             days = (run.bar - signal) // DAY_MS + mo.HORIZONS[-1] + 5
             d1 = await self._daily(session, m.market, t.symbol, max(days, DAILY_BARS))
@@ -314,9 +356,7 @@ class ModesPaper:
             d1 = d1.until(int(btc.close_time[-1]))  # a day is judged only when BTC's candle is there too
             newest = int(d1.open_time[-1]) + DAY_MS if len(d1) else first
             b = await self._bars(session, m.market, t.symbol, Timeframe.M15, 1000, newest, run.bar)
-            entered = None
-            if t.entry_at is not None and t.entry_price is not None:
-                entered = (_ms(t.entry_at), t.entry_price / (1 + costs.market_cost))
+            entered = self._entered(t, 1, costs)
             got = pp.follow_weeks(d1, b, signal, first, t.atr, mo.Market.of(btc), costs, entered)
             if not len(b):
                 b = d1
@@ -324,6 +364,13 @@ class ModesPaper:
             last = int(b.open_time[-1]) + b.timeframe.milliseconds
             got = pp.stopped_trading(got, float(b.close[-1]), last, run.bar + BAR_MS)
         await self._store(session, run, m, t, got, float(b.close[-1]) if len(b) else None)
+
+    @staticmethod
+    def _entered(t: ModeTrade, side: int, costs: ExecutionRules) -> tuple[int, float] | None:
+        """When a trade was entered, and the market price it paid for: without spread and slippage."""
+        if t.entry_at is None or t.entry_price is None:
+            return None
+        return _ms(t.entry_at), t.entry_price / (1 + side * costs.market_cost)
 
     async def _funding(self, run: _Run, symbol: str, t: pp.Trade) -> Funding | None:
         assert t.entry_ms is not None and t.exit_ms is not None
@@ -391,6 +438,11 @@ class ModesPaper:
     # --------------------------------------------------------------------------------------- new trades
     async def _coins(self, session: AsyncSession, m: mo.Mode, when: int) -> dict[str, Bars]:
         """Daily candles of the coins that count this month: the most traded ones by the 30 days before it."""
+        if m.term == "trend":
+            for x in tr.COINS:
+                if (m.market, x) not in self._days_of:
+                    self._days_of[m.market, x] = await self._daily(session, m.market, x, DAILY_BARS)
+            return {x: self._days_of[m.market, x] for x in tr.COINS}
         s = self.settings
         spot = m.market == "spot"
         symbols = (
@@ -438,7 +490,12 @@ class ModesPaper:
             busy |= {t.symbol for t in await mrepo.orders(session, m.key, placed)}
         late = [x for x, b in coins.items() if int(b.open_time[-1]) != day - DAY_MS]
         ready = {x: b for x, b in coins.items() if x not in busy and x not in late}
-        found = self._weeks(ready) if m.term == "weeks" else await self._days(session, m, ready, at)
+        if m.term == "trend":
+            found = self._trend(m, ready, await mrepo.last_closed(session, m.key, mo.MODES_VERSION))
+        elif m.term == "weeks":
+            found = self._weeks(ready)
+        else:
+            found = await self._days(session, m, ready, at)
         if late:
             state.note = f"{len(late)} koin dilewati karena candle hariannya telat."
         held = await self._held(session, m)
@@ -450,13 +507,13 @@ class ModesPaper:
             first = self._levels(m, c, at, now, costs)
             if first.state == "missed" or first.stop is None or first.stop_distance is None:
                 continue
-            value, worth = pp.position_value(held, first.stop_distance)
+            value, worth = pp.position_value(held, first.stop_distance, m.risk)
             row = ModeTrade(
                 mode=m.key,
                 version=mo.MODES_VERSION,
                 market=m.market,
                 symbol=c.symbol,
-                side="long" if m.side > 0 else "short",
+                side="long" if (c.side or m.side) > 0 else "short",
                 state="waiting",
                 taken=value > 0,
                 signal_at=ms_to_datetime(at),
@@ -579,7 +636,7 @@ class ModesPaper:
 
     async def _on_spot(self, session: AsyncSession, m: mo.Mode) -> set[str]:
         """Coins whose short-term Spot trade is running: a futures long on them is the same trade again."""
-        if m.market != "futures" or m.side < 0:
+        if m.market != "futures" or m.side < 0 or m.term == "trend":
             return set()
         spot = (*PAPER_GROUPS[0], mo.TRIALS[0]) if m.key in mo.TRIALS else PAPER_GROUPS[0]
         return {
@@ -592,8 +649,10 @@ class ModesPaper:
         if m.term == "days":
             nothing = rec.quarter_hours(Bars.from_candles(Timeframe.H1, []))
             return pp.follow_days(nothing, m.strategies[0], at, now, c.price, c.atr, costs, m.side)
-        stop = c.price - mo.WEEKS_STOP_ATR * c.atr
-        distance = 1 - stop / c.price
+        stop = (
+            tr.stop_of(c.price, c.atr, c.side) if m.term == "trend" else c.price - mo.WEEKS_STOP_ATR * c.atr
+        )
+        distance = abs(1 - stop / c.price)
         ok = mo.MIN_STOP < distance < mo.MAX_STOP
         return pp.Trade("waiting" if ok else "missed", stop=stop, stop_distance=distance)
 
@@ -605,6 +664,31 @@ class ModesPaper:
             if len(b) > mo.HORIZONS[-1] and mo.horizons_up(b.close)[-1] == 1.0 and np.isfinite(atr[-1]):
                 close = float(b.close[-1])
                 out.append(_Candidate(symbol, close, float(atr[-1]), close * float(b.volume[-1])))
+        return out
+
+    @staticmethod
+    def _trend(m: mo.Mode, coins: dict[str, Bars], last: dict[str, ModeTrade]) -> list[_Candidate]:
+        """BTC and ETH where all averages have come to agree, except on the side of a stop they have agreed on
+        since."""
+        out = []
+        for symbol, b in coins.items():
+            atr = ind.atr(b.high, b.low, b.close, 14)
+            if not len(b) or not np.isfinite(atr[-1]):
+                continue
+            vote = tr.votes(b.close, m.trend.days)
+            side = tr.wanted(int(vote[-1]), 0, m.trend)
+            if not side or tr.agreed_days(vote, m.trend)[-1] > tr.JOIN_DAYS:
+                continue
+            t = last.get(symbol)
+            if (
+                t is not None
+                and t.exit_at is not None
+                and (t.exit_reason, t.side) == ("stop", mo.SIDE_WORD[side])
+                and tr.held_back(b, m.trend, side, _ms(t.exit_at))
+            ):
+                continue
+            close = float(b.close[-1])
+            out.append(_Candidate(symbol, close, float(atr[-1]), close * float(b.volume[-1]), side))
         return out
 
     async def _days(

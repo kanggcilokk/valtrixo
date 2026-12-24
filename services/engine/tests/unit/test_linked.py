@@ -233,7 +233,7 @@ def test_the_messages_say_what_to_do() -> None:
 
 
 def test_every_mode_has_a_term_and_a_strategy() -> None:
-    assert {mo.term_of(m.key) for m in mo.MODES} == {"days", "weeks"}
+    assert {mo.term_of(m.key) for m in mo.MODES} == {"days", "weeks", "trend"}
     assert mo.term_of("spot_weeks_gone") == "weeks" and mo.term_of("gone") == "days"
     assert (
         mo.strategy_of("futures_hours_fade") == "fade_hourly_short" and mo.strategy_of("gone") == "trend_1d"

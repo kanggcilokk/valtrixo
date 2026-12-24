@@ -518,6 +518,7 @@ def test_modes_have_unique_keys_and_every_comparison_belongs_to_a_mode() -> None
     assert len(set(keys)) == len(keys) and all(len(mo.row_key(m)) <= 40 for m in mo.MODES)
     assert all(m.of is None or m.of in keys for m in mo.MODES)
     assert [m.key for m in mo.MODES if m.of is None] == [
+        "futures_trend",
         "spot_orders",
         "spot_hours",
         "spot_weeks",

@@ -3,6 +3,7 @@
 import type { PaperMode, PaperTrade } from "./types";
 
 export const MODE_NAMES: Record<string, string> = {
+  futures_trend: "BTC + ETH, LONG/SHORT",
   spot_orders: "Spot jangka pendek",
   spot_hours: "Spot jangka pendek",
   spot_days: "Spot jangka pendek",
@@ -45,6 +46,7 @@ const clock = (v: string) =>
 
 export function waitingNote(t: Pick<PaperTrade, "state" | "until" | "hits">, term: PaperMode["term"]): string {
   if (t.state === "open") return t.hits.length ? `${t.hits.at(-1)?.toUpperCase()} tercapai` : "Posisi berjalan";
+  if (term === "trend") return "Masuk di candle berikutnya";
   if (term === "weeks" || !t.until) return "Dibeli di candle berikutnya";
   return `Menunggu harga di zona entry, sampai ${clock(t.until)}`;
 }
@@ -61,6 +63,7 @@ export function cadence(m: Pick<PaperMode, "every_hours"> & { mode?: string }): 
 /** What the market filter says now, and what follows from it. */
 export function paperMarket(modes: PaperMode[]): { text: string; then: string } {
   const known = modes.find((m) => m.strong !== null && m.distance_pct !== null);
+  const both = modes.some((m) => m.active && !m.filtered);
   if (!known) {
     const passed = modes.some((m) => m.passed);
     return passed
@@ -75,10 +78,12 @@ export function paperMarket(modes: PaperMode[]): { text: string; then: string } 
     ? `, sejak ${new Date(known.since).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })}`
     : "";
   return known.strong
-    ? { text: `BTC ${away}% di atas rata-rata 200 harinya${since}.`, then: "Mode-nya boleh membuka trade baru kalau ada setup." }
+    ? { text: `BTC ${away}% di atas rata-rata 200 harinya${since}.`, then: "Semua mode boleh membuka trade baru kalau ada setup." }
     : {
         text: `BTC ${away}% di bawah rata-rata 200 harinya${since}.`,
-        then: "Selama itu tidak ada trade baru dan uangnya tetap USDT. Kamu dikabari di Telegram begitu pasarnya sehat lagi.",
+        then: both
+          ? "Mode yang cuma beli menunggu. LONG/SHORT di BTC dan ETH tetap jalan."
+          : "Selama itu tidak ada trade baru dan uangnya tetap USDT. Kamu dikabari di Telegram begitu pasarnya sehat lagi.",
       };
 }
 

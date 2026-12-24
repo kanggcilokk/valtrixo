@@ -826,7 +826,7 @@ export interface Decision {
     result_pct?: number;
     /** Set when the advice follows a signal: its mode, and the levels worked out from the owner's entry. */
     mode?: string;
-    term?: "days" | "weeks";
+    term?: "days" | "weeks" | "trend";
     stage?: string;
     stop?: number | null;
     targets?: number[];
@@ -938,8 +938,8 @@ export interface OlderYears {
 /** The test of one trading mode on history. */
 export interface ModeReport {
   mode: string;
-  term: "days" | "weeks";
-  side: "long" | "short";
+  term: "days" | "weeks" | "trend";
+  side: "long" | "short" | "both";
   compare_with: string | null;
   from: number;
   to: number;
@@ -947,6 +947,8 @@ export interface ModeReport {
   checks: { code: ModeCheck; passed: boolean }[];
   account: AccountFigures & { taken: number; used_pct: number };
   double_cost: AccountFigures;
+  /** After Indonesia's tax on every sale, at a licensed exchange and abroad. Missing in older results. */
+  after_tax?: Record<"local" | "abroad", AccountFigures & { tax_pct: number }>;
   halves: AccountFigures[];
   without_best: AccountFigures & { left_out: number };
   /** Accounts with the same coins and exits that got in at random moments. Only for short-term candidates. */
@@ -1011,7 +1013,7 @@ export interface GuardState {
 export interface Linkable {
   id: number;
   mode: string;
-  term: "days" | "weeks";
+  term: "days" | "weeks" | "trend";
   market: "spot" | "futures";
   symbol: string;
   side: "long" | "short";
@@ -1062,9 +1064,11 @@ export interface PaperNeed {
 export interface PaperMode {
   mode: string;
   market: "spot" | "futures";
-  term: "days" | "weeks";
+  term: "days" | "weeks" | "trend";
   /** How often it looks for new trades. */
   every_hours: number;
+  /** It waits for a healthy market. */
+  filtered: boolean;
   /** May open trades. False for a version that another one replaced. */
   active: boolean;
   passed: boolean;
@@ -1086,10 +1090,29 @@ export interface PaperMode {
   finished: PaperTrade[];
 }
 
+/** BTC or ETH by the rule of the mode that is long or short. The prices are for a daily close, with today's averages. */
+export interface TrendCoin {
+  symbol: string;
+  at: string;
+  close: number;
+  averages: { days: number; value: number; side: "long" | "short" }[];
+  /** All averages on one side. */
+  agreed: "long" | "short" | null;
+  /** For so many daily closes in a row. */
+  agreed_days: number;
+  /** Too many of them to join the trend now. */
+  late: boolean;
+  long_above: number | null;
+  short_below: number | null;
+  out_long: number | null;
+  out_short: number | null;
+}
+
 export interface PaperResponse {
   enabled: boolean;
   version: string;
   modes: PaperMode[];
+  trend: TrendCoin[];
   /** The buys that the BTC filter holds back, followed apart from the modes. */
   trials: PaperMode[];
 }

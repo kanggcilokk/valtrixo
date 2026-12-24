@@ -56,7 +56,7 @@ def test_a_silent_week_says_so() -> None:
         "<b>Perlu kamu kerjakan</b>\nTidak ada.",
         "BTC 61,240, <b>-3.2%</b> dalam seminggu.",
         "30% di bawah rata-rata 200 harinya, sejak 13 Nov.",
-        "semua mode diam",
+        "mode yang cuma beli diam",
         "Belum ada yang memenuhi semua syarat",
         "belum lolos uji",
     ):
@@ -85,7 +85,7 @@ def test_a_busy_week() -> None:
         "JUAL SEBAGIAN ETH",
         "3 dibuka, 2 selesai (rata-rata <b>+2.1%</b>), 2 masih jalan.",
         "Spot pendek   12/30  +4.2%",
-        "Hari pasar sehat: 41 dari 60.",
+        "Hari yang terhitung: 41 dari 60.",
         "Nilai <b>21,900.28 USDT</b>",
         "+312.40 USDT (+1.4%)",
         "SOL  -3.1%",

@@ -92,9 +92,9 @@ export function MarketGauge({ distance }: { distance: number }) {
           <span className="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rotate-45 border-2 border-panel bg-paper" style={{ left: `${at}%` }} />
         </div>
         <div className="mt-1.5 grid grid-cols-3 text-xs text-muted">
-          <span>Mode diam</span>
+          <span>Beli menunggu</span>
           <span className="text-center">Rata-rata 200 hari</span>
-          <span className="text-right">Mode boleh masuk</span>
+          <span className="text-right">Boleh beli</span>
         </div>
       </div>
     </figure>

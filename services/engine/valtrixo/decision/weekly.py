@@ -42,6 +42,7 @@ SETTLE_MS = 30 * MINUTE_MS
 LATEST_MS = 36 * HOUR_MS
 SHOWN = 5  # coins listed by name
 NAMES = {
+    "futures_trend": "BTC dan ETH",
     "spot_orders": "Spot pendek",
     "spot_hours": "Spot pendek",
     "spot_days": "Spot pendek",
@@ -124,7 +125,9 @@ def _market(w: Week) -> list[str]:
     if w.market is not None:
         words = market_words(w.market["strong"], w.market["distance_pct"]).removeprefix("BTC ")
         what = (
-            "Mode boleh membuka trade baru." if w.market["strong"] else "Mode tidak membuka trade baru dulu."
+            "Mode boleh membuka trade baru."
+            if w.market["strong"]
+            else "Mode yang cuma beli tidak membuka trade baru dulu."
         )
         since = layout.day(ms_to_datetime(w.market["since"]))
         lines.append(f"{words[0].upper()}{words[1:]}, sejak {since}. {what}")
@@ -134,7 +137,7 @@ def _market(w: Week) -> list[str]:
 def _paper(w: Week) -> list[str]:
     if not (w.opened or w.ended or w.running):
         if w.market is not None and not w.market["strong"]:
-            return ["Tidak ada. Wajar, semua mode diam selama BTC di bawah rata-rata 200 harinya."]
+            return ["Tidak ada. Wajar, mode yang cuma beli diam selama BTC di bawah rata-rata 200 harinya."]
         return ["Tidak ada setup yang memenuhi syarat."]
     average = sum(w.ended) / len(w.ended) if w.ended else 0.0
     ended = f"{len(w.ended)} selesai" + (f" (rata-rata <b>{_signed(average)}</b>)" if w.ended else "")
@@ -155,7 +158,7 @@ def _since(rows: Sequence[Row]) -> str:
         return layout.section("Sejak uji coba dimulai", "Belum ada mode yang lolos uji histori.")
     days = sorted({min(r.days, rd.MIN_DAYS) for r in going})
     seen = f"{days[0]}" if len(days) == 1 else f"{days[0]} sampai {days[-1]}"
-    lines.append(f"Hari pasar sehat: {seen} dari {rd.MIN_DAYS}.")
+    lines.append(f"Hari yang terhitung: {seen} dari {rd.MIN_DAYS}.")
     done = [r.name for r in going if r.ready]
     if done:
         lines.append(f"<b>{', '.join(done)}</b> sudah memenuhi semua syarat uang asli. Cek Ringkasan dulu.")

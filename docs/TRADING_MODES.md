@@ -10,6 +10,9 @@ no edge: −0.08R per trade on Spot and 0.00R on futures. The owner wants two ki
 saying how much it usually makes and until when. Before such signals exist, both ways of trading have to show that they
 work.
 
+**BTC and ETH futures, long and short (step 5g)** are the app's main signal once their test passes: long, short or wait,
+whatever the market filter says ("BTC and ETH, long and short" below).
+
 **Morning orders (step 5f)** come first for Spot once they pass their test: buy orders that are placed at the level every
 morning, with the hourly signals for the other coins ("Orders in the morning" below).
 
@@ -31,7 +34,9 @@ and the short mode keep their rules.
 | Sell | stop 2 ATR, targets at 2R and 4R, trailing stop, a week at most | at most two of the four horizons are still up, BTC falls below its average, or a stop 3 daily ATR below the entry |
 | Tested on | three years, hourly candles | from January 2019, daily candles |
 
-Every mode trades the same account: 1% risk per trade, at most 10 positions, at most 20% of the money in one coin, never
+The mode for BTC and ETH futures has rules of its own, in its own section below.
+
+Every mode trades the same account: 1% risk per trade (1.5% for BTC and ETH futures), at most 10 positions, at most 20% of the money in one coin, never
 more than the account's own money, valued every day. The owner's risk settings are not used, so results can be compared
 over time. Which coins are the most traded is decided at the start of each month from the 30 days before; a coin that was
 delisted while held is valued at its last price.
@@ -50,15 +55,15 @@ Written down on 23 December 2026, before the test ran on the server.
 | `double_cost` | still a profit with twice the fees, slippage and spread |
 | `better_than_btc` | a profit, and more yearly return per unit of deepest fall than holding BTC |
 | `both_halves` | a profit in the first and in the second half of the period |
-| `better_than_random` | short-term modes, new in version 3: a better result than 95% of 200 accounts that made the same number of trades in the same coins with the same exits, but got in at random moments at which the mode could have traded. Since step 4i also met by 97.5% over the last three years and July 2020 to November 2023 together |
+| `better_than_random` | short-term modes and BTC and ETH futures, new in version 3: a better result than 95% of 200 accounts that made the same number of trades in the same coins with the same exits, but got in at random moments at which the mode could have traded. Since step 4i also met by 97.5% over the last three years and July 2020 to November 2023 together |
 | `older_years` | short-term modes, new in step 4i: a profit from July 2020 to November 2023 at double costs, with at least 30 trades |
 | `potential_right` | the share of winners it announced is within 10 points of what happened, and 35 to 65% of the winners fell in the range that should hold half |
 
 - **failed** (tidak lolos): one or more conditions missed. No signals.
 - **paper** (lolos, belum terbukti): all met. It may go on to PAPER signals in a next step.
 - **proven** (lolos, buktinya kuat): all met, and the lower bound of the average monthly result is above zero at a
-  level that allows for the thirteen candidates tested so far: Spot buys in five versions, futures buys in four, shorts
-  in three, the weeks mode in one.
+  level that allows for the fourteen candidates tested so far: Spot buys in five versions, futures buys in four, shorts
+  in three, the weeks mode and the mode for BTC and ETH in one each.
 
 Neither is permission to use real money; that comes after paper trading that resembles the test.
 
@@ -325,9 +330,77 @@ traded coins, sized by volatility. Rebuilt on the wide data it made about 0.9 in
 2019, on 5 as well as 50 coins, and nothing in the 14 months after its data ends (0% on 20 coins, against −13% for BTC). At equal sizing
 the weeks mode comes close to it (0.76 against 0.90 on 50 coins), so it was not replaced.
 
+## BTC and ETH, long and short
+
+Written down on 24 December 2026, before the test on the server's futures candles. Code: `decision/trend.py`.
+
+| | |
+| --- | --- |
+| Coins | BTCUSDT and ETHUSDT futures, 1x |
+| Looked at | once a day, on the daily close (00:00 UTC, 07:00 WIB) |
+| Long | the close is above its 20, 50 and 100-day averages |
+| Short | the close is below all three |
+| Out | two of the three have changed sides, or a stop 3 daily ATR from the entry. No target, no time limit |
+| A side changes | only when the close is 2% past the average, so that a price that hangs around one does not make a trade every day |
+| After a stop | the same side waits until the three have disagreed once |
+| At its start only | a trend on which the averages have agreed for more than five closes is not joined |
+| Size | 1.5% of the account at risk, at most 20% of it per coin, no borrowed money |
+| Market filter | none: a falling market is a side too |
+| Tested on | Binance Futures' own daily candles and funding, from March 2020 |
+
+**Why this one.** The owner wants to trade futures actively, long and short. What professional trend followers publish has
+the same few traits: few trades, small risk, both sides, exits by the trend and not by a target. The three averages are round
+numbers from that literature, not the best of a search.
+
+**What was measured before the server's test**, with the application's own code on daily **Spot** candles as a stand-in,
+futures fees, 0.05% slippage, spread, and a constant funding of 0.02% a day paid by longs (March 2020 to 21 December 2026):
+
+| | Result | A year | Deepest fall |
+| --- | --- | --- | --- |
+| The rule, 97 trades, 48% won, +11.7% on average | +269% | +21% | 15% |
+| Costs doubled | +260% | +21% | 15% |
+| After a tax of 0.21% on every sale | +261% | +21% | 15% |
+| After a tax of 1% on every sale | +230% | +19% | 15% |
+| Without its five best trades | +63% | +7% | 16% |
+| Long only / short only | +184% / +29% | +17% / +4% | 15% / 10% |
+| Averages of 10, 30 and 60 / 30, 60 and 120 days | +199% / +256% | +17% / +20% | 16% / 15% |
+| Out as soon as one average turns | +170% | +16% | 11% |
+| A day late | +238% | +20% | 15% |
+| Accounts that follow the same sides at the wrong time, middle of 200 | +24% | | |
+| Holding BTC | +429% | +28% | 77% |
+
+Per year: +46 (2020), +51 (2021), 0 (2022), +19 (2023), +9 (2024), +8 (2025), +20 (2026).
+
+**What speaks against it.**
+
+- Holding BTC earned more. This rule earned with a fifth of the fall, and it depends on a few large moves: without the five best
+  trades little is left.
+- Half of the result is from 2020 and 2021. Over the last three years it was about 10% a year after a tax of 1%.
+- Many variants were tried on the same prices before this one was written down, and BTC and ETH are the two coins that did well.
+  The neighbours above say that the exact numbers do not matter much; they do not remove that advantage.
+- About 14 trades a year for both coins together. It is swing trading, not day trading, and the 30 finished trades asked for
+  before real money take about two years.
+
+**Why only at the start of a trend.** Getting in on every day on which the averages agreed, instead of on the first: shorts
+after 11 to 20 days earned nothing on average (−0.01 of the risk), after 21 to 40 days −0.15 and later −0.23; longs still
+earned. The test starts nearly every trade on the first day, so a late start is something it says nothing about. On 21 December
+2026 BTC had been a short for 44 days, so PAPER starts with waiting.
+
+**Tried and left out**, on BTC and ETH or on the wide daily data: breakouts, pullbacks and range trades on hourly candles,
+liquidity and order-block rules ("smart money"), and higher shares of winners by taking profit early. They lost or earned nothing
+after costs; a version that won 79% of its trades still ended at −5%. The same trend rule on the other large coins: long about +12%
+a year, short −5%, so no shorts on other coins.
+
+**Tax.** Every mode's report now also gives its result after Indonesia's tax on crypto sales since August 2025: 0.21% at
+licensed exchanges in Indonesia, 1% abroad (`after_tax`). It is taken from the position's value on every trade, winners and losers.
+Whether and how it applies to futures is for a tax adviser to say.
+
+**On the pages.** Ringkasan and Sinyal show one card per coin: LONG, SHORT or TUNGGU, the three averages, the daily close that
+changes something, and for a running trade its stop, size and what a stop costs. The cards appear only once the mode has passed.
+
 ### Expect long silences
 
-Buys wait while BTC is below its 200-day average. That kept both buying modes out of the market in 2022, and it is so again since the close of 12 November 2026: on 21
+The modes that only buy wait while BTC is below its 200-day average. That kept both buying modes out of the market in 2022, and it is so again since the close of 12 November 2026: on 21
 December BTC was 34% below it. The page says so above the results.
 
 ## Why these rules
@@ -346,6 +419,8 @@ counts.
 
 Since step 4e the modes that passed are followed on live prices. Nothing is bought or sold and no order is sent.
 
+- **BTC and ETH futures** are a group of their own. They wait for the daily candles of both coins, need no healthy market, pay the
+  real funding when they close, and send one message at the start, per trade and at its end.
 - **Which version.** `PAPER_GROUPS` in `decision/paper_service.py` lists each short-term mode with its spares: for Spot the
   morning orders, then the hourly signals, then the daily ones. The first that passed opens trades. When a better one passes
   later it takes over, with an account and a count of its own; the others finish the trades they have.
@@ -384,7 +459,9 @@ account ended at +4.19% in both. The hourly versions were replayed from 5 May to
 the same (made-up) funding. The morning orders were replayed over the same weeks: the same 48 orders at the same coins and
 days, of which the same 10 were hit in the same quarter of an hour, and the same 4 hourly signals, with the same result per
 trade. The account ended at +6.4% against +6.2%, because live an order's size is fixed when it is placed and the test sizes
-it by the price it was filled at. Unit tests repeat this on made-up prices, with funding.
+it by the price it was filled at. The mode for BTC and ETH futures was replayed from August 2025 to 20 December 2026 on Spot
+candles, without funding: the same 22 trades as the test, with the same result per trade, and +4.92% for the finished ones in
+both. Unit tests repeat this on made-up prices, with funding.
 
 ### When is it enough for real money?
 
@@ -394,7 +471,7 @@ them. They are in `decision/ready.py` and shown per mode on the Ringkasan page. 
 | Condition | Why |
 | --- | --- |
 | The mode passed its test on history | without that it opens no PAPER trades either |
-| 60 daily closes with BTC above its 200-day average since PAPER started | on other days it may not trade, so they show nothing |
+| 60 daily closes with BTC above its 200-day average since PAPER started; for BTC and ETH futures 60 daily closes, whatever BTC does | on other days it may not trade, so they show nothing |
 | 30 finished trades | fewer say nothing; the two below are not judged before that |
 | The average trade earned something after costs, and is at least the test's average minus 1.28 standard errors | a mode that works like its test fails this one time in ten by bad luck; one that earns far less fails it mostly |
 | The PAPER account never fell deeper than the test's account | the size of the losses has to match as well |
@@ -457,7 +534,8 @@ migration `0011`, which adds `mode_trades` and `mode_state`.
 ## Rollback
 
 1. **Switch off:** `MODES_PAPER_ENABLED=false`, restart worker and API. No new PAPER trades; those stored stay. Only the
-   trial without the filter: `TRIAL_MODES_ENABLED=false`.
+   trial without the filter: `TRIAL_MODES_ENABLED=false`. Only BTC and ETH futures: take `("futures_trend",)` out of
+   `PAPER_GROUPS`; its running trades are then no longer followed.
 2. **Previous release:** `migrate.sh --rollback <commit>` undoes migration `0011`: `mode_trades` and `mode_state` are
    dropped with the PAPER results in them. Nothing else changes.
 

@@ -18,6 +18,8 @@ export interface Todo {
   ladder?: LadderInput;
   href: string;
   link: string;
+  /** It has a card of its own on the page, so the list leaves it out. */
+  card?: boolean;
   /** What the AI can be asked to explain. */
   subject?: string;
   /** Colour of the title: selling all, selling a part, or nothing in particular. */
@@ -79,6 +81,9 @@ export function newSignals(paper: PaperResponse, now: number): { t: PaperTrade; 
     .sort((a, b) => b.t.signal_at.localeCompare(a.t.signal_at));
 }
 
+const KIND = { days: "jangka pendek", weeks: "jangka panjang", trend: "ikut trend" };
+const UNTIL = { days: "Ditutup paling lama 7 hari.", weeks: "Dipegang sampai trend-nya patah.", trend: "Dipegang sampai trend-nya balik arah." };
+
 function fromSignal(t: PaperTrade, m: PaperMode): Todo {
   const base = t.entry_price ?? t.price;
   const futures = t.market === "futures";
@@ -86,12 +91,13 @@ function fromSignal(t: PaperTrade, m: PaperMode): Todo {
     key: `signal-${t.id}`,
     rank: "signal",
     word: futures ? t.side.toUpperCase() : "BUY",
-    title: `${coin(t.symbol)}, ${futures ? "Futures" : "Spot"} jangka ${m.term === "weeks" ? "panjang" : "pendek"}`,
-    text: `${t.entry_price ? "PAPER sudah masuk di" : "Harga saat sinyal"} ${num(base)}. ${m.term === "weeks" ? "Dipegang sampai trend-nya patah." : "Ditutup paling lama 7 hari."}`,
+    title: `${coin(t.symbol)}, ${futures ? "Futures" : "Spot"} ${KIND[m.term]}`,
+    text: `${t.entry_price ? "PAPER sudah masuk di" : "Harga saat sinyal"} ${num(base)}. ${UNTIL[m.term]}`,
     ladder: { side: t.side, entry: base, stop: t.stop, targets: t.targets, hits: t.hits, price: priceFromResult(t.entry_price, t.result_pct, t.side) },
     href: "/signals",
     link: "Lihat sinyalnya",
     subject: `signal:${t.id}`,
+    card: m.term === "trend",
     tone: t.side === "short" ? "down" : "up",
   };
 }
@@ -203,6 +209,9 @@ export function needText(n: PaperNeed): string {
   if (n.code === "average") return `${pct(n.have)}, minimal ${n.need < 0.05 ? "di atas 0%" : pct(n.need)}`;
   return `-${n.have.toFixed(1)}%, batas -${n.need.toFixed(0)}%`;
 }
+
+/** What the days of a mode are counted in: those with a healthy market, or all of them. */
+export const needLabel = (n: PaperNeed, m: Pick<PaperMode, "filtered">) => (n.code === "days" && !m.filtered ? "Hari berjalan" : NEED_LABEL[n.code]);
 
 export const NEED_LABEL: Record<PaperNeed["code"], string> = {
   history: "Uji histori",

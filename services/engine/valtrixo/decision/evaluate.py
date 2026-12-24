@@ -41,6 +41,7 @@ from valtrixo.decision import longterm as lt
 from valtrixo.decision import modes as mo
 from valtrixo.decision import records as rec
 from valtrixo.decision import rules as dr
+from valtrixo.decision import trend as tr
 from valtrixo.forecast.history import BTC, Collected, History, HistoryError, in_spans, largest
 from valtrixo.forecast.train import (
     DAILY_WARMUP_DAYS,
@@ -305,6 +306,33 @@ async def evaluate_modes(
     return await asyncio.to_thread(judge_all)
 
 
+async def evaluate_trend(history: History, end: int, a: Assumptions) -> list[dict[str, Any]]:
+    """The mode that is long or short BTC and ETH, with its comparisons, on Binance Futures' own daily candles
+    and funding since both contracts have a 100-day average."""
+    modes = [m for m in mo.MODES if m.term == "trend"]
+    daily_from = tr.START - tr.WARMUP_DAYS * DAY_MS
+    daily = {s: await history.bars("futures", s, Timeframe.D1, daily_from, end, False) for s in tr.COINS}
+    funding = {s: await history.funding(s, tr.START, end, False) for s in tr.COINS}
+    newest = [int(b.open_time[-1]) + DAY_MS if len(b) else 0 for b in daily.values()]
+    if min(newest) < end:
+        raise HistoryError("candle harian futures BTC atau ETH belum lengkap")
+    costs = _costs("futures", a)
+    basket = rec.basket(daily, {s: [(tr.START, end)] for s in tr.COINS}, tr.START, end)
+
+    def work() -> list[dict[str, Any]]:
+        out = []
+        for m in modes:
+            rows = [t for s, b in daily.items() for t in tr.trades(s, b, m.trend, costs, funding[s])]
+            luck = None
+            if m.of is None:
+                luck = tr.random_totals(daily, m.trend, costs, funding, end, m.risk)
+            told = mo.report(m, rows, tr.START, end, daily[BTC], costs, basket, luck=luck)
+            out.append(_clean(told | {"coins": len(tr.COINS), "delisted_coins": 0, "delisted_known": True}))
+        return out
+
+    return await asyncio.to_thread(work)
+
+
 async def older_years(
     history: History, sessions: async_sessionmaker[AsyncSession] | None, market: str, a: Assumptions
 ) -> dict[str, dict[str, Any]]:
@@ -481,6 +509,20 @@ async def evaluate(
             out.append(e)
             print(describe(e), flush=True)
             release_memory()
+        if "futures" in markets and only in ("all", "modes", "trend"):
+            history.progress = lambda text: status.stage(f"uji BTC dan ETH: {text}")
+            try:
+                found = await evaluate_trend(history, end, assumptions)
+            except HistoryError as exc:  # the other modes do not wait for it; last week's result stays
+                log.warning("evaluate.trend_failed", extra=ctx(error=str(exc)))
+                print(f"futures_trend: tidak bisa diuji sekarang ({exc})", flush=True)
+            else:
+                if sessions is not None:
+                    async with sessions() as session, session.begin():
+                        await drepo.add_records(session, mode_rows(found))
+                reports += found
+                for r in found:
+                    print(describe_mode(r), flush=True)
         for market, term in ((m, t) for t in ("days", "weeks") for m in markets if only in ("all", "modes")):
             label = "jangka panjang" if term == "weeks" else "jangka pendek"
             older: dict[str, dict[str, Any]] = {}
@@ -579,7 +621,7 @@ def main(argv: list[str] | None = None) -> int:
     configure_logging(settings.log_level, settings.log_format)
     p = argparse.ArgumentParser(prog="python -m valtrixo.decision.evaluate")
     p.add_argument("--market", choices=("all", *MARKETS), default="all")
-    p.add_argument("--only", choices=("all", "engine", "modes", "holdings"), default="all")
+    p.add_argument("--only", choices=("all", "engine", "modes", "trend", "holdings"), default="all")
     p.add_argument("--dry-run", action="store_true", help="print the results and store nothing")
     args = p.parse_args(argv)
     if not settings.decision_engine_enabled and not args.dry_run:

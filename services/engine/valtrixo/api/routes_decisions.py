@@ -11,20 +11,25 @@ from typing import Annotated, Any, Literal
 import numpy as np
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from valtrixo.api.deps import ReadRole, SessionDep, SettingsDep
 from valtrixo.api.routes_forecast import TrainingOut, reported
 from valtrixo.api.schemas import DecimalStr
-from valtrixo.core.timeframes import HOUR_MS
+from valtrixo.core.timeframes import DAY_MS, HOUR_MS, Timeframe
 from valtrixo.db import decision_repo as drepo
+from valtrixo.db import futures_repo as frepo
 from valtrixo.db import mode_repo as mrepo
 from valtrixo.db import repositories as repo
 from valtrixo.db.models import AssetDecision, ModeTrade, SetupRecord, SignalEngineState
 from valtrixo.decision import modes as mo
 from valtrixo.decision import records as rec
 from valtrixo.decision import rules as dr
+from valtrixo.decision import trend as tr
+from valtrixo.decision.paper_service import DAILY_BARS
 from valtrixo.decision.progress import Progress, progress, trials
 from valtrixo.paper.live import OPEN_STATES
+from valtrixo.signals.bars import Bars
 from valtrixo.signals.strategies import STRATEGIES
 
 router = APIRouter(tags=["decisions"])
@@ -147,7 +152,7 @@ class LinkableOut(BaseModel):
 
     id: int
     mode: str
-    term: Literal["days", "weeks"]
+    term: Literal["days", "weeks", "trend"]
     market: Market
     symbol: str
     side: Literal["long", "short"]
@@ -176,8 +181,9 @@ class NeedOut(BaseModel):
 class PaperModeOut(BaseModel):
     mode: str
     market: Market
-    term: Literal["days", "weeks"]
+    term: Literal["days", "weeks", "trend"]
     every_hours: int  # how often it decides
+    filtered: bool  # it waits for a healthy market
     active: bool  # may open trades; false for a version that another one replaced
     passed: bool  # its history test, for this version
     started_at: datetime | None
@@ -196,10 +202,34 @@ class PaperModeOut(BaseModel):
     finished: list[PaperTradeOut]  # the newest first
 
 
+class AverageOut(BaseModel):
+    days: int
+    value: float
+    side: Literal["long", "short"]  # the side of it the close is on
+
+
+class TrendCoinOut(BaseModel):
+    """BTC or ETH by the rule of the mode that is long or short: where it stands and what would change that.
+    The prices are for a daily close, with today's averages."""
+
+    symbol: str
+    at: datetime  # the daily close it was judged on
+    close: float
+    averages: list[AverageOut]
+    agreed: Literal["long", "short"] | None  # all averages on one side
+    agreed_days: int  # for so many daily closes in a row; 0 while they do not
+    late: bool  # they have agreed for too long to join: the next trade waits for a new trend
+    long_above: float | None  # a close above it is a LONG; null when all agree already
+    short_below: float | None
+    out_long: float | None  # a close below it ends a LONG; null when it would be over already
+    out_short: float | None
+
+
 class PaperOut(BaseModel):
     enabled: bool
     version: str
     modes: list[PaperModeOut]
+    trend: list[TrendCoinOut]  # of the mode ``futures_trend``, whether it passed its test or not
     trials: list[PaperModeOut]  # what the market filter holds back; part of no mode
 
 
@@ -403,6 +433,7 @@ def _paper_mode(p: Progress, followed: Container[int]) -> PaperModeOut:
             "market": m.market,
             "term": m.term,
             "every_hours": m.every // HOUR_MS,
+            "filtered": m.market_filter,
             "active": p.active,
             "passed": p.report is not None,
             "started_at": state.started_at if state else None,
@@ -423,6 +454,37 @@ def _paper_mode(p: Progress, followed: Container[int]) -> PaperModeOut:
     )
 
 
+async def _trend(session: AsyncSession) -> list[TrendCoinOut]:
+    rule = mo.rule_of("futures_trend")
+    out = []
+    for symbol in tr.COINS:
+        candles = await frepo.closed_candles(session, symbol, Timeframe.D1, limit=DAILY_BARS)
+        d1 = Bars.from_candles(Timeframe.D1, candles)
+        x = tr.now(d1, rule)
+        if x is None:
+            continue
+        agreed = tr.wanted(x.vote, 0, rule)
+        out.append(
+            TrendCoinOut(
+                symbol=symbol,
+                at=datetime.fromtimestamp((int(d1.open_time[-1]) + DAY_MS) / 1000, UTC),
+                close=x.close,
+                averages=[
+                    AverageOut(days=n, value=v, side="long" if side > 0 else "short")
+                    for n, v, side in x.averages
+                ],
+                agreed=None if not agreed else "long" if agreed > 0 else "short",
+                agreed_days=x.days,
+                late=x.days > tr.JOIN_DAYS,
+                long_above=x.long_above,
+                short_below=x.short_below,
+                out_long=x.out_long,
+                out_short=x.out_short,
+            )
+        )
+    return out
+
+
 @router.get("/api/decisions/paper", response_model=PaperOut)
 async def paper(session: SessionDep, settings: SettingsDep, _: ReadRole) -> PaperOut:
     """PAPER trades of the modes that passed their history test, next to what that test promised.
@@ -433,6 +495,7 @@ async def paper(session: SessionDep, settings: SettingsDep, _: ReadRole) -> Pape
         enabled=settings.decision_engine_enabled and settings.modes_paper_enabled,
         version=mo.MODES_VERSION,
         modes=[_paper_mode(p, followed) for p in await progress(session, settings, now)],
+        trend=await _trend(session) if settings.futures_enabled else [],
         trials=[_paper_mode(p, followed) for p in await trials(session, settings, now)],
     )
 
@@ -448,7 +511,7 @@ async def linkable(session: SessionDep, _: ReadRole, market: Annotated[Market, Q
         LinkableOut(
             id=t.id,
             mode=t.mode,
-            term="weeks" if mo.term_of(t.mode) == "weeks" else "days",
+            term=mo.term_of(t.mode),
             market=market,
             symbol=t.symbol,
             side="short" if t.side == "short" else "long",

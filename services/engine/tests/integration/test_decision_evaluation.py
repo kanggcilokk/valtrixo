@@ -18,6 +18,7 @@ from tests.integration.conftest import ENGINE_ROOT, TEST_DATABASE_URL
 from tests.integration.test_forecast_models import DAYS, StubHistory, settings
 from tests.integration.test_forecasts import MIDNIGHT
 from valtrixo.core.config import Settings
+from valtrixo.core.timeframes import Timeframe
 from valtrixo.db import decision_repo as drepo
 from valtrixo.db import mode_repo as mrepo
 from valtrixo.db.models import RiskSettings, SetupRecord
@@ -29,11 +30,16 @@ from valtrixo.forecast.features import Funding
 from valtrixo.forecast.history import HistoryError
 from valtrixo.forecast.store import read_status
 from valtrixo.forecast.train import Status
+from valtrixo.signals.bars import Bars
 
 pytestmark = pytest.mark.integration
 
 
 class History(StubHistory):
+    async def bars(self, m: str, symbol: str, tf: Timeframe, start: int, end: int, dead: bool) -> Bars:
+        # the mode for BTC and ETH asks for them by name; the other tests count twelve coins
+        return await super().bars(m, "C01USDT" if symbol == "ETHUSDT" else symbol, tf, start, end, dead)
+
     async def funding(self, _symbol: str, start: int, end: int, _dead: bool) -> Funding:
         t = np.arange(start, end, 8 * 3_600_000, dtype=np.int64)
         return Funding(t, np.full(len(t), 0.0001))
@@ -88,7 +94,7 @@ async def test_records_and_the_engine_test_are_stored_per_market(
         assert placed["placed"] > placed["hit"] > 0 and by_mode["spot_hours"]["orders"] is None
         assert by_mode["spot_orders_only"]["orders"]["signals"] == 0 < placed["signals"]
         for r in modes:
-            compared = r["mode"] in full
+            compared = r["mode"] in {*full, "futures_trend"}
             assert (r["random"] is not None) == compared
             assert ("better_than_random" in {c["code"] for c in r["checks"]}) == compared
             assert (r["unseen"] is not None) == (r["compare_with"] is None)

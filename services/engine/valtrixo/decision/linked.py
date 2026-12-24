@@ -20,7 +20,7 @@ from valtrixo.decision import rules as dr
 from valtrixo.decision.holdings import NEAR_LIQUIDATION, Advice, Decision
 from valtrixo.decision.messages import shares
 
-TERM = {"days": "jangka pendek", "weeks": "jangka panjang"}
+TERM = {"days": "jangka pendek", "weeks": "jangka panjang", "trend": "trend BTC dan ETH"}
 WHY = {
     "stop": "Kena stop loss",
     "breakeven": "Harga balik ke harga belimu setelah TP1, kena stop di harga entry",
@@ -30,6 +30,7 @@ WHY = {
     "market": "BTC turun ke bawah rata-rata 200 harinya",
     "gone": "Koinnya berhenti diperdagangkan",
 }
+TURNED = "Trend-nya balik: dua dari tiga rata-rata harian sudah ganti arah"  # of the BTC and ETH mode
 CLOSE_ENOUGH = 0.02  # of the position: what lot sizes and fees may leave unsold
 
 
@@ -37,7 +38,7 @@ CLOSE_ENOUGH = 0.02  # of the position: what lot sizes and fees may leave unsold
 class Linked:
     """The owner's position, as recorded, and the signal it follows."""
 
-    term: str  # "days" or "weeks"
+    term: str  # "days", "weeks" or "trend"
     side: int
     futures: bool
     entry: float
@@ -68,6 +69,8 @@ def _until(p: Linked) -> int | None:
 def ending(p: Linked) -> str:
     """When it is over even if no level is reached."""
     until = _until(p)
+    if p.term == "trend":
+        return "Ditutup saat dua dari tiga rata-rata hariannya balik arah, dicek tiap jam 07:00 WIB."
     if until is None:
         return "Dijual saat trend-nya patah atau BTC turun ke bawah rata-rata 200 harinya."
     return f"{'Ditutup' if p.futures else 'Dijual'} paling lambat {layout.clock(until)}."
@@ -102,7 +105,8 @@ def judge(p: Linked, t: pp.Trade, price: float, before: Mapping[str, Any] | None
             if t.exit is not None and t.reason in ("stop", "breakeven", "trail")
             else ""
         )
-        ends.append(f"{WHY.get(t.reason or '', 'Semua target tercapai')}{at}.")
+        why_closed = WHY.get(t.reason or "", "Semua target tercapai")
+        ends.append(f"{TURNED if (p.term, t.reason) == ('trend', 'trend') else why_closed}{at}.")
     # what the owner set themselves counts as well, and stays reached when the price comes back
     was = before or {}
     if p.own_stop is not None:
@@ -179,7 +183,10 @@ def message(p: Linked, t: pp.Trade, j: Judged, name: str, price: float, *, first
             layout.title(layout.NOTED, f"Posisi {name} tercatat", "posisimu", where),
             orders(p, t),
             layout.section("Sampai kapan", ending(p)),
-            layout.small("Pasang stop dan target itu sendiri di Binance. Valtrixo cuma mengabari."),
+            layout.small(
+                f"Pasang {'stop dan target' if t.targets else 'stop'} itu sendiri di Binance. "
+                "Valtrixo cuma mengabari."
+            ),
         )
     else:
         head, sign = f"{name}: TP{j.stage[2:]} tercapai", layout.GOOD
