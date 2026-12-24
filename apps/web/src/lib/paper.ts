@@ -3,6 +3,7 @@
 import type { PaperMode, PaperTrade } from "./types";
 
 export const MODE_NAMES: Record<string, string> = {
+  spot_orders: "Spot jangka pendek",
   spot_hours: "Spot jangka pendek",
   spot_days: "Spot jangka pendek",
   futures_hours_long: "Futures LONG",
@@ -48,8 +49,12 @@ export function waitingNote(t: Pick<PaperTrade, "state" | "until" | "hits">, ter
   return `Menunggu harga di zona entry, sampai ${clock(t.until)}`;
 }
 
+/** The mode that lists buy orders every morning. */
+export const ORDERS_MODE = "spot_orders";
+
 /** How often a mode looks for new trades: "dicek tiap jam". */
-export function cadence(m: Pick<PaperMode, "every_hours">): string {
+export function cadence(m: Pick<PaperMode, "every_hours"> & { mode?: string }): string {
+  if (m.mode === ORDERS_MODE) return "order pagi 07:00 WIB, sisanya dicek tiap jam";
   return m.every_hours === 1 ? "dicek tiap jam" : "dicek sekali sehari, 07:00 WIB";
 }
 

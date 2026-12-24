@@ -42,6 +42,7 @@ SETTLE_MS = 30 * MINUTE_MS
 LATEST_MS = 36 * HOUR_MS
 SHOWN = 5  # coins listed by name
 NAMES = {
+    "spot_orders": "Spot pendek",
     "spot_hours": "Spot pendek",
     "spot_days": "Spot pendek",
     "futures_hours_long": "LONG",
@@ -292,7 +293,7 @@ async def collect(session: AsyncSession, settings: Settings, end_ms: int) -> Wee
 
     if settings.modes_paper_enabled:
         found = await progress(session, settings, end)
-        trades: list[ModeTrade] = [t for p in found for t in p.trades if t.taken]
+        trades: list[ModeTrade] = [t for p in found for t in p.trades if t.taken and not t.only_order]
         w["modes"] = [
             _row(next((p for p in group if p.active), group[0]))
             for keys in PAPER_GROUPS

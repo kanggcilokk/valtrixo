@@ -126,7 +126,9 @@ class PaperTradeOut(BaseModel):
     until: (
         datetime | None
     )  # waiting: the entry ends then; open: a short-term trade is closed then at the latest
-    price: float  # at the signal
+    price: float  # at the signal; the level of an order
+    order: bool  # it starts as a buy order that waits at ``price``
+    limit: float | None  # the most such an order may pay
     share_pct: float  # of the PAPER account
     entry_price: float | None
     stop: float | None
@@ -188,6 +190,8 @@ class PaperModeOut(BaseModel):
     expected: dict[str, float] | None  # what the history test says about the same figures
     ready: bool  # everything in ``needs`` holds: enough to start with real money, small
     needs: list[NeedOut]
+    orders: list[PaperTradeOut]  # this morning's buy orders that have not been hit
+    listed_at: datetime | None  # the morning of the newest list of orders; null for a mode without orders
     running: list[PaperTradeOut]
     finished: list[PaperTradeOut]  # the newest first
 
@@ -354,7 +358,7 @@ def _paper_trade(t: ModeTrade, term: str, followed: Container[int] = ()) -> Pape
     entry_ends = t.signal_at + timedelta(milliseconds=dr.ENTRY_BARS * rec.M15)
     until = None
     if term == "days" and t.state == "waiting":
-        until = entry_ends
+        until = t.order_until or entry_ends
     elif term == "days" and t.state == "open" and t.entry_at is not None:
         until = t.entry_at + timedelta(hours=dr.TREND_PLAN.max_hold_hours)
     return PaperTradeOut.model_validate(
@@ -367,6 +371,8 @@ def _paper_trade(t: ModeTrade, term: str, followed: Container[int] = ()) -> Pape
             "signal_at": t.signal_at,
             "until": until,
             "price": t.price,
+            "order": t.order_until is not None,
+            "limit": rec.order_limit(t.price, t.atr) if t.order_until is not None else None,
             "share_pct": t.share * 100,
             "entry_price": t.entry_price,
             "stop": t.stop,
@@ -384,7 +390,8 @@ def _paper_trade(t: ModeTrade, term: str, followed: Container[int] = ()) -> Pape
 
 def _paper_mode(p: Progress, followed: Container[int]) -> PaperModeOut:
     m, state = p.mode, p.state
-    shown = [t for t in p.trades if t.taken]
+    shown = [t for t in p.trades if t.taken and not t.only_order]
+    orders = [t for t in p.trades if t.taken and t.only_order and t.state == "waiting"]
     ended = sorted(
         (t for t in shown if t.state in ("closed", "missed")),
         key=lambda t: (t.exit_at or t.signal_at, t.id),
@@ -408,6 +415,8 @@ def _paper_mode(p: Progress, followed: Container[int]) -> PaperModeOut:
             "expected": p.expected or None,
             "ready": p.ready,
             "needs": [asdict(x) for x in p.needs],
+            "orders": [_paper_trade(t, m.term) for t in orders],
+            "listed_at": state.listed_at if state else None,
             "running": [_paper_trade(t, m.term, followed) for t in shown if t.state in mrepo.RUNNING],
             "finished": [_paper_trade(t, m.term) for t in ended[:FINISHED_SHOWN]],
         }

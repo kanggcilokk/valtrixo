@@ -73,7 +73,7 @@ transactions on every read (docs/PORTFOLIO.md).
 | `setup_records` | How each strategy's setups did in history by the engine's rules, per market and engine version; `strategy_key = 'engine'` holds the walk-forward test (`details`), `mode:…` the test of a trading mode (TRADING_MODES.md), `holding:long` that of the long-term rule (LONG_TERM.md). A row per evaluation, the newest counts | `id` | tier `proven`, `trial`, `losing`, `unmeasured` or `report`; index (market, strategy_key, id desc) |
 | `asset_decisions` | The current decision per subject: a pair, a held coin (`ref_id` = the signal a part of it follows, 0 for the rest) or a journal position (`ref_id` = journal id), with reasons, risks, score and the data's time | `id`; unique (market, symbol, kind, ref_id) | decision and kind lists; FK signal (set null) |
 | `decision_events` | Every change of a decision; `to_decision` is null when the subject is gone | `id` | append-only (trigger) |
-| `mode_trades` | PAPER trades of the trading modes (TRADING_MODES.md), also those their account had no room for (`taken` false) | `id`; unique (`mode`, `symbol`, `signal_at`) | state `waiting`, `open`, `closed` or `missed`; worked out again from the candles at every step |
+| `mode_trades` | PAPER trades of the trading modes (TRADING_MODES.md), also those their account had no room for (`taken` false) | `id`; unique (`mode`, `symbol`, `signal_at`) | state `waiting`, `open`, `closed` or `missed`; worked out again from the candles at every step. With `order_until` it starts as a buy order at `price` |
 | `mode_state` | Per mode: the newest day decided on and BTC against its 200-day average | `mode` | `version` changes start a new comparison |
 | `notification_log` | Outbox and log of the engine's Telegram messages | `id`; unique `fingerprint` | kind `signal`, `exit`, `decision`, `health`, `weekly`, `trial`; status `queued`, `sent`, `failed`, `muted` |
 
@@ -147,7 +147,7 @@ alembic downgrade -1          # roll back one revision
 alembic check                 # fail if models and migrations differ
 alembic revision --autogenerate -m "describe change"   # then review the generated file by hand
 ```
-Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0017`
+Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0018`
 (`0002` journal checks, `0003` backtest jobs, `0004` AI analyst, `0005` live signals and alerts, `0006` futures:
 market and side on signals, live strategies and journal trades; leverage and funding on journal trades; futures
 risk settings; `futures_symbols`; short backtest trades; `0007` Spot portfolio: three new tables, nothing else
@@ -164,7 +164,9 @@ a new table, nothing else changed; its downgrade drops it with the texts; `0014`
 without the BTC filter: another switch and kind in the same two tables, with the same downgrade; `0016` coins held for the long
 term: `purpose` on `portfolio_assets`, empty for existing coins, and the tables `coin_days` and `coin_sources`; its downgrade
 drops them, so the choices are lost and the fundamentals are downloaded again; `0017` higher or lower: `chance_up` on
-`forecasts`, empty for existing rows, and the trigger that protects predictions covers it too; its downgrade drops the column).
+`forecasts`, empty for existing rows, and the trigger that protects predictions covers it too; its downgrade drops the column; `0018` orders in the
+morning: `order_until` on `mode_trades` and `listed_at` on `mode_state`, empty for existing rows; its downgrade marks waiting
+orders as missed and drops both).
 
 On the VPS, migrations run only through `deploy/vps/migrate.sh` (backup and confirmation first; see
 DEPLOYMENT_GUIDE.md).

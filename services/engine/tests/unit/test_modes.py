@@ -518,12 +518,14 @@ def test_modes_have_unique_keys_and_every_comparison_belongs_to_a_mode() -> None
     assert len(set(keys)) == len(keys) and all(len(mo.row_key(m)) <= 40 for m in mo.MODES)
     assert all(m.of is None or m.of in keys for m in mo.MODES)
     assert [m.key for m in mo.MODES if m.of is None] == [
+        "spot_orders",
         "spot_hours",
         "spot_weeks",
         "futures_hours_long",
         "futures_hours_fade",
     ]
     assert [m.key for m in mo.MODES if m.full] == [
+        "spot_orders",
         "spot_hours",
         "spot_days",
         "futures_hours_long",
@@ -581,3 +583,131 @@ def test_a_trial_buys_exactly_what_the_filter_of_its_mode_leaves_out() -> None:
         assert (market.at(at, 1) ^ market.at(at, -1)).all()
     finally:
         mo.MARKET_DAYS = old
+
+
+# ------------------------------------------------------------------------------------------- morning orders
+def order_world() -> tuple[Bars, Bars, mo.DaysCoin, list[tuple[mo.ModeTrade, bool]]]:
+    m15 = trending_15m(260 * 96, seed=5, drift=0.0002, wave=0.05, period=900)
+    h1, d1 = aggregate(m15, Timeframe.H1), aggregate(m15, Timeframe.D1)
+    coin = mo.DaysCoin("AUSDT", 1, mo.HOURLY_TREND, h1, d1, rec.frames_from(h1, d1), mo.Market.of(d1), COSTS)
+    return h1, d1, coin, coin.orders(mo.HOURLY_TREND[0], [(T0 + 60 * DAY_MS, T0 + 262 * DAY_MS)])
+
+
+def test_morning_orders_wait_at_yesterdays_level_for_one_day() -> None:
+    h1, d1, _coin, orders = order_world()
+    hit = [t for t, _ok in orders if t.filled]
+    assert len(hit) > 10 and len(hit) < len(orders)
+    top, atr = ind.highest(d1.high, 20), ind.atr(d1.high, d1.low, d1.close, 14)
+    for t, _ok in orders:
+        d = (t.signal_ms - T0) // DAY_MS - 1  # the day that had just closed
+        assert (t.signal_ms - T0) % DAY_MS == 0 and t.order and t.key == "trend_1d_hourly"
+        assert 0 <= top[d] - d1.close[d] <= mo.ORDER_REACH * atr[d]
+        day = slice((d + 1) * 24, (d + 2) * 24)
+        assert t.filled == bool((h1.high[day] > top[d]).any())
+        if not t.filled:
+            assert t.result == 0 and t.exit_ms == t.signal_ms + DAY_MS and t.marks == ()
+            continue
+        first = int(np.flatnonzero(h1.high[day] > top[d])[0])
+        assert t.signal_ms <= t.entry_ms < t.signal_ms + DAY_MS
+        assert t.entry_ms == h1.open_time[day][first]
+    # the filter is the same as for the signals: BTC's average does not exist yet in the first 200 days
+    assert not any(ok for t, ok in orders if t.signal_ms < T0 + 199 * DAY_MS) and any(ok for _t, ok in orders)
+
+
+def test_morning_orders_do_not_look_ahead() -> None:
+    h1, d1, _coin, orders = order_world()
+    n = 230
+    a, b = cut(h1, n * 24), cut(d1, n)
+    btc = rec.frames_from(a, b)
+    early = mo.DaysCoin("AUSDT", 1, mo.HOURLY_TREND, a, b, btc, mo.Market.of(b), COSTS)
+    found = early.orders(mo.HOURLY_TREND[0], [(T0 + 60 * DAY_MS, T0 + 262 * DAY_MS)])
+    known = [x for x in orders if x[0].exit_ms <= T0 + n * DAY_MS]
+    assert len(known) > 20 and known == [x for x in found if x[0].closed and x[0].exit_ms <= T0 + n * DAY_MS]
+    # what the last closed day says is the order for a day that has not begun
+    last = mo.Mornings.of(b, btc[Timeframe.H4])
+    whole = mo.Mornings.of(d1, rec.frames_from(h1, d1)[Timeframe.H4])
+    assert last.at[-1] == T0 + n * DAY_MS
+    for x, y in ((last.level, whole.level), (last.atr, whole.atr), (last.ok, whole.ok)):
+        np.testing.assert_array_equal(x, y[:n])
+
+
+def quarter(rows: list[tuple[float, float, float, float]]) -> Bars:
+    a = np.array(rows)
+    t = T0 + np.arange(len(rows), dtype=np.int64) * rec.M15
+    return Bars(Timeframe.M15, t, a[:, 0], a[:, 1], a[:, 2], a[:, 3], np.ones(len(rows)))
+
+
+def test_an_order_is_filled_at_its_level_and_never_above_its_limit() -> None:
+    calm = (99.0, 99.5, 98.5, 99.0)
+    end = T0 + DAY_MS
+    b = quarter([calm, calm, (99, 101, 97, 100.8), (100.8, 102, 100, 101)])
+    got = rec.fill_order(b, T0, end, 100.0, 4.0)
+    assert got is not None
+    rest, price = got
+    assert price == pytest.approx(100 * (1 + rec.ORDER_SLIP)) and rest.open_time[0] == T0 + 2 * rec.M15
+    # the fall to 97 was before the entry, the rise to 101 after it
+    assert (rest.open[0], rest.high[0], rest.low[0], rest.close[0]) == (price, 101, price, 100.8)
+    assert b.low[2] == 97 and b.open[2] == 99  # the candles themselves are left alone
+    fell_back = rec.fill_order(quarter([(99, 101, 97, 98)]), T0, end, 100.0, 4.0)
+    assert fell_back is not None and fell_back[0].low[0] == 98
+
+    # touching the level is not enough, and neither is a rise before or after its day
+    assert rec.fill_order(quarter([(99, 100, 98, 99)] * 3), T0, end, 100.0, 4.0) is None
+    assert rec.fill_order(b, T0 + 4 * rec.M15, end, 100.0, 4.0) is None
+    assert rec.fill_order(b, T0, T0 + 2 * rec.M15, 100.0, 4.0) is None
+
+    # a jump past the limit is not chased: the order waits there until the price is back
+    limit = rec.order_limit(100.0, 4.0)
+    assert limit == pytest.approx(101.0)
+    jump = quarter([calm, (103, 104, 102, 103), (103, 103, 100.5, 101.5), calm])
+    waited = rec.fill_order(jump, T0, end, 100.0, 4.0)
+    assert waited is not None and waited[1] == limit and waited[0].open_time[0] == T0 + 2 * rec.M15
+    assert rec.fill_order(cut(jump, 2), T0, end, 100.0, 4.0) is None
+
+
+def order(day: float, result: float, days: float = 5, *, hit: bool = True, **kw: Any) -> mo.ModeTrade:
+    t = trade(day, result if hit else 0.0, days if hit else 1, order=True, filled=hit, **kw)
+    return dataclasses.replace(t, entry_ms=t.signal_ms + (6 * HOUR_MS if hit else 0))
+
+
+def test_a_coin_with_an_order_is_bought_by_the_order_only() -> None:
+    hour = 1 / 24
+    waiting = order(10, 0, hit=False)
+    later = [trade(10 + 5 * hour, 0.1), trade(11, 0.1), trade(11 + hour, 0.1)]
+    # signals of that day, its last hour included, are left to the order; the next day is free again
+    assert mo.one_per_coin([*later, waiting]) == [waiting, later[2]]
+    same_time = trade(10, 0.1, 2)  # the signal of the hour that closes at midnight came first
+    assert mo.one_per_coin([order(10, 0.1), same_time]) == [same_time]
+    other = trade(10 + 5 * hour, 0.1, symbol="BUSDT")
+    assert mo.one_per_coin([waiting, other]) == [waiting, other]
+
+
+def test_an_order_keeps_its_place_and_its_money_until_the_day_is_over(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    missed = [order(1, 0, hit=False, symbol=f"C{i}USDT", stop_distance=0.05) for i in range(5)]
+    late = trade(1.5, 0.1, symbol="LUSDT")
+    r = run([*missed, late])  # five orders of a fifth each: nothing is left for a signal that day
+    assert r.taken == 0 and r.total == 0 and r.used == 0
+    assert run([*missed[:4], late]).taken == 1
+    assert run([*missed, trade(2, 0.1, symbol="LUSDT")]).taken == 1  # the next morning it is free
+    monkeypatch.setattr(mo, "MAX_POSITIONS", 2)
+    assert run([*missed[:2], late]).taken == 0
+    # costs are paid by trades, not by orders that were never hit
+    assert run(missed[:1], extra_cost=0.01).total == 0
+    assert run([order(1, 0.10)], extra_cost=0.01).total == pytest.approx(0.10 * 0.09)
+
+
+def test_the_report_counts_orders_apart_from_trades() -> None:
+    btc = daily(np.linspace(100, 110, 400))
+    rows = [order(200 + 3 * i, 0.05, 2) for i in range(4)]
+    rows += [order(201 + 3 * i, 0, hit=False, symbol="BUSDT") for i in range(6)]
+    rows += [trade(230 + i * 3, -0.02, 2) for i in range(2)]
+    mode = next(m for m in mo.MODES if m.key == "spot_orders")
+    got = mo.report(mode, rows, T0 + 200 * DAY_MS, T0 + 300 * DAY_MS, btc, FREE)
+    assert got["trades"] == 6 and got["win_rate"] == pytest.approx(4 / 6)
+    assert got["average_pct"] == pytest.approx((4 * 5 - 2 * 2) / 6) and got["account"]["taken"] == 6
+    o = got["orders"]
+    assert (o["placed"], o["hit"], o["days"], o["signals"]) == (10, 4, 10, 2) and o["per_day"] == 1
+    plain = next(m for m in mo.MODES if m.key == "spot_hours")
+    assert mo.report(plain, rows[-2:], T0 + 200 * DAY_MS, T0 + 300 * DAY_MS, btc, FREE)["orders"] is None

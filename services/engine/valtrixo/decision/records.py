@@ -38,6 +38,7 @@ from valtrixo.signals.bars import Bars, aggregate
 from valtrixo.signals.strategies import STRATEGIES
 
 M15 = Timeframe.M15.milliseconds
+HOLD_BARS = 1000  # more 15m candles than any short-term trade lasts
 LOOKBACK_DAYS = 730
 MIN_TRADES, MIN_WEEKS = 30, 12
 Z95 = 1.645  # one-sided
@@ -153,6 +154,27 @@ def simulate(
             break
     else:
         return None
+    return hold_trade(
+        b, j, o, int(b.open_time[i]), key, side, atr, structure, costs, funding, daily_marks=daily_marks
+    )
+
+
+def hold_trade(
+    b: Bars,
+    j: int,
+    o: float,
+    signal_time: int,
+    key: str,
+    side: int,
+    atr: float,
+    structure: float,
+    costs: ExecutionRules,
+    funding: Funding | None,
+    *,
+    daily_marks: bool = False,
+) -> Outcome | None:
+    """From an entry at price ``o`` on candle ``j`` to the exit."""
+    plan = dr.plan_for(key)
     entry = entry_price(o, costs, side)
     levels = plan.levels(entry, atr=atr, structure_stop=structure, side=side)
     if levels is None:
@@ -164,7 +186,7 @@ def simulate(
     loss = risk + (costs.fee + costs.market_cost) * (entry + stop)
     p = open_position(
         symbol="",
-        signal_time=int(b.open_time[i]),
+        signal_time=signal_time,
         time=t0,
         ref_open=o,
         entry=entry,
@@ -208,6 +230,39 @@ def simulate(
         p, int(b.open_time[last]), float(b.close[last]), p.quantity, "end", market=True, rules=costs
     )
     return outcome(int(b.open_time[last]) + M15, "end", False)
+
+
+ORDER_SLIP = 0.001  # what a waiting order pays above its price when it is hit, on top of the usual costs
+
+
+def order_limit(level: float, atr: float) -> float:
+    """The highest price a buy order at ``level`` may pay: as far as a signal may be chased."""
+    return dr.entry_zone(level, atr, 1).high
+
+
+def fill_order(b: Bars, first_ms: int, until_ms: int, level: float, atr: float) -> tuple[Bars, float] | None:
+    """A buy order that waits just above the market at ``level``, over the 15m candles in [first, until).
+    Returns the price it was filled at and the candles from there on; None when it was not hit.
+
+    The high of the candle that fills it came after the entry. Its low may be from before, so of that side
+    only the close counts."""
+    limit = order_limit(level, atr)
+    first, last = (int(np.searchsorted(b.open_time, ms)) for ms in (first_ms, until_ms))
+    hit = np.flatnonzero(b.high[first:last] > level)
+    if not len(hit):
+        return None
+    for j in range(first + int(hit[0]), last):
+        price = max(level, float(b.open[j]))
+        if price > limit:  # it jumped past the order, which waits at its limit until the price is back
+            if b.low[j] > limit:
+                continue
+            price = limit
+        price = min(price * (1 + ORDER_SLIP), limit)
+        part = slice(j, j + HOLD_BARS)
+        o, high, low = b.open[part].copy(), b.high[part].copy(), b.low[part].copy()
+        o[0], high[0], low[0] = price, max(float(high[0]), price), min(price, float(b.close[j]))
+        return Bars(b.timeframe, b.open_time[part], o, high, low, b.close[part], b.volume[part]), price
+    return None
 
 
 def setup_trades(

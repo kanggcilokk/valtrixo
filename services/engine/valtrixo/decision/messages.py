@@ -222,7 +222,9 @@ class Messenger:
             return "muted", "notif mesin lama dimatikan"
         if not self._wanted(cfg, m.kind):
             return "muted", "jenis pesan ini dimatikan"
-        new = m.kind == "signal" or (m.kind == "trial" and m.fingerprint.endswith(":new"))
+        # an order that was hit has to be protected, also when the news is late
+        new = m.kind == "signal" and not m.fingerprint.endswith(":hit")
+        new |= m.kind == "trial" and m.fingerprint.endswith(":new")
         if new and ms_to_datetime(now) - m.created_at > LATE:
             return "muted", "terlambat dikirim, sinyalnya sudah lewat"
         try:

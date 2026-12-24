@@ -10,8 +10,11 @@ no edge: −0.08R per trade on Spot and 0.00R on futures. The owner wants two ki
 saying how much it usually makes and until when. Before such signals exist, both ways of trading have to show that they
 work.
 
-**Hourly versions (step 4g)** are the main short-term modes now: the same levels and stops, looked at every hour instead
-of at the daily close. The daily versions stay as spares.
+**Morning orders (step 5f)** come first for Spot once they pass their test: buy orders that are placed at the level every
+morning, with the hourly signals for the other coins ("Orders in the morning" below).
+
+**Hourly versions (step 4g)** look at the same levels and stops every hour instead of at the daily close. They are the main
+short-term modes for futures, and for Spot until the morning orders pass. The daily versions stay as spares.
 
 **Version 4** takes the 4H breakout out of the short-term buys; they follow daily candles only. Version 3 had
 limited them to the largest coins and added a comparison with random entries for every short-term mode. The long-term mode
@@ -54,8 +57,8 @@ Written down on 23 December 2026, before the test ran on the server.
 - **failed** (tidak lolos): one or more conditions missed. No signals.
 - **paper** (lolos, belum terbukti): all met. It may go on to PAPER signals in a next step.
 - **proven** (lolos, buktinya kuat): all met, and the lower bound of the average monthly result is above zero at a
-  level that allows for the twelve candidates tested so far: Spot and futures buys in four versions each, shorts in
-  three, the weeks mode in one.
+  level that allows for the thirteen candidates tested so far: Spot buys in five versions, futures buys in four, shorts
+  in three, the weeks mode in one.
 
 Neither is permission to use real money; that comes after paper trading that resembles the test.
 
@@ -176,6 +179,44 @@ which is too few to mean much.
 
 If an hourly version fails the test on the server and its daily version passes, PAPER uses the daily one.
 
+### Orders in the morning, for somebody who sleeps
+
+The hourly breakout has one weakness that no rule can mend: a person has to act on it at once, at any hour. On the ten large
+coins (September 2022 to 21 December 2026, Spot costs, measured with the application's own code on 24 December 2026):
+
+| How it is bought | Trades | Average | Result | Deepest fall |
+| --- | --- | --- | --- | --- |
+| Every signal at once, day and night | 286 | +2.6% | +125% | 16% |
+| Signals between 23:00 and 07:00 WIB missed, the others an hour late | 178 | +2.3% | +60% | 13% |
+| **Orders in the morning, hourly signals for the other coins** | 315 | +2.3% | +121% | 20% |
+| The same, with those hourly signals missed at night and an hour late by day | 302 | +2.1% | +98% | 20% |
+| Orders in the morning only | 296 | +2.2% | +95% | 21% |
+
+So `spot_orders` does both. The breakout, the stop of 2 ATR and the exits are those of the hourly rule; only the way in
+differs:
+
+1. **At 00:00 UTC (07:00 WIB)** a buy order goes in at the 20-day high of every coin that has it at most 1.5 daily ATR
+   ahead, when BTC is healthy, BTC's last 4H close is above its EMA50 and the level lies above the coin's daily EMA50. Only
+   the 15 most traded coins of the month, as before. It waits for one day.
+2. **When the price trades above the level** the order is filled there, plus 0.1% on top of the usual costs, and never above
+   the limit (a quarter ATR or 1% above the level, whichever is less). After a jump past the limit it waits for the price to
+   come back.
+3. **A coin without an order** that morning is bought on its hourly signal, as before. With an order it is not: one way in per
+   coin and day.
+4. **An order keeps its place and its money** in the account until it is hit or the day is over, because Binance holds the
+   USDT too. In the run above that refused one trade of 315; with many more coins near their highs it will refuse more.
+
+It gives up a little for the comfort: orders are also hit by breakouts that fail within the hour, which the hourly rule never
+sees. Other choices, all tried on the same ten coins: a reach of 0.5, 1, 2 and 3 ATR made +126, +120, +116 and +115%; paying
+0.3 or 0.5% on top when hit +111 and +104%; the 5, 10 and 50 most traded coins +73, +107 and +138%. The reach of 1.5 ATR was
+picked on orders alone, where nearer limits missed breakouts (+71, +83, +102 and +103% at 0.5, 1, 1.5 and 2 ATR, before orders
+took up room in the account) and further ones only meant more orders to place. With the hourly signals next to it the reach
+hardly matters.
+
+These coins all survived, and everything before 24 December 2026 was looked at. The server's test, with every coin and the
+older years, decides: `spot_orders` is a candidate like any other and must meet all conditions. Next to it stand the orders
+alone and 10 and 20 coins. Until it passes, Spot goes on with the hourly signals and nothing changes.
+
 ### The hourly futures modes on the server, and a second test on older years
 
 | 23 December 2026, 18:08 | Result | Deepest fall | Double cost | Halves | Against random entries | Verdict |
@@ -289,9 +330,16 @@ counts.
 
 Since step 4e the modes that passed are followed on live prices. Nothing is bought or sold and no order is sent.
 
-- **Which version.** `PAPER_GROUPS` in `decision/paper_service.py` lists each short-term mode with its daily spare. The
-  first of the two that passed opens trades. When the hourly one passes later it takes over; the daily one finishes the
-  trades it has.
+- **Which version.** `PAPER_GROUPS` in `decision/paper_service.py` lists each short-term mode with its spares: for Spot the
+  morning orders, then the hourly signals, then the daily ones. The first that passed opens trades. When a better one passes
+  later it takes over, with an account and a count of its own; the others finish the trades they have.
+- **The morning list.** Made with the first 15m candle after 00:00 UTC for which the daily candles and BTC's 4H candle are
+  there, and at most three hours late. Coins that have passed their level by then are left out and come as a signal. One
+  message names trigger, limit, stop, targets and size per coin, which orders still stand as they are, and which old ones to
+  cancel; it also comes when all have to be cancelled because the market turned weak. No order is ever placed or cancelled by
+  Valtrixo.
+- **When an order is hit** a message follows within a quarter of an hour. It serves both cases: with an order, to check it and
+  to place stop and targets; without one, as a reminder that says up to which price and time it can still be bought.
 - **When.** The hourly modes at every full hour, the others when the daily candles close at 00:00 UTC (07:00 WIB). A
   worker that comes late still decides within half an hour (hourly), three hours (daily) or one hour (weeks); after that
   the next close decides.
@@ -317,7 +365,10 @@ spoil the comparison. A new `MODES_VERSION` starts a new comparison.
 gave the same 12 short-term (daily version) and 15 long-term Spot trades as the test on the same candles; the short-term
 account ended at +4.19% in both. The hourly versions were replayed from 5 May to 24 June 2025: the same 13 Spot buys,
 13 futures buys and 1 futures short as the test, closed at the same time, with the same result per trade once both paid
-the same (made-up) funding. Unit tests repeat this on made-up prices, with funding.
+the same (made-up) funding. The morning orders were replayed over the same weeks: the same 48 orders at the same coins and
+days, of which the same 10 were hit in the same quarter of an hour, and the same 4 hourly signals, with the same result per
+trade. The account ended at +6.4% against +6.2%, because live an order's size is fixed when it is placed and the test sizes
+it by the price it was filled at. Unit tests repeat this on made-up prices, with funding.
 
 ### When is it enough for real money?
 

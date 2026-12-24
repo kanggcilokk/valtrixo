@@ -27,6 +27,10 @@ Waiting for the daily close cost part of the move, so the short-term modes now l
 levels and stops of the daily rules. The daily versions stay as spares: PAPER uses them when the hourly ones
 fail. Changed rules get new keys, so the other modes and their PAPER trades go on as they were.
 
+``spot_orders`` is that same breakout for somebody who cannot sit and wait for it. Every morning at 00:00 UTC
+(07:00 WIB) buy orders go in at the level of the coins that are close to it, for one day; the other coins are
+still looked at every hour. The level, the stop and the exits do not change.
+
 ``TRIALS`` are the buys the market filter holds back: the same rule, only while BTC is below its average. They
 are no candidates. PAPER follows them apart from the modes, to see on new days whether the filter is worth it.
 """
@@ -41,9 +45,10 @@ from typing import Any
 
 import numpy as np
 
-from valtrixo.backtest.positions import ExecutionRules
+from valtrixo.backtest.positions import ExecutionRules, entry_price
 from valtrixo.core.timeframes import DAY_MS, HOUR_MS, Timeframe
 from valtrixo.decision import records as rec
+from valtrixo.decision import rules as dr
 from valtrixo.forecast.features import Funding
 from valtrixo.forecast.history import Span, in_spans, month_starts
 from valtrixo.signals import indicators as ind
@@ -62,6 +67,7 @@ MIN_STOP, MAX_STOP = 0.003, 0.5
 
 # --- short-term buys
 LARGEST = 15  # only the coins that traded most in the month before; 5 to 20 all worked in the research
+ORDER_REACH = 1.5  # daily ATR: coins further below their level get no order in the morning
 UNSEEN_FROM = 1_798_070_400_000  # 2026-12-24: everything before was looked at when the rule was chosen
 
 # --- the account every mode is tested with, the same for everyone and apart from the owner's settings
@@ -76,9 +82,9 @@ MIN_PAST = 30  # finished trades before their results may be used to say what is
 WIN_TOLERANCE = 0.10
 RANGE_SHARE = (0.35, 0.65)  # of winners inside a range that should hold half of them
 BEST = 5
-# one-sided 95% when twelve candidates have been tested (Bonferroni): Spot and futures buys in four versions
-# each, shorts in three, the weeks mode in one
-Z_STRICT = 2.64
+# one-sided 95% when thirteen candidates have been tested (Bonferroni): Spot buys in five versions, futures
+# buys in four, shorts in three, the weeks mode in one
+Z_STRICT = 2.67
 
 # --- the same coins and exits, bought at random moments: what the signal itself adds
 RANDOM_DRAWS = 6  # random moments per real trade
@@ -105,6 +111,8 @@ class Mode:
     of: str | None = None  # a comparison for this mode, not a candidate
     every: int = DAY_MS  # how often it decides
     spare: bool = False  # a comparison that is tested in full: PAPER uses it when the mode itself fails
+    # orders in the morning at the level: "first" with the hourly signals for the other coins, "only" without
+    orders: str = ""
 
     @property
     def regime(self) -> int:
@@ -132,6 +140,10 @@ def _held_back(key: str, market: str, of: str) -> Mode:
 
 
 MODES: tuple[Mode, ...] = (
+    _hours("spot_orders", "spot", 1, HOURLY_TREND, coins=LARGEST, orders="first"),
+    _hours("spot_orders_only", "spot", 1, HOURLY_TREND, coins=LARGEST, orders="only", of="spot_orders"),
+    _hours("spot_orders_10", "spot", 1, HOURLY_TREND, coins=10, orders="first", of="spot_orders"),
+    _hours("spot_orders_20", "spot", 1, HOURLY_TREND, coins=20, orders="first", of="spot_orders"),
     _hours("spot_hours", "spot", 1, HOURLY_TREND, coins=LARGEST),
     _hours("spot_hours_any", "spot", 1, HOURLY_TREND, coins=LARGEST, market_filter=False, of="spot_hours"),
     _held_back("spot_hours_weak", "spot", of="spot_hours"),
@@ -196,6 +208,13 @@ class ModeTrade:
     marks: tuple[tuple[int, float], ...]
     closed: bool = True
     key: str = ""  # the strategy, of a days mode
+    order: bool = False  # bought by an order that waited since ``signal_ms``
+    filled: bool = True  # False: an order that was not hit. It only kept a place and money until ``exit_ms``
+
+    @property
+    def held_from(self) -> int:
+        """Since when it takes up room in the account."""
+        return self.signal_ms if self.order else self.entry_ms
 
     @property
     def days(self) -> float:
@@ -308,6 +327,31 @@ def weeks_trades(
 
 
 # --------------------------------------------------------------------------------------- days: one coin
+@dataclass(frozen=True, slots=True)
+class Mornings:
+    """What a coin's daily candles say each time a day has closed: where a buy order goes, if anywhere."""
+
+    at: np.ndarray  # the close of the day, when the order is placed
+    level: np.ndarray
+    atr: np.ndarray
+    ok: np.ndarray
+
+    @classmethod
+    def of(cls, d1: Bars, btc_h4: Bars) -> Mornings:
+        """The rules of the hourly breakout, for a price at the level: above the daily EMA50, and BTC's 4H
+        close above its EMA50. Only for coins that have the level still ahead of them, and near."""
+        at = d1.open_time + DAY_MS
+        level = ind.highest(d1.high, int(any_strategy(HOURLY_TREND[0]).spec.params["breakout_bars"]))
+        atr = ind.atr(d1.high, d1.low, d1.close, 14)
+        i = np.searchsorted(btc_h4.close_time, at, side="left") - 1
+        average = ind.ema(btc_h4.close, 50)
+        with np.errstate(invalid="ignore"):
+            rising = btc_h4.close[i] > average[i]
+            near = (d1.close <= level) & (level - d1.close <= ORDER_REACH * atr)
+            ok = (i >= 0) & rising & near & (level > ind.ema(d1.close, 50)) & (atr > 0)
+        return cls(at, level, atr, np.asarray(ok, dtype=bool))
+
+
 class DaysCoin:
     """One coin's candles with what the strategies saw, so that a trade can start at any moment."""
 
@@ -326,6 +370,7 @@ class DaysCoin:
     ) -> None:
         frames = rec.frames_from(h1, d1)
         self.symbol, self.side, self.costs, self.funding = symbol, side, costs, funding
+        self.mornings = Mornings.of(d1, btc[Timeframe.H4]) if len(d1) and Timeframe.H4 in btc else None
         self.bars = b = frames[Timeframe.M15]
         self.closes = b.open_time + rec.M15
         self.allowed = market.at(self.closes, regime or side)
@@ -378,6 +423,41 @@ class DaysCoin:
                     out.append((t, bool(self.allowed[i])))
         return out
 
+    def orders(self, key: str, spans: list[Span]) -> list[tuple[ModeTrade, bool]]:
+        """The morning orders in ``spans``, also those that were not hit, with whether the market filter
+        allowed them."""
+        m = self.mornings
+        if m is None or key not in self.entries:
+            return []
+        out = []
+        for d in np.flatnonzero(m.ok & in_spans(m.at, spans)).tolist():
+            at, level, atr = int(m.at[d]), float(m.level[d]), float(m.atr[d])
+            i = int(np.searchsorted(self.bars.open_time, at)) - 1  # the last candle before it
+            if i < 0 or i + 1 >= len(self.bars) or int(self.closes[i]) != at:
+                continue
+            levels = dr.plan_for(key).levels(
+                entry_price(level, self.costs, 1), atr=atr, structure_stop=math.nan, side=1
+            )
+            if levels is None:
+                continue
+            volume = float(self.traded[i + 1] - self.traded[max(0, i - 95)])
+            ok = bool(self.allowed[i])
+            hit = rec.fill_order(self.bars, at, at + DAY_MS, level, atr)
+            got = None
+            if hit is not None:
+                rest, price = hit
+                got = rec.hold_trade(
+                    rest, 0, price, at, key, 1, atr, math.nan, self.costs, self.funding, daily_marks=True
+                )
+            if got is None:
+                distance = 1 - levels[0] / entry_price(level, self.costs, 1)
+                gone = (self.symbol, 1, at, at, at + DAY_MS, 0.0, distance, volume, ())
+                out.append((ModeTrade(*gone, key=key, order=True, filled=False), ok))
+                continue
+            made = (self.symbol, 1, at, got.entry_ms, got.exit_ms, got.result, got.stop_distance, volume)
+            out.append((ModeTrade(*made, got.marks, got.closed, key, order=True), ok))
+        return out
+
     def random(
         self, like: Sequence[ModeTrade], spans: list[Span], market_filter: bool
     ) -> list[list[ModeTrade]]:
@@ -417,13 +497,20 @@ def days_trades(
 
 
 def one_per_coin(trades: Iterable[ModeTrade]) -> list[ModeTrade]:
-    """In time order, without setups that came while the coin's previous trade was still open."""
+    """In time order, without setups that came while the coin's previous trade was still open. On a day with
+    an order for the coin the order is the only way in."""
     free: dict[str, int] = {}
+    ordered: dict[str, int] = {}  # the day of the coin's newest order
     out = []
-    for t in sorted(trades, key=lambda t: (t.signal_ms, t.symbol, t.entry_ms)):
-        if t.signal_ms >= free.get(t.symbol, 0):
-            out.append(t)
-            free[t.symbol] = t.exit_ms
+    for t in sorted(trades, key=lambda t: (t.signal_ms, t.symbol, t.order, t.entry_ms)):
+        if t.signal_ms < free.get(t.symbol, 0):
+            continue
+        if t.order:
+            ordered[t.symbol] = t.signal_ms
+        elif t.signal_ms <= ordered.get(t.symbol, -DAY_MS) + DAY_MS:
+            continue
+        out.append(t)
+        free[t.symbol] = t.exit_ms
     return out
 
 
@@ -496,15 +583,15 @@ def run_account(trades: Sequence[ModeTrade], start: int, end: int, extra_cost: f
         nonlocal worth
         for symbol, o in sorted(held.items(), key=lambda kv: kv[1].trade.exit_ms):
             if o.trade.exit_ms <= until:
-                worth += o.value * (o.trade.result - extra_cost)
+                worth += o.value * (o.trade.result - extra_cost) if o.trade.filled else 0.0
                 del held[symbol]
 
     for day in range(start, end, DAY_MS):
         close = day + DAY_MS
-        while q < len(queue) and queue[q].entry_ms < close:
+        while q < len(queue) and queue[q].held_from < close:
             t = queue[q]
             q += 1
-            settle(t.entry_ms)
+            settle(t.held_from)
             if t.symbol in held or len(held) >= MAX_POSITIONS:
                 continue
             total = worth + sum(o.value * o.now for o in held.values())
@@ -513,7 +600,7 @@ def run_account(trades: Sequence[ModeTrade], start: int, end: int, extra_cost: f
             if value <= 0.005 * total:
                 continue
             held[t.symbol] = _Open(t, value)
-            taken += 1
+            taken += t.filled
         settle(close)
         for o in held.values():
             marks = o.trade.marks
@@ -523,7 +610,8 @@ def run_account(trades: Sequence[ModeTrade], start: int, end: int, extra_cost: f
         total = worth + sum(o.value * o.now for o in held.values())
         ends.append(close)
         path.append(total)
-        used.append(sum(o.value for o in held.values()) / total if total > 0 else 0.0)
+        invested = sum(o.value for o in held.values() if o.trade.filled)
+        used.append(invested / total if total > 0 else 0.0)
     return Run(np.array(ends), np.array(path), taken, float(np.mean(used)) if used else 0.0)
 
 
@@ -703,13 +791,15 @@ def report(
 ) -> dict[str, Any]:
     """Everything there is to say about a mode in [start, end). ``pool`` holds the random trades to compare
     it with; only for days modes that are candidates."""
-    chosen = [t for t in one_per_coin(trades) if start <= t.signal_ms < end]
+    # orders that were not hit are no trades, but they did take up room in the account
+    every = [t for t in one_per_coin(trades) if start <= t.signal_ms < end]
+    chosen = [t for t in every if t.filled]
     middle = start + (end - start) // DAY_MS // 2 * DAY_MS
-    run = run_account(chosen, start, end)
-    dear = run_account(chosen, start, end, extra_cost=2 * (costs.fee + costs.market_cost))
+    run = run_account(every, start, end)
+    dear = run_account(every, start, end, extra_cost=2 * (costs.fee + costs.market_cost))
     best = sorted(chosen, key=lambda t: -t.result)[:BEST]
-    plain = run_account([t for t in chosen if t not in best], start, end)
-    halves = [run_account(chosen, start, middle), run_account(chosen, middle, end)]
+    plain = run_account([t for t in every if t not in best], start, end)
+    halves = [run_account(every, start, middle), run_account(every, middle, end)]
     ends = btc_d1.open_time + DAY_MS
     inside = btc_d1.close[(ends >= start) & (ends <= end)]
     btc = rec.hold(inside)
@@ -718,7 +808,7 @@ def report(
     checks = judge(chosen, run, dear, halves, btc, told, random)
     unseen = None
     if mode.of is None and start < UNSEEN_FROM < end:
-        later = run_account(chosen, UNSEEN_FROM, end)
+        later = run_account(every, UNSEEN_FROM, end)
         unseen = _figures(later) | {"from": UNSEEN_FROM, "taken": later.taken}
     passed = all(c.passed for c in checks)
     low = run.monthly_low(Z_STRICT)
@@ -763,6 +853,7 @@ def report(
         "hold_basket": dict(basket or {}),
         "years": by_year(run, ends, btc_d1.close),
         "trades": len(chosen),
+        "orders": _orders(every, start, end) if mode.orders else None,
         "still_open": len(chosen) - len(done),
         "win_rate": float((results > 0).mean()) if len(results) else None,
         "average_pct": float(results.mean()) * 100 if len(results) else None,
@@ -770,6 +861,21 @@ def report(
         "potential": now.to_dict(float(np.median(recent))) if now is not None else None,
         "potential_check": told,
         "curve": _thin(run),
+    }
+
+
+def _orders(trades: Sequence[ModeTrade], start: int, end: int) -> dict[str, Any]:
+    """How much work the morning orders are, and how often they are hit."""
+    placed = [t for t in trades if t.order]
+    days = len({t.signal_ms for t in placed})
+    hit = sum(t.filled for t in placed)
+    return {
+        "placed": len(placed),
+        "hit": hit,
+        "days": days,
+        "days_share": days / max((end - start) // DAY_MS, 1),
+        "per_day": len(placed) / days if days else None,
+        "signals": sum(not t.order for t in trades),  # bought on an hourly signal instead
     }
 
 

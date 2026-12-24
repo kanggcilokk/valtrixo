@@ -46,7 +46,7 @@ class Trade:
     hits: list[str] = field(default_factory=list)
     exit_ms: int | None = None
     exit: float | None = None
-    reason: str | None = None  # stop, breakeven, trail, tp…, time, trend, market, gone, zone, invalid
+    reason: str | None = None  # stop, breakeven, trail, tp…, time, trend, market, gone, zone, invalid, order
     result: float | None = None
     marks: list[tuple[int, float]] = field(default_factory=list)  # results at the end of each day
 
@@ -90,6 +90,35 @@ def follow_days(
     held = _hold(
         b, j, plan, signal_ms, int(b.open_time[j]), o, entry_price(o, costs, side), atr, costs, side, funding
     )
+    return held or Trade("missed", reason="invalid", stop=out.stop, targets=out.targets)
+
+
+def follow_order(
+    b: Bars,
+    key: str,
+    signal_ms: int,
+    first_ms: int,
+    until_ms: int,
+    level: float,
+    atr: float,
+    costs: ExecutionRules,
+) -> Trade:
+    """A buy order at ``level`` that waits over the closed 15m candles ``b`` in [first, until), and the trade
+    it becomes when it is hit; the same as ``modes.DaysCoin.orders`` does on history."""
+    plan = dr.plan_for(key)
+    entry = entry_price(level, costs, 1)
+    levels = plan.levels(entry, atr=atr, structure_stop=None, side=1)
+    if levels is None:
+        return Trade("missed", reason="invalid")
+    out = Trade(stop=levels[0], targets=list(levels[1]), stop_distance=(entry - levels[0]) / entry)
+    hit = rec.fill_order(b, first_ms, until_ms, level, atr)
+    if hit is None:
+        if len(b) and int(b.open_time[-1]) + rec.M15 >= until_ms:
+            out.state, out.reason = "missed", "order"
+        return out
+    rest, price = hit
+    at = int(rest.open_time[0])
+    held = _hold(rest, 0, plan, signal_ms, at, price, entry_price(price, costs, 1), atr, costs, 1, None)
     return held or Trade("missed", reason="invalid", stop=out.stop, targets=out.targets)
 
 

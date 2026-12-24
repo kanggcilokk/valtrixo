@@ -16,6 +16,8 @@ const trade = (over: Partial<PaperTrade>): PaperTrade => ({
   signal_at: at(30),
   until: null,
   price: 100,
+  order: false,
+  limit: null,
   share_pct: 10,
   entry_price: null,
   stop: 90,
@@ -29,7 +31,7 @@ const trade = (over: Partial<PaperTrade>): PaperTrade => ({
   followed: false,
   ...over,
 });
-const mode = (running: PaperTrade[]) => ({ mode: "spot_hours", term: "days", active: true, ready: false, running }) as unknown as PaperMode;
+const mode = (running: PaperTrade[], orders: PaperTrade[] = []) => ({ mode: "spot_hours", term: "days", active: true, ready: false, orders, running }) as unknown as PaperMode;
 const paper = (...running: PaperTrade[]): PaperResponse => ({ enabled: true, version: "4.0-uji", modes: [mode(running)], trials: [] });
 const advice = (over: Partial<Decision>): Decision => ({
   market: "spot",
@@ -144,4 +146,22 @@ test("a coin without a purpose asks for one, once", () => {
   assert.equal(sell[0].link, "Pilih tujuannya");
   const chosen = todos(known({}, [advice({ decision: "FULL_SELL", details: { purpose: "short" } })]), NOW);
   assert.equal(chosen[0].link, "Buka di Portfolio");
+});
+
+test("orders that wait are one thing to do, after new signals", () => {
+  const orders = [trade({ id: 7, order: true, limit: 101 }), trade({ id: 8, symbol: "BNBUSDT", order: true, limit: 851 })];
+  const k = { decisions: { enabled: true, last_run_at: at(5), last_error: null, decisions: [] }, risk: risk(), guard, alerts, workerAlive: true } as unknown as Known;
+  const list = todos({ ...k, paper: { ...paper(), modes: [mode([trade({ id: 9, symbol: "ETHUSDT" })], orders)] } }, NOW);
+  assert.deepEqual(
+    list.map((x) => [x.rank, x.word]),
+    [
+      ["signal", "BUY"],
+      ["signal", "ORDER"],
+    ],
+  );
+  assert.match(list[1].title, /SOL, BNB$/);
+  assert.match(list[1].text, /^2 order beli/);
+  assert.equal(headline(list, "ok"), "Ada 1 sinyal baru, ada order pagi yang bisa dipasang.");
+  assert.equal(headline(list.slice(1), "ok"), "Ada order pagi yang bisa dipasang.");
+  assert.ok(!todos({ ...k, paper: paper() }, NOW).some((x) => x.word === "ORDER"));
 });

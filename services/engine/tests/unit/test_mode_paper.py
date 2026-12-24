@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -10,6 +11,7 @@ import numpy as np
 import pytest
 
 from tests.synthetic import T0, trending_15m
+from valtrixo.alerts import layout
 from valtrixo.backtest.positions import ExecutionRules
 from valtrixo.core.timeframes import DAY_MS, Timeframe
 from valtrixo.db.models import ModeTrade
@@ -81,6 +83,43 @@ def test_a_short_term_trade_is_known_in_steps_that_never_contradict() -> None:
     # decided an hour late: it cannot enter on candles from before that
     late = at(len(b), signal + 4 * M15)
     assert late.entry_ms is None or late.entry_ms >= signal + 4 * M15
+
+
+def test_orders_are_those_of_the_history_test() -> None:
+    m15 = trending_15m(260 * 96, seed=5, drift=0.0002, wave=0.05, period=900)
+    h1, d1 = aggregate(m15, Timeframe.H1), aggregate(m15, Timeframe.D1)
+    btc = rec.frames_from(h1, d1)
+    coin = mo.DaysCoin("AUSDT", 1, mo.HOURLY_TREND, h1, d1, btc, mo.Market.of(d1), COSTS)
+    b, key = coin.bars, mo.HOURLY_TREND[0]
+    mornings = mo.Mornings.of(d1, btc[Timeframe.H4])
+    seen = {True: 0, False: 0}
+    for t, _ok in coin.orders(key, [(T0 + 60 * DAY_MS, T0 + 250 * DAY_MS)]):
+        d = int(np.flatnonzero(mornings.at == t.signal_ms)[0])
+        level, atr = float(mornings.level[d]), float(mornings.atr[d])
+        i = int(np.searchsorted(b.open_time, t.signal_ms))
+        until = t.signal_ms + DAY_MS
+
+        def at(n: int, *, i: int = i, level: float = level, atr: float = atr, t: Any = t) -> pp.Trade:
+            part = cut(b, i, n)
+            return pp.follow_order(
+                part, key, t.signal_ms, t.signal_ms, t.signal_ms + DAY_MS, level, atr, COSTS
+            )
+
+        new = at(len(b))
+        seen[t.filled] += 1
+        if not t.filled:
+            assert new.state == "missed" and new.reason == "order" and new.entry_ms is None
+            assert at(i + 95).state == "waiting" and at(i + 96).state == "missed"
+            continue
+        assert new.entry_ms == t.entry_ms < until and new.state == "closed" and new.exit_ms == t.exit_ms
+        assert new.result == pytest.approx(t.result, abs=1e-9)
+        assert new.stop_distance == pytest.approx(t.stop_distance)
+        assert [x for _m, x in new.marks] == pytest.approx([x for _m, x in t.marks], abs=1e-9)
+        # seen candle by candle it waits, and its entry never moves once it is there
+        j = int(np.searchsorted(b.open_time, t.entry_ms))
+        assert at(j).state == "waiting" and at(j).stop is not None
+        assert (at(j + 1).entry_ms, at(j + 1).entry) == (new.entry_ms, new.entry)
+    assert min(seen.values()) > 5
 
 
 def test_a_price_that_runs_away_or_falls_through_the_stop_is_not_bought() -> None:
@@ -358,3 +397,64 @@ def test_the_start_of_the_trials_gives_their_history() -> None:
         "tidak dihitung ke syarat uang asli",
     ):
         assert words in said, words
+
+
+def boxes(said: str) -> list[str]:
+    return [line for box in re.findall(r"<pre>(.*?)</pre>", said, re.S) for line in box.split("\n")]
+
+
+def test_the_morning_list_says_what_to_place_and_what_to_cancel() -> None:
+    until = datetime(2026, 12, 25, tzinfo=UTC)
+    sol = row(mode="spot_orders", order_until=until)
+    bnb = row(mode="spot_orders", symbol="BNBUSDT", order_until=until, price=851.2, stop=810.0, share=0.2)
+    prices = {"SOLUSDT": 98.0, "BNBUSDT": 850.0}
+    said = text.orders_text([sol, bnb], prices, {"BNBUSDT"}, ["ADAUSDT"], strong=True)
+    for words in (
+        "🔔 <b>Order pagi: SOL, BNB</b> (PAPER)\nSpot, jangka pendek. Berlaku sampai 25 Des 07:00 WIB.",
+        "Stop Limit",
+        "<b>SOL</b>: naik 2.0% lagi, ukuran 10% modal\n",
+        "Pemicu  100",
+        "Limit   101",
+        "Stop    90   -10.0%",
+        "TP1     120  +20.0%",
+        "<b>BNB</b>: naik 0.1% lagi, ukuran 20% modal. Sama dengan kemarin, biarkan",
+        "<b>Batalkan di Binance</b>\nADA.",
+        "juga kalau kamu belum pasang",
+        "jangan pakai uang asli",
+    ):
+        assert words in said, words
+    assert said.index("<b>BNB</b>") < said.index("<b>SOL</b>")  # the nearest first
+    assert max(map(len, boxes(said))) <= layout.WIDTH and len(boxes(said)) == 10
+    many = [row(symbol=f"C{i}USDT", order_until=until) for i in range(10)]
+    whole = text.orders_text(many, {t.symbol: 99.0 for t in many}, (), (), strong=True)
+    assert "Order pagi: 10 koin" in whole and len(whole) < layout.LIMIT and "Batalkan" not in whole
+    weak = text.orders_text([], {}, (), ["ADAUSDT", "SOLUSDT"], strong=False)
+    assert "Batalkan order kemarin" in weak and "pasarnya melemah" in weak and "ADA, SOL." in weak
+    assert "tidak ada koin" in text.orders_text([], {}, (), ["ADAUSDT"], strong=True)
+
+
+def test_an_order_that_is_hit_helps_with_and_without_the_order() -> None:
+    until, by = datetime(2026, 12, 24, 4, tzinfo=UTC), datetime(2026, 12, 31, 4, tzinfo=UTC)
+    t = row(mode="spot_orders", order_until=until, entry_price=100.2)
+
+    def said(price: float | None) -> str:
+        return text.order_hit_text(t, "days", price=price, until=until, close_by=by)
+
+    first = said(100.6)
+    for words in (
+        "🟢 <b>BUY SOL, order pagi kena</b> (PAPER)\nSpot, jangka pendek.",
+        "Entry  100.2",
+        "Stop   90   -10.2%",
+        "<b>Sudah pasang order</b>\nCek sudah terisi, lalu pasang stop",
+        "<b>Belum pasang</b>\nMasih boleh beli di 97.5 - 101, paling lambat 24 Des 11:00 WIB",
+        "Harga sekarang 100.6.",
+        "46 dari 100",
+        "Ditutup paling lambat 31 Des 11:00 WIB",
+    ):
+        assert words in first, words
+    assert max(map(len, boxes(first))) <= layout.WIDTH
+    gone = said(103.0)
+    assert "lewat dari batas 101. Jangan dikejar." in gone and "Masih boleh" not in gone
+    assert "Masih boleh beli" in said(None) and "Harga sekarang" not in said(None)
+    joined = text.joined_text("Spot jangka pendek", "per jam", orders=True)
+    assert "jam 07:00 WIB" in joined and "Versi per jamnya tidak membuka trade baru lagi" in joined

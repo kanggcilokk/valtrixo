@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Container, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -10,6 +10,7 @@ from valtrixo.alerts import layout
 from valtrixo.core.text import price_text
 from valtrixo.db.models import ModeTrade
 from valtrixo.decision import modes as mo
+from valtrixo.decision import records as rec
 from valtrixo.decision import rules as dr
 from valtrixo.decision.messages import LABEL, coin, pct, shares
 
@@ -142,6 +143,92 @@ def _trial_signal(t: ModeTrade, term: str, close_by: datetime | None, usual: flo
     )
 
 
+def _percent_away(x: float, price: float) -> str:
+    return f"{(x / price - 1) * 100:.1f}%"
+
+
+def orders_text(
+    orders: Sequence[ModeTrade],
+    prices: Mapping[str, float],
+    same: Container[str],
+    gone: Sequence[str],
+    *,
+    strong: bool,
+) -> str:
+    """The morning's list. ``prices`` are the coins' prices now, ``same`` the coins whose order of yesterday
+    still stands, ``gone`` those whose order has to be cancelled."""
+    cancel = layout.section("Batalkan di Binance", f"{', '.join(coin(x) for x in gone)}.") if gone else ""
+    if not orders:
+        why = "tidak ada koin yang dekat level tembusnya" if strong else "pasarnya melemah"
+        return layout.message(
+            layout.title(layout.DO, "Batalkan order kemarin", LABEL, "Spot, jangka pendek."),
+            f"Hari ini tidak ada order, karena {why}.",
+            cancel,
+            layout.small("Valtrixo tidak membatalkan apa pun di Binance."),
+        )
+    until = orders[0].order_until
+    ends = f" Berlaku sampai {layout.clock(until)}." if until is not None else ""
+    blocks = []
+    for t in sorted(orders, key=lambda t: t.price / prices[t.symbol]):
+        rows = [
+            ("Pemicu", price_text(t.price), ""),
+            ("Limit", price_text(rec.order_limit(t.price, t.atr)), ""),
+        ]
+        if t.stop is not None:
+            rows.append(("Stop", price_text(t.stop), pct(t.stop, t.price)))
+        rows += [(f"TP{n}", price_text(x), pct(x, t.price)) for n, x in enumerate(t.targets, 1)]
+        note = f"naik {_percent_away(t.price, prices[t.symbol])} lagi, ukuran {t.share * 100:.0f}% modal"
+        if t.symbol in same:
+            note += ". Sama dengan kemarin, biarkan"
+        blocks.append(f"<b>{coin(t.symbol)}</b>: {note}\n{layout.levels(rows)}")
+    names = [coin(t.symbol) for t in orders]
+    head = ", ".join(names) if len(names) <= 3 else f"{len(names)} koin"
+    return layout.message(
+        layout.title(layout.DO, f"Order pagi: {head}", LABEL, f"Spot, jangka pendek.{ends}"),
+        "Di Binance Spot pilih Beli, jenis <b>Stop Limit</b>. Baru terbeli kalau harganya sampai di pemicu.",
+        *blocks,
+        cancel,
+        "Begitu ada yang kena kamu dikabari, juga kalau kamu belum pasang. Stop dan TP dipasang setelah itu.",
+        layout.small(NOTHING),
+    )
+
+
+def order_hit_text(
+    t: ModeTrade, term: str, *, price: float | None, until: datetime, close_by: datetime
+) -> str:
+    """A morning order that was hit: what is left to do with it, and what to do without it."""
+    entry = t.entry_price or t.price
+    zone = dr.entry_zone(t.price, t.atr, 1)
+    rows = [("Entry", price_text(entry), "")]
+    if t.stop is not None:
+        rows.append(("Stop", price_text(t.stop), pct(t.stop, entry)))
+    rows += [(f"TP{n}", price_text(x), pct(x, entry)) for n, x in enumerate(t.targets, 1)]
+    if price is not None and price > zone.high:
+        late = (
+            f"Harganya sudah {price_text(price)}, lewat dari batas {price_text(zone.high)}. Jangan dikejar."
+        )
+    else:
+        now = f" Harga sekarang {price_text(price)}." if price is not None else ""
+        late = (
+            f"Masih boleh beli di {price_text(zone.low)} - {price_text(zone.high)}, paling lambat "
+            f"{layout.clock(until)}. Makin cepat makin bagus.{now}"
+        )
+    return layout.message(
+        layout.title(
+            layout.BUY,
+            f"BUY {coin(t.symbol)}, order pagi kena",
+            _tag(t),
+            f"{_where(t, term)}. Ukuran {t.share * 100:.0f}% modal akun PAPER.",
+        ),
+        "\n".join([layout.levels(rows), shares(dr.TREND_PLAN, _sell(t))]),
+        layout.section("Sudah pasang order", "Cek sudah terisi, lalu pasang stop dan TP di atas."),
+        layout.section("Belum pasang", late),
+        layout.section("Potensi", *potential_lines(t.potential)),
+        layout.section("Sampai kapan", f"Ditutup paling lambat {layout.clock(close_by)}."),
+        layout.small(NOTHING),
+    )
+
+
 def same_text(t: ModeTrade, term: str) -> str:
     """The futures version of a Spot signal that was just sent."""
     if t.mode in mo.TRIALS:
@@ -207,9 +294,14 @@ def market_text(strong: bool, distance_pct: float) -> str:
     )
 
 
-def joined_text(name: str, replaces: str | None = None) -> str:
+def joined_text(name: str, replaces: str | None = None, *, orders: bool = False) -> str:
     """``replaces`` names the version that stops: "harian" or "per jam"."""
     more = f" Versi {replaces}nya tidak membuka trade baru lagi." if replaces else ""
+    if orders:
+        more += (
+            "\n\nTiap pagi jam 07:00 WIB kamu dapat daftar order yang bisa dipasang duluan di Binance. Kalau "
+            "lupa pasang, tetap ada kabar begitu harganya kena."
+        )
     return layout.message(
         layout.title(layout.TRIAL, "Mode baru ikut uji coba", LABEL, f"{name}."),
         f"Lolos uji histori dan ikut uji coba mulai sekarang.{more}",
