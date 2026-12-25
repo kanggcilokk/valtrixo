@@ -151,6 +151,9 @@ async def check_missed(
     c = Check("Tidak ada setup yang terlewat (jam dipilih acak)")
     async with t.reading() as s:
         states = {k: x for k, x in (await orepo.states(s)).items() if k != WORKER}
+        began = await orepo.first_found_by(s, detect.VERSION)
+    # an hour from before this version was looked at without the detectors
+    detectors_from = _ms(began) if began is not None else 2**62
     hours: list[tuple[str, str, int]] = []
     for key, x in states.items():
         market, symbol = key.split(":", 1)
@@ -169,6 +172,8 @@ async def check_missed(
         c.looked += 1
         for f in found:
             side = mo.SIDE_WORD[f.side]
+            if f.strategy in dr.detectors(market) and at < detectors_from:
+                continue
             if not any(
                 _ms(r.signal_at) == at
                 or (_ms(r.signal_at) < at and (r.ended_at is None or _ms(r.ended_at) > at))

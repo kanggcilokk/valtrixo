@@ -52,6 +52,7 @@ keys, never places orders and never requests withdrawal permissions. Leverage is
 | Step 7c | Which strategy earned in which kind of market, by conditions fixed beforehand, and the test of a short mode for a weak BTC. Measured only: no signal reads it | **Built**, off until switched on with `deploy/vps/regime-tests.sh on` ([REGIMES.md](docs/REGIMES.md)) |
 | Step 7d | Signal categories: a setup whose strategy earned in the market of now goes to Telegram as OPPORTUNITY, labelled not proven; HIGH CONVICTION needs every condition of the tests and of PAPER; a watchlist twice a day | **Built**, off until switched on with `deploy/vps/categories.sh on` ([CATEGORIES.md](docs/CATEGORIES.md)) |
 | Step 7e | The tab Peluang on the page Sinyal: what became of every opportunity, refused or not, and per filter whether it is too strict, by conditions fixed beforehand. It only reads | **Built** ([EVALUATION.md](docs/EVALUATION.md)) |
+| Step 7f | Detectors for levels and for a sideways market: ten ideas tested on years they were not chosen on, three recorded, one of them a candidate. Nothing trades or reports them until the weekly test has proven them | **Built** ([DETECTORS.md](docs/DETECTORS.md)) |
 | Next | 14 days of paper trading, hardening | Planned, one pull request per step |
 | Later | One app with the Porto portfolio dashboard | Not scheduled |
 
@@ -129,6 +130,7 @@ localhost); they are skipped if it is unreachable.
 - [OPPORTUNITIES.md](docs/OPPORTUNITIES.md): what the filters refuse and how it ended, market regimes, switching it on and off
 - [CATEGORIES.md](docs/CATEGORIES.md): HIGH CONVICTION, OPPORTUNITY and WATCHLIST, their rules and messages
 - [EVALUATION.md](docs/EVALUATION.md): what became of the opportunities, and when a filter counts as too strict
+- [DETECTORS.md](docs/DETECTORS.md): setups at levels and in ranges, how they were tested, and why most were not installed
 - [REGIMES.md](docs/REGIMES.md): strategies per kind of market, the short mode for a weak BTC, conditions and results
 - [BACKTESTING_METHODOLOGY.md](docs/BACKTESTING_METHODOLOGY.md): data, fill rules, choosing percentages, metrics
 - [AI_ANALYST.md](docs/AI_ANALYST.md): connecting OpenAI or Claude, what is sent, checks, scoring, security

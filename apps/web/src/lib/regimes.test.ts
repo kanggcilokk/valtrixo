@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { CELLS, earnedNow, regimeWord, signedR, table } from "./regimes.ts";
+import { CELLS, earnedNow, kindOf, regimeWord, signedR, table } from "./regimes.ts";
 import type { Permit, PermitVerdict } from "./types.ts";
 
 const cell = (strategy_key: string, regime: Permit["regime"], verdict: PermitVerdict, market: Permit["market"] = "spot"): Permit => ({
   market,
   strategy_key,
   strategy_name: strategy_key,
+  recorded_only: strategy_key === "narrow_range",
   side: "long",
   kind: ["bullish", "bearish", "sideways"].includes(regime) ? "trend" : "volatility",
   regime,
@@ -58,4 +59,11 @@ test("words and numbers", () => {
   assert.equal(regimeWord("bearish"), "Turun");
   assert.equal(regimeWord("high"), "Bergejolak");
   assert.deepEqual([signedR(0.123), signedR(-0.1), signedR(null)], ["+0.12R", "-0.10R", "—"]);
+});
+
+test("a detector is named as one", () => {
+  const [row] = table([cell("narrow_range", "sideways", "candidate")], "spot");
+  assert.equal(kindOf(row), "Detektor baru, cuma dicatat");
+  assert.equal(kindOf({ mode: true, detector: false, side: "short" }), "Mode, SHORT");
+  assert.equal(kindOf({ mode: false, detector: false, side: "long" }), "Strategi");
 });

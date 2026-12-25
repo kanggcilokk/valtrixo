@@ -34,6 +34,7 @@ export interface StrategyRow {
   name: string;
   side: Permit["side"];
   mode: boolean;
+  detector: boolean;
   cells: (Permit | undefined)[];
 }
 
@@ -49,6 +50,7 @@ export function table(permits: readonly Permit[], market: Permit["market"]): Str
       name: p.strategy_name,
       side: p.side,
       mode: p.strategy_key.startsWith("mode:"),
+      detector: p.recorded_only,
       cells: CELLS.map(() => undefined),
     };
     const at = CELLS.findIndex((c) => c.kind === p.kind && c.regime === p.regime);
@@ -66,6 +68,12 @@ export function earnedNow(rows: readonly StrategyRow[], trend: string, volatilit
     return c?.verdict === "passed" || c?.verdict === "candidate";
   };
   return rows.filter((r) => good(r, trend) && good(r, volatility));
+}
+
+/** What a row is: "Mode, SHORT", or a detector that nothing uses yet. */
+export function kindOf(r: Pick<StrategyRow, "mode" | "detector" | "side">): string {
+  const what = r.mode ? "Mode" : r.detector ? "Detektor baru, cuma dicatat" : "Strategi";
+  return `${what}${r.side === "short" ? ", SHORT" : r.side === "both" ? ", LONG dan SHORT" : ""}`;
 }
 
 export const signedR = (v: number | null | undefined): string => (v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(2)}R`);

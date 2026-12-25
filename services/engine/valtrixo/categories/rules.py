@@ -12,6 +12,9 @@ cells. Written down on 25 December 2026, before any setup was judged by it:
   setup meets every condition for real money (``decision.ready``).
 - anything else is **rejected**: written down with its reasons, never sent.
 
+A detector (``signals.strategies.DETECTORS``) was chosen from forty variants, so good recent years say less
+for it: one of its cells only counts as earned when it earned in 2020 to 2023 too.
+
 On top of that a setup of either category has to be liquid, sized and within the Risk Engine's limits
 (``categories.service``). No number here is a chance of winning.
 """
@@ -26,8 +29,9 @@ from typing import Any, Literal, Protocol
 from valtrixo.decision import modes as mo
 from valtrixo.decision import rules as dr
 from valtrixo.decision.permits import CELLS
+from valtrixo.signals.strategies import DETECTORS
 
-VERSION = "1"  # of these rules; a change gets a new one
+VERSION = "2"  # of these rules; a change gets a new one. 2: detectors, nothing changed for the others
 MAX_AGE = timedelta(days=15)  # of the regime test: it runs every week, so twice missed is too old
 HIGH, OPPORTUNITY, REJECTED = "high", "opportunity", "rejected"
 Category = Literal["high", "opportunity", "rejected"]
@@ -64,15 +68,13 @@ class Seen:
     low_r: float | None
     win_rate: float | None
     missed: tuple[str, ...]  # conditions that are not met, or cannot be told
+    earned: bool  # whether it speaks for the strategy
 
     @classmethod
-    def of(cls, r: CellRow) -> Seen:
+    def of(cls, r: CellRow, detector: bool = False) -> Seen:
         missed = tuple(k for k in CHECKS if k in r.checks and not r.checks[k])  # JSONB keeps no order
-        return cls(r.kind, r.regime, r.verdict, r.trades, r.mean_r, r.low_r, r.win_rate, missed)
-
-    @property
-    def earned(self) -> bool:
-        return self.verdict in EARNED
+        earned = r.verdict in EARNED and not (detector and "older_years" in missed)
+        return cls(r.kind, r.regime, r.verdict, r.trades, r.mean_r, r.low_r, r.win_rate, missed, earned)
 
     def to_dict(self) -> dict[str, Any]:
         return {n: getattr(self, n) for n in self.__slots__} | {"missed": list(self.missed)}
@@ -116,7 +118,7 @@ def prove(key: str, cells: Cells, trend: str | None, volatility: str | None) -> 
     rows = [cells.get(("trend", trend or "")), cells.get(("volatility", volatility or ""))]
     if any(r is None for r in rows):
         return Proof(key, "rejected", "not_tested")
-    a, b = (Seen.of(r) for r in rows if r is not None)
+    a, b = (Seen.of(r, key in DETECTORS) for r in rows if r is not None)
     both = (a, b)
     if a.verdict == b.verdict == "passed":
         return Proof(key, "high", "", both)
@@ -133,7 +135,7 @@ def keys_of(market: str, strategy: str, modes: Iterable[str]) -> list[str]:
     """Under which names the regime test knows a setup: its strategy, and the PAPER modes whose own rule it
     meets."""
     by_key = {m.key: m for m in mo.MODES}
-    own = [strategy] if strategy in dr.sources(market) else []
+    own = [strategy] if strategy in (*dr.sources(market), *dr.detectors(market)) else []
     return [*own, *(mo.row_key(by_key[k]) for k in modes)]
 
 

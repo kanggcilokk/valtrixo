@@ -681,6 +681,8 @@ export interface Permit {
   market: "spot" | "futures";
   strategy_key: string;
   strategy_name: string;
+  /** A detector: found, followed and tested, and used by nothing. */
+  recorded_only: boolean;
   side: "long" | "short" | "both";
   kind: "trend" | "volatility";
   regime: MarketTrend | MarketVolatility;

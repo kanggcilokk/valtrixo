@@ -826,6 +826,27 @@ async def test_the_api_and_the_terminal_say_the_same(desk: Desk) -> None:
     assert "2 setup yang buktinya cukup" in told and "SHORT SOL" in told
 
 
+async def test_a_detector_is_told_only_with_the_older_years_behind_it(desk: Desk) -> None:
+    """The same good recent years: enough for a strategy, not for a detector that was chosen from many."""
+    key = "narrow_range"
+    only_recorded = [{"by": "strategy", "code": "recorded_only", "text": "Detektor baru."}]
+    await desk.permit(key, "bearish", "failed", 0.03)
+    await desk.permit(key, "normal", "candidate")
+    first = await desk.found("ETHUSDT", key, timeframe="1h", reasons=only_recorded)
+    await desk.cycle()
+    row = await desk.judged(first)
+    assert (row.category, [r["code"] for r in row.reasons]) == ("rejected", ["not_proven"])
+    assert desk.texts() == []
+    await desk.permit(
+        key, "normal", "candidate", checks={"enough": True, "older_years": True, "not_luck": False}
+    )
+    second = await desk.found("LINKUSDT", key, timeframe="1h", reasons=only_recorded)
+    await desk.cycle()
+    assert (await desk.judged(second)).category == "opportunity"
+    (text_,) = desk.texts()
+    assert "Keluar dari range sempit" in text_ and "LINK" in text_ and "Belum terbukti untung" in text_
+
+
 async def test_the_evaluation_and_the_list_agree_on_what_was_sent(desk: Desk) -> None:
     """Four ways to have something in ``refs``, and only what the owner was told counts."""
     trade = {"kind": "mode_trade", "id": 1, "mode": "futures_hours_long"}

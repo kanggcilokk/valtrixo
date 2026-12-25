@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import select, text, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -57,6 +57,7 @@ from valtrixo.opportunity.verify import exit_code, report, verify
 from valtrixo.opportunity.worker import run
 from valtrixo.paper.live import SignalEngine
 from valtrixo.signals.bars import Bars, aggregate
+from valtrixo.signals.strategies import NarrowRange
 
 pytestmark = pytest.mark.integration
 BAR = Timeframe.M15.milliseconds
@@ -1029,6 +1030,52 @@ async def test_the_check_agrees_and_notices_when_something_was_changed(world: Wo
     assert any(f"#{done[0].id} " in x for x in wrong["Hasil"]) and any(
         f"#{done[1].id} " in x for x in wrong["Tiap"]
     )
+
+
+async def test_detectors_are_written_down_and_nothing_more(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One of them made to find something in every rising hour: it is followed to its end, never a signal, and
+    the check knows since when there are detectors."""
+
+    def rises(_self: Any, h1: Bars, _d1: Bars, _day: Any, f: dict[str, Any]) -> dict[str, Any]:
+        f["range_top"] = np.concatenate([[np.nan], h1.close[:-1]])
+        return {"left_range": h1.close > f["range_top"]}
+
+    monkeypatch.setattr(NarrowRange, "hourly_rules", rises)
+    await world.begin()
+    await world.hours(8)
+    mine = [r for r in await world.opportunities() if r.strategy == "narrow_range"]
+    assert {r.market for r in mine} == {"spot", "futures"} and len(mine) >= 4
+    for r in mine:
+        assert (r.verdict, r.refs, reasons_of(r)) == ("rejected", [], {("strategy", "recorded_only")})
+        assert r.detector == detect.VERSION and r.facts["range_top"] < r.price
+    assert not [s for s in await world.rows(Signal) if "narrow_range" in s.setup_key]
+
+    async def missed() -> list[str]:
+        _head, checks = await verify(world.tracker, days=3, sample=200)
+        return next(c.wrong for c in checks if c.name.startswith("Tidak"))
+
+    assert await missed() == []
+    ids = [r.id for r in mine if r.market == "spot"]
+    async with world.sessions() as s, s.begin():
+        await s.execute(text("ALTER TABLE opportunity_events DISABLE TRIGGER USER"))
+        await s.execute(delete(OpportunityEvent).where(OpportunityEvent.opportunity_id.in_(ids)))
+        await s.execute(text("ALTER TABLE opportunity_events ENABLE TRIGGER USER"))
+        await s.execute(delete(Opportunity).where(Opportunity.id.in_(ids)))
+    wrong = await missed()
+    assert wrong and all(x.startswith("spot ") and "narrow_range" in x for x in wrong)
+    async with world.sessions() as s, s.begin():
+        await s.execute(update(Opportunity).values(detector="1"))  # as the server wrote them before
+    assert await missed() == []
+
+    await world.hours(24 * 8, engine=False, every=24, find=False)
+    rest = [r for r in await world.opportunities() if r.strategy == "narrow_range"]
+    assert rest and all(r.state in ("closed", "missed") for r in rest)
+    for r in rest:
+        path = world.truth(r)
+        assert (r.state, r.exit_reason) == (path.state, path.reason)
+    assert any(r.result_r is not None for r in rest)
 
 
 def reasons_of(r: Opportunity) -> set[tuple[str, str]]:

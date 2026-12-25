@@ -49,6 +49,9 @@ Both categories also need, in this order:
    without a stop. **They hold here whatever the Risk Engine's own switch says**, because a category is defined by them. What was
    told and still runs counts as taken, with what its stop would lose now. A limit that cannot be checked holds the setup back.
 
+A detector ([DETECTORS.md](DETECTORS.md)) needs one thing more: a kind of market only speaks for it when it also earned there in
+2020 to 2023 (rules version 2; nothing changed for the strategies).
+
 There is no minimum reward/risk: the levels are those of the strategy that was tested, and a filter on top of them was not.
 
 ### Is it any good? Tested on years it did not see

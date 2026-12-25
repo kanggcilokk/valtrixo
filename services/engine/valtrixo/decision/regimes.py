@@ -10,7 +10,7 @@ downloaded and changes nothing of that evaluation: its records and reports, and 
 they are. What it writes:
 
 - ``strategy_permits``: six cells per strategy (``decision.permits``), for the short-term strategies of the
-  engine and the modes that may run on PAPER, over the last three years;
+  engine, the detectors that are only recorded and the modes that may run on PAPER, over the last three years;
 - the same cells for July 2020 to November 2023, once: those days do not change. Their history is kept apart
   and removed when the cells are stored;
 - the report of the modes marked ``apart`` in ``setup_records``, next to those of the other modes and judged
@@ -58,7 +58,7 @@ from valtrixo.forecast.train import (
 )
 from valtrixo.opportunity import regime
 from valtrixo.signals.bars import Bars
-from valtrixo.signals.strategies import STRATEGIES
+from valtrixo.signals.strategies import any_strategy
 
 log = logging.getLogger("valtrixo.decision.regimes")
 DRAWS = 3  # random moments per real trade
@@ -76,9 +76,14 @@ class Tested:
     random: list[pm.Result] = field(default_factory=list)
 
 
+def looked_at(market: str) -> list[str]:
+    """The strategies of the engine, and the detectors."""
+    return [*dr.sources(market), *dr.detectors(market)]
+
+
 def measured(market: str) -> dict[str, str]:
     """What gets cells in a market: strategies by key, modes as ``mode:key``, with their side."""
-    names = {k: STRATEGIES[k].spec.side for k in dr.sources(market)}
+    names = {k: any_strategy(k).spec.side for k in looked_at(market)}
     apart = [m.key for m in mo.MODES if m.apart and m.of is None]
     modes = {m.key: m for m in mo.MODES}
     for k in (*PAPER_MODES, *apart):
@@ -119,7 +124,7 @@ def random_like(
     out: dict[str, list[pm.Result]] = {}
     for key in dict.fromkeys(t.key for t in trades):
         atr, structure = kept[key]
-        side = STRATEGIES[key].spec.sign
+        side = any_strategy(key).spec.sign
         at = np.flatnonzero(counted & np.isfinite(atr))
         if not len(at):
             continue
@@ -149,7 +154,8 @@ async def strategies(
     btc_d1 = await history.bars(market, BTC, Timeframe.D1, daily_from, end, False)
     btc = await asyncio.to_thread(rec.frames_from, btc_h1, btc_d1)
     dead = set(found.delisted)
-    out = {k: Tested(k, STRATEGIES[k].spec.side) for k in dr.sources(market)}
+    out = {k: Tested(k, any_strategy(k).spec.side) for k in looked_at(market)}
+    new = dr.detectors(market)
 
     async def load(symbol: str) -> None:
         gone, spans = symbol in dead, found.spans[symbol]
@@ -161,7 +167,7 @@ async def strategies(
 
         def work() -> tuple[list[rec.SetupTrade], dict[str, list[pm.Result]]]:
             kept: dict[str, tuple[np.ndarray, np.ndarray | None]] = {}
-            got = rec.setup_trades(symbol, market, h1, d1, btc, spans, costs, funding, kept)
+            got = rec.setup_trades(symbol, market, h1, d1, btc, spans, costs, funding, kept, new)
             alone = rec.one_at_a_time(got)
             return alone, random_like(symbol, h1, alone, kept, spans, costs, funding)
 
@@ -277,20 +283,30 @@ def stored_cells(rows: Sequence[Any]) -> Cells:
 
 
 # --------------------------------------------------------------------------------------------- the whole run
+async def stored(
+    sessions: async_sessionmaker[AsyncSession] | None, market: str
+) -> tuple[Cells, dict[str, dict[str, Any]]]:
+    """What of the older years has been measured before."""
+    if sessions is None:
+        return {}, {}
+    async with sessions() as session:
+        cells = stored_cells(await drepo.newest_permits(session, pm.VERSION, OLDER, market))
+        records = await drepo.newest_records(session, market, mo.MODES_VERSION)
+    apart = [m for m in mo.MODES if m.apart and m.market == market]
+    reports = {m.key: records[mo.older_key(m)].details for m in apart if mo.older_key(m) in records}
+    return cells, reports
+
+
 async def older(
     history: History, sessions: async_sessionmaker[AsyncSession] | None, market: str, a: ev.Assumptions
 ) -> tuple[Cells, dict[str, dict[str, Any]]]:
-    """The cells, and the reports of the modes tested apart, of the older years. Measured once: neither the
-    days nor the conditions change."""
+    """The cells, and the reports of the modes tested apart, of the older years. Measured once, and again when
+    something new is looked at: neither the days nor the conditions change."""
     span = (mo.OLDER_FROM, mo.OLDER_TO)
     apart = [m for m in mo.MODES if m.apart and m.market == market]
-    if sessions is not None:
-        async with sessions() as session:
-            cells = stored_cells(await drepo.newest_permits(session, pm.VERSION, OLDER, market))
-            records = await drepo.newest_records(session, market, mo.MODES_VERSION)
-        reports = {m.key: records[mo.older_key(m)].details for m in apart if mo.older_key(m) in records}
-        if set(cells) == set(measured(market)) and len(reports) == len(apart):
-            return cells, reports
+    cells, reports = await stored(sessions, market)
+    if set(measured(market)) <= set(cells) and len(reports) == len(apart):
+        return cells, reports
     found, told = await period(history, market, *span, a, OLDER)
     if sessions is not None:
         async with sessions() as session, session.begin():
@@ -330,8 +346,9 @@ async def run(
                 before.progress = lambda text, m=market: status.stage(f"{m} 2020-2023: {text}")  # type: ignore[misc]
                 try:
                     was, told_before = await older(before, sessions, market, assumptions)
-                except HistoryError as exc:  # without it nothing can be more than a candidate
+                except HistoryError as exc:  # what was never measured cannot be more than a candidate
                     complete = False
+                    was, told_before = await stored(sessions, market)
                     log.warning("regimes.older_failed", extra=ctx(market=market, error=str(exc)))
                 release_memory()
             history.progress = lambda text, m=market: status.stage(f"{m}: {text}")  # type: ignore[misc]
