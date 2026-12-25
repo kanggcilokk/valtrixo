@@ -23,6 +23,11 @@ installed() {
 }
 migrated() { [ "$(query -tAc "SELECT to_regclass('public.strategy_permits') IS NOT NULL")" = t ]; }
 flag() { sed -n 's/^REGIME_TESTS_ENABLED=//p' "$ENV_FILE" | tail -n1; }
+data_dir() { # where the engine keeps its files; a relative path starts at the engine
+	local dir
+	dir=$(sed -n 's/^VALTRIXO_DATA_DIR=//p' "$ENV_FILE" | tail -n1)
+	case "${dir:=data}" in /*) echo "$dir" ;; *) echo "$ENGINE/$dir" ;; esac
+}
 set_flag() { # true or false
 	if grep -q '^REGIME_TESTS_ENABLED=' "$ENV_FILE"; then
 		sed -i "s|^REGIME_TESTS_ENABLED=.*|REGIME_TESTS_ENABLED=$1|" "$ENV_FILE"
@@ -33,15 +38,24 @@ set_flag() { # true or false
 }
 
 status() {
-	local file=$ENGINE/data/forecast/regimes.json
+	local file state
+	file=$(data_dir)/forecast/regimes.json
+	state=$(systemctl is-active $UNIT 2>/dev/null || true)
+	case $state in
+	activating | active) state="sedang menghitung" ;;
+	inactive) state="tidak sedang menghitung" ;;
+	failed) state="berhenti karena gagal; lihat: journalctl -u $UNIT -n 30" ;;
+	esac
 	printf 'Saklar     : %s\n' "$(flag | grep . || echo 'false (belum diatur)')"
-	printf 'Proses     : %s\n' "$(systemctl is-active $UNIT 2>/dev/null || true)"
+	printf 'Proses     : %s\n' "$state"
 	if [ -f "$file" ]; then
 		python3 - "$file" <<'PY'
 import json, sys
+from datetime import datetime, timedelta, timezone
 d = json.load(open(sys.argv[1]))
 words = {"running": "sedang dihitung", "done": "selesai", "failed": "gagal"}
-print("Terakhir   :", words.get(d.get("state"), d.get("state")) + ",", d.get("error") or d.get("stage"), "(" + str(d.get("updated_at")) + ")")
+at = datetime.fromisoformat(d["updated_at"]).astimezone(timezone(timedelta(hours=7)))
+print("Terakhir   :", words.get(d.get("state"), d.get("state")) + ",", d.get("error") or d.get("stage"), at.strftime("(%d %b %Y %H:%M WIB)"))
 PY
 	fi
 	migrated || { printf 'Tabel      : belum ada (jalankan migrate.sh dulu)\n'; return; }
@@ -49,11 +63,12 @@ PY
 WITH newest AS (
   SELECT DISTINCT ON (market, strategy_key, kind, regime) * FROM strategy_permits WHERE period = 'recent'
   ORDER BY market, strategy_key, kind, regime, id DESC)
-SELECT 'Hasil      : ' || count(*) || ' kombinasi (' || count(*) FILTER (WHERE verdict = 'passed') || ' lolos, '
+SELECT CASE WHEN count(*) = 0 THEN 'Hasil      : belum ada, baru muncul setelah satu pasar selesai dihitung' ELSE
+  'Hasil      : ' || count(*) || ' kombinasi (' || count(*) FILTER (WHERE verdict = 'passed') || ' lolos, '
   || count(*) FILTER (WHERE verdict = 'candidate') || ' untung tapi belum terbukti, '
   || count(*) FILTER (WHERE verdict = 'failed') || ' tidak lolos, '
   || count(*) FILTER (WHERE verdict = 'few') || ' contohnya kurang), dihitung '
-  || coalesce(to_char(max(created_at) AT TIME ZONE 'Asia/Jakarta', 'DD Mon YYYY HH24:MI') || ' WIB', 'belum pernah') FROM newest;
+  || to_char(max(created_at) AT TIME ZONE 'Asia/Jakarta', 'DD Mon YYYY HH24:MI') || ' WIB' END FROM newest;
 WITH newest AS (
   SELECT DISTINCT ON (market, strategy_key, kind, regime) * FROM strategy_permits WHERE period = 'recent'
   ORDER BY market, strategy_key, kind, regime, id DESC)
