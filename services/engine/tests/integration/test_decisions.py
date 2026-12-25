@@ -48,6 +48,7 @@ from valtrixo.db.models import (
 from valtrixo.decision import modes as mo
 from valtrixo.decision import records as rec
 from valtrixo.decision import rules as dr
+from valtrixo.decision.service import setup_parts
 from valtrixo.paper.live import CANDLES, SignalEngine
 from valtrixo.signals.bars import Bars, aggregate
 from valtrixo.signals.strategies import F64, STRATEGIES, Strategy, StrategySpec
@@ -457,6 +458,27 @@ async def test_futures_signals_use_futures_data_and_know_both_directions(world: 
     assert "🔴 <b>SHORT ETH</b> (PAPER)" in message and "Leverage" in message
 
 
+async def test_the_same_setup_on_spot_and_futures_is_two_signals(world: World) -> None:
+    """On 25 December 2026 the database refused the second one, again and again until the next candle, and the
+    whole step of the 07:00 close with it."""
+    for market in ("spot", "futures"):
+        await world.records(market=market)
+    world.up.targets = {world.last}
+    summary = await world.engine.process(world.last)
+    async with world.sessions() as s:
+        state = await s.get(SignalEngineState, 1)
+        assert state is not None and state.last_error is None and state.last_bar_open is not None
+    signals = await world.rows(Signal)
+    assert sorted((x.market, x.side) for x in signals if x.asset_id == signals[0].asset_id) == [
+        ("futures", "long"),
+        ("spot", "long"),
+    ]
+    assert "error" not in summary["decisions"] and len({x.setup_key for x in signals}) == len(signals)
+    assert {setup_parts(x.setup_key) for x in signals} == {("test_up", world.last)}
+    await world.step()  # and both are followed from there
+    assert {x.state for x in await world.rows(Signal)} == {"TRIGGERED"}
+
+
 async def test_no_futures_decisions_without_futures_prices(world: World) -> None:
     world.up.targets = {world.last}
     await world.records(market="futures")
@@ -715,7 +737,9 @@ async def test_switched_off_the_engine_writes_nothing(world: World) -> None:
     assert await world.rows(AssetDecision) == [] and world.telegram.texts() == []
 
 
-async def test_a_failure_leaves_no_half_decisions(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_failure_leaves_no_half_decisions_and_paper_goes_on(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
     world.up.targets = {world.last}
     await world.records()
 
@@ -724,11 +748,15 @@ async def test_a_failure_leaves_no_half_decisions(world: World, monkeypatch: pyt
 
     assert world.engine.decisions is not None
     monkeypatch.setattr(world.engine.decisions, "_positions", broken)
-    await world.engine.process(world.last)
+    summary = await world.engine.process(world.last)
     assert await world.rows(Signal) == [] and await world.rows(NotificationLog) == []
+    assert summary["new_signals"] == 0 and "boom" in summary["decisions"]["error"]
+    assert summary["modes"]  # the PAPER modes had their turn
     async with world.sessions() as s:
         state = await s.get(SignalEngineState, 1)
-        assert state is not None and "boom" in (state.last_error or "") and state.last_bar_open is None
+        assert state is not None and "boom" in (state.last_error or "")
+        assert state.last_bar_open == ms_to_datetime(world.last)  # not tried again every few seconds
+    monkeypatch.undo()
 
 
 async def test_the_decision_history_is_append_only(world: World) -> None:

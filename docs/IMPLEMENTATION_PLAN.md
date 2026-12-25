@@ -685,7 +685,8 @@ built yet, a page for the results (5).
 Found on the way and left as it is, because this phase changes nothing that exists: `uq_signals_open_setup` does not include the
 market. If the decision engine 1.0 opens the same long strategy on the same pair and candle on Spot **and** futures, the second
 one is refused by the database, and the whole step of that candle is undone, the PAPER modes' part included. On the server it
-cannot happen now, because none of that engine's strategies has a record that lets it give signals.
+cannot happen now, because none of that engine's strategies has a record that lets it give signals. **That was wrong:** the
+1D breakout may give signals on both markets. See "After step 7d" below.
 
 The first recorded reasons also show that with a minimum reward/risk of 1:2 (`min_risk_reward`, the default) the engine 1.0 can
 never give a signal of `pullback_1h`, `mean_reversion` or their shorts: their targets average 1.5R and 1.4R. Nothing was changed.
@@ -751,6 +752,16 @@ Next: switch it on when the opportunity tracker has 14 clean days, and look for 
 
 Database: migration `0021` adds three tables and three switches. Rollback: `categories.sh off`, or
 `migrate.sh --rollback <commit>`.
+
+### After step 7d: the same setup on two markets
+
+On 25 December 2026 at 07:00 WIB the worker's step failed on the server for 15 minutes, about every 18 seconds, until the next
+candle. The PAPER modes decided at 07:15 instead of 07:00; six setups that engine 1.0 would have taken were lost (its messages are
+off). In the test database the clash described under step 7a gives exactly this.
+
+- The setup key of the engine's futures signals now has the market in it. No migration; signals from before keep their key.
+- The step of engine 1.0 has a savepoint of its own: when it fails, only that is undone. PAPER, the running signals and the recap
+  go on, and the error stays on the page until the next candle.
 
 ## Later: one app with Porto (not scheduled)
 
