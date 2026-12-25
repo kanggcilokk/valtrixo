@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,7 @@ from valtrixo.decision import regimes as rg
 from valtrixo.decision import rules as dr
 from valtrixo.decision.paper_service import PAPER_MODES, usable_reports
 from valtrixo.forecast.history import HistoryError
+from valtrixo.forecast.store import status_path
 
 pytestmark = pytest.mark.integration
 DAYS = 420  # enough for every strategy to trade, and a third of the time of three years
@@ -262,6 +264,33 @@ async def test_the_page_shows_the_newest_verdict_of_every_cell(
     assert [(n["market"], n["trend"], n["volatility"]) for n in got["now"]] == [
         ("futures", "bearish", "high")
     ]
+
+
+@pytest.mark.parametrize(
+    ("said", "shown_as"),
+    [
+        ({"state": "running", "stage": "spot: 3/9", "error": None, "age_h": 0}, "running"),
+        ({"state": "running", "stage": "spot: 3/9", "error": None, "age_h": 5}, None),  # it was cut off
+        ({"state": "failed", "stage": "spot: 3/9", "error": "histori", "age_h": 5}, "failed"),
+        ({"state": "done", "stage": "spot: 9/9", "error": None, "age_h": 0}, None),
+        (None, None),
+    ],
+)
+async def test_the_page_says_that_a_run_is_going_on(
+    sessions: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+    said: dict[str, Any] | None,
+    shown_as: str | None,
+) -> None:
+    if said is not None:
+        at = datetime.now(UTC) - timedelta(hours=said["age_h"])
+        path = status_path(tmp_path, "regimes")
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(said | {"updated_at": at.isoformat(timespec="seconds")}))
+    run = (await shown(sessions, VALTRIXO_DATA_DIR=str(tmp_path)))["run"]
+    assert (run and run["state"]) == shown_as
+    if run:
+        assert (run["stage"], run["error"]) == ("spot: 3/9", said and said["error"])
 
 
 # ---------------------------------------------------------------------------------------- the migration

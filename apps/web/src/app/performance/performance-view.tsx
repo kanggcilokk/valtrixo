@@ -312,7 +312,7 @@ export function PerformanceView() {
       <PageHeader title="Performa" lead="Rapor semua yang dihitung Valtrixo, di histori dan di harga live.">
         <MarketSwitch value={market} onChange={setMarket} />
       </PageHeader>
-      <div role="tablist" aria-label="Yang dinilai" className="flex gap-1 overflow-x-auto border-b border-rule-strong">
+      <div role="tablist" aria-label="Yang dinilai" className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-rule-strong">
         {VIEWS.map((v) => (
           <button
             key={v.key}
