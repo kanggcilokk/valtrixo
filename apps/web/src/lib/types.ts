@@ -1622,3 +1622,101 @@ export interface ForecastPerformance {
   target_coverage_pct: number;
   rows: ForecastPerformanceRow[];
 }
+
+// ---------------------------------------------------------------- opportunities: every setup, refused or not
+export type OpportunityState = "waiting" | "open" | "closed" | "missed";
+
+export interface Opportunity {
+  id: number;
+  market: "spot" | "futures";
+  symbol: string;
+  side: "long" | "short";
+  strategy: string;
+  strategy_name: string;
+  timeframe: string;
+  signal_at: string;
+  price: number;
+  reasons: { by: string; code: string; text: string; mode: string | null }[];
+  /** How it became a signal that was sent: category, engine, paper, user. Empty: it did not. */
+  through: string[];
+  category: "high" | "opportunity" | "rejected" | null;
+  regime_trend: string | null;
+  regime_volatility: string | null;
+  state: OpportunityState;
+  waits_for: string | null;
+  entry_price: number | null;
+  stop: number | null;
+  targets: number[];
+  hits: string[];
+  ended_at: string | null;
+  exit_price: number | null;
+  exit_reason: string | null;
+  result: number | null;
+  result_r: number | null;
+}
+
+export interface OpportunityPage {
+  items: Opportunity[];
+  next: string | null;
+}
+
+export interface OpportunityDetail extends Opportunity {
+  stages: { stage: string; occurred_at: string; price: number | null }[];
+  category_reasons: { code: string; text: string }[];
+}
+
+/** Everything but the counts is null until ``enough``. */
+export interface OpportunityResults {
+  found: number;
+  closed: number;
+  weeks: number;
+  enough: boolean;
+  win_rate: number | null;
+  mean_r: number | null;
+  low_r: number | null;
+  high_r: number | null;
+  profit_factor: number | null;
+  average_pct: number | null;
+  fall_r: number | null;
+}
+
+export type FilterVerdict = "review" | "keep" | "few";
+export type FilterCheck = "trades" | "weeks" | "earned" | "not_worse";
+
+export interface OpportunityFilter {
+  by: string;
+  by_name: string;
+  code: string;
+  name: string;
+  kind: string;
+  refused: number;
+  /** Of the opportunities that this filter alone kept back. */
+  alone: OpportunityResults;
+  verdict: FilterVerdict;
+  conditions: { code: FilterCheck; met: boolean | null; have: number | null; need: number | null }[];
+}
+
+export interface OpportunityFlow {
+  found: number;
+  entered: number;
+  missed: number;
+  running: number;
+  closed: number;
+  ends: Record<"stop" | "breakeven" | "target" | "time" | "trend" | "gone", number>;
+}
+
+export type OpportunityDimension = "strategy" | "side" | "trend" | "volatility" | "timeframe" | "category";
+
+export interface OpportunityEvaluation {
+  needs: { shown: number; trades: number; weeks: number };
+  verdict: "early" | "fine" | "watch" | "review";
+  issued: OpportunityResults;
+  refused: OpportunityResults;
+  funnel: { issued: OpportunityFlow; refused: OpportunityFlow; by_way: Record<string, number> };
+  filters: OpportunityFilter[];
+  others: { by: string; by_name: string; code: string; name: string; refused: number }[];
+  groups: Record<OpportunityDimension, { value: string; name?: string; issued: OpportunityResults; refused: OpportunityResults }[]>;
+  first_at: string | null;
+  tracker: { enabled: boolean; running: boolean; looked_until: string | null; failed: number };
+  categories: { enabled: boolean; listed: number; complete: number };
+}

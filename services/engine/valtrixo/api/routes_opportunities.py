@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from valtrixo.api.deps import ReadRole, SessionDep, SettingsDep
@@ -15,12 +17,14 @@ from valtrixo.db import category_repo as crepo
 from valtrixo.db import decision_repo as drepo
 from valtrixo.db import opportunity_repo as orepo
 from valtrixo.db.models import Opportunity, OpportunityCategory
+from valtrixo.decision import modes as mo
 from valtrixo.decision import permits as pm
 from valtrixo.decision.paper_service import NAMES as MODE_NAMES
 from valtrixo.decision.records import MIN_TRADES
 from valtrixo.decision.regimes import NAMES as APART_NAMES
 from valtrixo.decision.regimes import OLDER, RECENT
 from valtrixo.forecast.store import read_status
+from valtrixo.opportunity import results
 from valtrixo.opportunity.detect import TREND, WEEKS
 from valtrixo.signals.strategies import any_strategy
 
@@ -64,6 +68,9 @@ class OpportunityOut(BaseModel):
     verdict: str
     reasons: list[ReasonOut]
     refs: list[dict[str, Any]] = Field(description="The signals or PAPER trades it became")
+    through: list[str] = Field(
+        description="How it became a signal: category, engine, paper, user. Empty: not"
+    )
     category: str | None = Field(description="high, opportunity or rejected; null: not sorted")
     score: float | None = Field(description="Of the decision engine 1.0. Compares setups; not a probability")
     regime_trend: str | None
@@ -235,9 +242,14 @@ class PermitsOut(BaseModel):
 
 
 def _fields(r: Opportunity, category: OpportunityCategory | None) -> dict[str, Any]:
-    known = {n: getattr(r, n) for n in OpportunityOut.model_fields if n not in ("strategy_name", "category")}
-    said = category.category if category is not None else None
-    return known | {"strategy_name": name_of(r.strategy), "category": said}
+    ours = ("strategy_name", "category", "through")
+    known = {n: getattr(r, n) for n in OpportunityOut.model_fields if n not in ours}
+    told = category is not None and category.told_as is not None
+    return known | {
+        "strategy_name": name_of(r.strategy),
+        "category": category.category if category is not None else None,
+        "through": sorted(results.ways(r.refs, told, mo.TRIALS)),
+    }
 
 
 def _results(row: Any) -> dict[str, Any]:
@@ -263,6 +275,7 @@ async def opportunities(
     verdict: Literal["issued", "rejected"] | None = None,
     state: Literal["waiting", "open", "closed", "missed"] | None = None,
     symbol: Annotated[str | None, Query(pattern=r"^[A-Z0-9]{2,30}$")] = None,
+    signal: Annotated[bool | None, Query(description="Whether it became a signal that was sent")] = None,
     days: Days = 30,
     before: Annotated[str | None, Query(max_length=40)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
@@ -275,6 +288,7 @@ async def opportunities(
         verdict=verdict,
         state=state,
         symbol=symbol,
+        signal=None if signal is None else (signal, mo.TRIALS),
         since=datetime.now(UTC) - timedelta(days=days),
         before=_before(before),
         limit=limit,
@@ -395,3 +409,72 @@ async def permits(session: SessionDep, settings: SettingsDep, _: ReadRole) -> Pe
             for r in rows
         ],
     )
+
+
+# ------------------------------------------------------------------------------------------- the evaluation
+def _ms(at: datetime | None) -> int | None:
+    return int(at.timestamp() * 1000) if at is not None else None
+
+
+def _evaluate(rows: Sequence[Any]) -> dict[str, Any]:
+    found = results.evaluate(
+        [
+            results.Row(
+                market=r["market"],
+                side=r["side"],
+                strategy=r["strategy"],
+                timeframe=r["timeframe"],
+                trend=r["regime_trend"],
+                volatility=r["regime_volatility"],
+                category=r["category"],
+                through=results.ways(r["refs"], r["told_as"] is not None, mo.TRIALS),
+                reasons=results.refusals(r["reasons"], r["refs"], r["category_reasons"] or ()),
+                state=r["state"],
+                signal_ms=_ms(r["signal_at"]) or 0,
+                end_ms=_ms(r["ended_at"]),
+                entered=r["entry_at"] is not None,
+                exit_reason=r["exit_reason"],
+                result=r["result"],
+                result_r=r["result_r"],
+            )
+            for r in rows
+        ]
+    )
+    for g in found["groups"]["strategy"]:
+        g["name"] = name_of(g["value"])
+    return found | {"first_at": rows[0]["signal_at"] if rows else None}
+
+
+@router.get("/api/performance/opportunities")
+async def evaluation(
+    request: Request, session: SessionDep, settings: SettingsDep, _: ReadRole, market: Market | None = None
+) -> dict[str, Any]:
+    """What became of every opportunity since the tracker runs: how far they came, how they ended by strategy,
+    side, timeframe, kind of market and category, and whether a filter is too strict. Averages are null until
+    30 have ended, and a filter is judged after 100 in 12 different weeks that it alone kept back."""
+    worker = (await orepo.states(session)).get("worker")
+    step = await crepo.state(session)
+    if not hasattr(request.app.state, "evaluated"):
+        request.app.state.evaluated = {}
+    known: dict[tuple[Any, ...], dict[str, Any]] = request.app.state.evaluated
+    key = (market, worker.at if worker else None, step.at if step else None)  # it changes once an hour
+    if key not in known:
+        rows = await orepo.for_evaluation(session, market)
+        while len(known) >= 6:
+            known.pop(next(iter(known)))
+        known[key] = await asyncio.to_thread(_evaluate, rows)
+    since = datetime.now(UTC) - timedelta(days=7)
+    listed, complete = await crepo.became(session, since)
+    return known[key] | {
+        "tracker": {
+            "enabled": settings.opportunities_enabled,
+            "running": worker is not None and datetime.now(UTC) - worker.updated_at < QUIET,
+            "looked_until": worker.at if worker else None,
+            "failed": len((worker.details or {}).get("failed", {})) if worker else 0,
+        },
+        "categories": {
+            "enabled": settings.categories_enabled and settings.opportunities_enabled,
+            "listed": listed,
+            "complete": complete,
+        },
+    }

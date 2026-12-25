@@ -10,8 +10,8 @@ from collections.abc import Collection, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import RowMapping, and_, desc, func, or_, select, text
-from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy import RowMapping, and_, cast, desc, func, not_, or_, select, text
+from sqlalchemy.dialects.postgresql import JSONB, JSONPATH, distinct_on
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +24,7 @@ from valtrixo.db.models import (
     MarketSnapshot,
     ModeTrade,
     Opportunity,
+    OpportunityCategory,
     OpportunityEvent,
     OpportunityState,
     SetupRecord,
@@ -230,6 +231,18 @@ def _filters(
     return [column == value for column, value in pairs if value is not None]
 
 
+def sent(trials: Collection[str]) -> Any:
+    """Whether an opportunity became a signal, by the same rule as the evaluation's ``ways``. Needs the join
+    with ``OpportunityCategory``."""
+    path = """$[*] ? ((@.kind == "signal" && !exists(@.held))
+        || (@.kind == "mode_trade" && !exists(@.mode ? ($trials[*] == @))))"""
+    known = cast({"trials": sorted(trials)}, JSONB)
+    return or_(
+        OpportunityCategory.told_as.is_not(None),
+        func.jsonb_path_exists(Opportunity.refs, cast(path, JSONPATH), known),
+    )
+
+
 async def page(
     session: AsyncSession,
     *,
@@ -238,12 +251,17 @@ async def page(
     verdict: str | None = None,
     state: str | None = None,
     symbol: str | None = None,
+    signal: tuple[bool, Collection[str]] | None = None,
     since: datetime | None = None,
     before: tuple[datetime, int] | None = None,
     limit: int = 50,
 ) -> list[Opportunity]:
-    """Newest first. ``before`` is the time and id of the last row of the page before."""
+    """Newest first. ``before`` is the time and id of the last row of the page before, ``signal`` whether it
+    became one and the PAPER modes that do not count for that."""
     q = select(Opportunity).where(*_filters(market, strategy, verdict, state, symbol))
+    if signal is not None:
+        q = q.outerjoin(OpportunityCategory, OpportunityCategory.opportunity_id == Opportunity.id)
+        q = q.where(sent(signal[1]) if signal[0] else not_(sent(signal[1])))
     if since is not None:
         q = q.where(Opportunity.signal_at >= since)
     if before is not None:
@@ -251,6 +269,38 @@ async def page(
         q = q.where(or_(Opportunity.signal_at < at, and_(Opportunity.signal_at == at, Opportunity.id < last)))
     q = q.order_by(desc(Opportunity.signal_at), desc(Opportunity.id)).limit(limit)
     return list((await session.execute(q)).scalars())
+
+
+async def for_evaluation(session: AsyncSession, market: str | None) -> list[RowMapping]:
+    """Every opportunity as far as its evaluation needs it, with what the signal categories said of it."""
+    c = OpportunityCategory
+    o = Opportunity
+    q = (
+        select(
+            o.market,
+            o.side,
+            o.strategy,
+            o.timeframe,
+            o.regime_trend,
+            o.regime_volatility,
+            o.refs,
+            o.reasons,
+            o.state,
+            o.signal_at,
+            o.ended_at,
+            o.entry_at,
+            o.exit_reason,
+            o.result,
+            o.result_r,
+            c.category,
+            c.told_as,
+            c.reasons.label("category_reasons"),
+        )
+        .outerjoin(c, c.opportunity_id == o.id)
+        .where(*_filters(market, None, None, None, None))
+        .order_by(o.signal_at, o.id)
+    )
+    return list((await session.execute(q)).mappings())
 
 
 async def events_of(session: AsyncSession, opportunity_id: int) -> list[OpportunityEvent]:

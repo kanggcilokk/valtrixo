@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
 import { useId, useState, type ReactNode } from "react";
 
 import { DECISION_LABEL } from "@/lib/decisions";
@@ -210,6 +211,28 @@ export function Segments<T extends string>({
           className={`min-h-8 whitespace-nowrap rounded-[3px] px-3 py-1 font-medium ${value === k ? "bg-paper text-ground" : "text-muted hover:text-paper"}`}
         >
           {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The views of one page, remembered in its address (``?view=``). The first one has no name there. */
+export function Tabs({ label, views, value }: { label: string; views: readonly { key: string; label: string }[]; value: string }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  return (
+    <div role="tablist" aria-label={label} className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-rule-strong">
+      {views.map((v, i) => (
+        <button
+          key={v.key}
+          type="button"
+          role="tab"
+          aria-selected={value === v.key}
+          onClick={() => router.replace(i === 0 ? pathname : `${pathname}?view=${v.key}`, { scroll: false })}
+          className={`-mb-px whitespace-nowrap border-b-2 px-3 py-2.5 ${value === v.key ? "border-paper font-semibold" : "border-transparent text-muted hover:text-paper"}`}
+        >
+          {v.label}
         </button>
       ))}
     </div>

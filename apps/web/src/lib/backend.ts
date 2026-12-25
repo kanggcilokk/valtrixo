@@ -15,7 +15,8 @@ const READ_GET = [
   /^portfolio\/assets\/[A-Za-z0-9]{1,20}(\/outlook)?$/,
   /^futures\/(universe|candles|metrics)$/,
   /^forecasts(\/[A-Za-z0-9]{1,30})?$/, // the list, the model registry (forecasts/models) and one symbol
-  /^performance\/(forecasts|signals)$/,
+  /^performance\/(forecasts|signals|opportunities)$/,
+  /^opportunities(\/\d{1,18})?$/, // the list and one of them
   /^regime\/permits$/,
   /^decisions(\/(records|modes|paper|linkable))?$/,
   /^decisions\/[A-Za-z0-9]{1,30}\/history$/,

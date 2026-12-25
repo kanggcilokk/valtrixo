@@ -653,7 +653,7 @@ async def test_paper_does_not_notice_the_risk_engine(
                 "trades": [plain(t) for t in sorted(await w.rows(ModeTrade), key=lambda t: t.id)],
                 "states": sorted((plain(t) for t in await w.rows(ModeState)), key=str),
                 "log": log,
-                "journal": [plain(t) for t in await w.rows(TradingJournal) if t.is_paper],
+                "journal": sorted((plain(t) for t in await w.rows(TradingJournal) if t.is_paper), key=str),
                 "paper texts": [t for t in texts if "strategi pantauanmu" not in t and "Test live" not in t],
                 "live texts": len([t for t in texts if "strategi pantauanmu" in t]),
                 "checked": first.get("risk_engine"),
