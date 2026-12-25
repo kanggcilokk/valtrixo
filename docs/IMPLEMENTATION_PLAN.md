@@ -678,8 +678,8 @@ No strategy, filter, risk setting, PAPER decision or message changed; no file of
 
 Database: migration `0019` adds four tables. Rollback: `opportunities.sh off`, or `migrate.sh --rollback <commit>`.
 
-Next phases, decided but not built: a risk engine that keeps positions in one direction together within 3% of the equity
-(phase 2), a test of strategy by regime (3), signal categories with OPPORTUNITY on Telegram labelled "belum terbukti" (4), and a
+Next phases: a risk engine that keeps positions in one direction together within 3% of the capital (phase 2, Step 7b
+below), and, decided but not built, a test of strategy by regime (3), signal categories with OPPORTUNITY on Telegram labelled "belum terbukti" (4), and a
 page for the results (5).
 
 Found on the way and left as it is, because this phase changes nothing that exists: `uq_signals_open_setup` does not include the
@@ -689,6 +689,28 @@ cannot happen now, because none of that engine's strategies has a record that le
 
 The first recorded reasons also show that with a minimum reward/risk of 1:2 (`min_risk_reward`, the default) the engine 1.0 can
 never give a signal of `pullback_1h`, `mean_reversion` or their shorts: their targets average 1.5R and 1.4R. Nothing was changed.
+
+## Step 7b: Risk Engine — built, waiting for review
+
+Phase 2 of the Adaptive Signal Intelligence design. Installed after phase 1 has run for two weeks with a clean `verify`.
+
+| Work | Where |
+| --- | --- |
+| The rules: 3% per direction, daily loss, exposure, positions without a stop | `risk/limits.py` |
+| The owner's money from the journal, the Portfolio and signals just sent; the verdict kept with the signal | `risk/engine.py` |
+| Between a live signal and its message, for strategies and for the decision engine | `paper/live.py`, `decision/service.py`, `decision/messages.py` |
+| Reading it | `/api/risk/engine`, `risk/status.py`, Pengaturan › Modal & risiko, Sinyal |
+| The switch | `RISK_ENGINE_ENABLED`, `deploy/vps/risk-engine.sh` |
+
+Decided by the owner on 25 December 2026: 3% per direction and not in all; only live signals, PAPER stays as it is; the daily
+loss is what was closed since 07:00 WIB; a journal position without a stop holds back its direction.
+
+No strategy, filter, exit, size or PAPER decision changed, and nothing at all while it is off. Compared on five days of real
+candles (nine coins, 480 steps, 41,084 rows): off gives the same tables and messages as before. On, with positions and a loss
+that hold signals back, gives the same PAPER trades, PAPER messages, signals and results; only the messages of the held
+signals are gone. The tracker's `verify` stays clean next to it.
+
+Database: none. Rollback: `risk-engine.sh off`, or the commit before.
 
 ## Later: one app with Porto (not scheduled)
 
@@ -715,7 +737,7 @@ dashboard so live holdings drive exit signals and portfolio-level risk.
 10. `AI_KEY_ENCRYPTION_SECRET` protects stored keys (and the Telegram bot token) at rest. Anyone with shell access to the server can read both
     the secret and the database, so keep the VPS itself locked down (SSH keys only, firewall).
 11. Paper trades ignore the portfolio limits (open positions, daily loss) so that every signal is measured; the
-    signal itself says when your limits would have blocked it.
+    signal itself says when your limits would have blocked it. With the Risk Engine on, it is not sent either.
 12. Live signals need the market-data worker to store 1H, 4H and 1D candles on time; a pair with any late
     timeframe is skipped for that candle rather than judged on old data.
 13. A signal and its paper trade use candle prices. A real order placed by hand later than the next 15m open

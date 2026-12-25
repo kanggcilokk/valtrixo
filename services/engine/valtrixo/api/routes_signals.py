@@ -26,6 +26,7 @@ from valtrixo.db.models import (
 )
 from valtrixo.decision import weekly
 from valtrixo.paper.live import OPEN_STATES, ensure_live_rows
+from valtrixo.risk import engine as risk_engine
 from valtrixo.signals.exits import PRESETS, ExitPlan
 from valtrixo.signals.strategies import STRATEGIES
 
@@ -76,7 +77,8 @@ def _signal_out(sig: Signal, symbol: str, strategy: Strategy, pred: AIPrediction
         "exit_plan_label": ExitPlan.from_dict(sig.exit_plan).label()
         if sig.exit_plan.get("take_profits")
         else None,
-        "sizing": sig.sizing,
+        "sizing": sig.sizing if (sig.sizing or {}).get("quantity") else None,
+        "risk_engine": risk_engine.verdict_of(sig),
         "explanation": sig.explanation,
         "timeframe_confirmation": sig.timeframe_confirmation,
         "targets_hit": pos.get("targets_hit", []),

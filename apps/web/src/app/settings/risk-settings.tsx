@@ -10,6 +10,8 @@ import { apiSend } from "@/lib/send";
 import type { RiskSettings, RiskSettingsInput } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 
+import { RiskEnginePanel, useRiskEngine } from "./risk-engine";
+
 interface LimitField {
   key: keyof RiskSettingsInput;
   label: string;
@@ -120,14 +122,22 @@ function LimitsForm({ settings, onSaved }: { settings: RiskSettings; onSaved: ()
 
 export function RiskSettingsView() {
   const settings = useApi<RiskSettings>("settings/risk");
+  const engine = useRiskEngine();
   return (
     <div className="max-w-5xl space-y-5">
       <PageHeader title="Modal & risiko" lead="Dipakai oleh sinyal, kalkulator posisi dan jurnal." />
       {settings.error ? <ErrorNote message={settings.error} /> : null}
       {settings.loading && !settings.data ? <Loading /> : null}
       {settings.data ? (
-        <LimitsForm settings={settings.data} onSaved={settings.reload} />
+        <LimitsForm
+          settings={settings.data}
+          onSaved={() => {
+            settings.reload();
+            engine.reload();
+          }}
+        />
       ) : null}
+      <RiskEnginePanel data={engine.data} error={engine.error} loading={engine.loading} />
     </div>
   );
 }

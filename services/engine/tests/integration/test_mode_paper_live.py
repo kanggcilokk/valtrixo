@@ -180,8 +180,7 @@ WIGGLE = 1 + 0.004 * np.where(np.arange(260) % 2, 1, -1)
 RISING, FALLING = np.linspace(100, 200, 260) * WIGGLE, np.linspace(200, 100, 260) * WIGGLE
 
 
-@pytest.fixture
-async def world(sessions: async_sessionmaker[AsyncSession]) -> AsyncIterator[World]:
+async def furnished(sessions: async_sessionmaker[AsyncSession]) -> World:
     w = World(sessions)
     async with sessions() as s, s.begin():
         await repo.upsert_assets(s, [info(x) for x in COINS])
@@ -194,7 +193,12 @@ async def world(sessions: async_sessionmaker[AsyncSession]) -> AsyncIterator[Wor
         assert cfg is not None
         cfg.telegram_token_encrypted = KeyBox(SECRET).encrypt("telegram", TOKEN)
         cfg.telegram_chat_id, cfg.enabled = "42", True
-    yield w
+    return w
+
+
+@pytest.fixture
+async def world(sessions: async_sessionmaker[AsyncSession]) -> AsyncIterator[World]:
+    yield await furnished(sessions)
 
 
 async def healthy(w: World) -> None:

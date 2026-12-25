@@ -69,6 +69,9 @@ Left out: the long-term strategies of the strategy lab, which hold for up to a y
 An engine that decides later than the tracker looked (BTC's daily candle can be late) is no problem: the opportunity becomes
 an issued one in the next cycle, with a stage `linked`.
 
+A live signal that the Risk Engine held back ([RISK_MANAGEMENT.md](RISK_MANAGEMENT.md)) is an issued one too: the signal
+exists and is followed, it was only not sent. Its reference then has `held` with the codes.
+
 The engine's conditions come from its own function (`DecisionService._judge`), so they cannot drift from it. Whether a
 signal exists is read from `signals` and `mode_trades`, never assumed.
 

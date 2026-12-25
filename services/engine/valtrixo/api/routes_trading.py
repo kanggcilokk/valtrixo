@@ -9,7 +9,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from valtrixo.api.deps import ReadRole, SessionDep, WriteRole
+from valtrixo.api.deps import ReadRole, SessionDep, SettingsDep, WriteRole
 from valtrixo.api.links import check_link
 from valtrixo.api.schemas import (
     JournalEntryIn,
@@ -30,6 +30,7 @@ from valtrixo.db import futures_repo as frepo
 from valtrixo.db import mode_repo as mrepo
 from valtrixo.db import trading_repo as trepo
 from valtrixo.db.models import Asset, FuturesSymbol, ModeTrade, RiskSettings, Signal, TradingJournal
+from valtrixo.risk import status as risk_overview
 from valtrixo.risk.futures import plan_futures_position
 from valtrixo.risk.journal import compute_stats, initial_risk, r_multiple, realized_pnl
 from valtrixo.risk.sizing import CostModel, PortfolioState, SymbolRules, plan_long_position
@@ -141,6 +142,12 @@ async def _asset(session: AsyncSession, symbol: str, market: str) -> Asset:
 
 
 # ---------------------------------------------------------------------------------------- calculator
+@router.get("/risk/engine", tags=["risk"])
+async def risk_engine(session: SessionDep, settings: SettingsDep, _: ReadRole) -> dict[str, Any]:
+    """What the Risk Engine sees now (also while it is off), and the live signals it looked at."""
+    return await risk_overview.overview(session, settings, _now())
+
+
 @router.post("/risk/calculate", response_model=RiskCalculationOut, tags=["risk"])
 async def risk_calculate(body: RiskCalculationIn, session: SessionDep, _: ReadRole) -> RiskCalculationOut:
     """Size a Spot long, or a futures long or short with a leverage recommendation, from the active risk

@@ -203,6 +203,11 @@ class Settings(BaseSettings):
     # Opportunity tracking (valtrixo/opportunity): every setup the strategies find and the market regime,
     # written by a process of its own to its own tables. No signals, no messages. Off until switched on
     opportunities_enabled: bool = Field(default=False, alias="OPPORTUNITIES_ENABLED")
+    # Risk Engine (valtrixo/risk): live signals that no longer fit the owner's limits are held back, written
+    # down and followed. Never PAPER. Off until switched on -------------------------------------------------
+    risk_engine_enabled: bool = Field(default=False, alias="RISK_ENGINE_ENABLED")
+    # what all positions in one direction together may lose, in percent of the trading capital
+    risk_direction_limit_pct: float = Field(default=3.0, gt=0, le=100, alias="RISK_DIRECTION_LIMIT_PCT")
 
     # --- market data -------------------------------------------------------------------------
     timeframes: Annotated[list[Timeframe], NoDecode] = Field(

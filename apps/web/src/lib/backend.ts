@@ -8,7 +8,7 @@ const READ_GET = [
   /^market\/(assets|ticker|candles)$/,
   /^scanner\/(status|runs)$/,
   /^settings\/risk$/,
-  /^risk\/status$/,
+  /^risk\/(status|engine)$/,
   /^journal$/,
   /^portfolio\/(overview|transactions)$/,
   /^portfolio\/transactions\/\d+$/,

@@ -24,6 +24,7 @@ from valtrixo.db import decision_repo as drepo
 from valtrixo.db.models import AlertSettings, NotificationLog, Signal
 from valtrixo.decision import longterm as lt
 from valtrixo.decision.holdings import Advice
+from valtrixo.risk.engine import note as risk_note
 from valtrixo.signals.exits import ExitPlan
 
 log = logging.getLogger("valtrixo.decision.messages")
@@ -103,6 +104,7 @@ def signal_text(symbol: str, strategy: str, record: str, s: Signal) -> str:
         ),
         "\n".join(x for x in (layout.levels(rows), *how) if x),
         layout.section("Ukuran", *amount),
+        layout.section("Risk Engine", *map(esc, risk_note(s))),
         layout.fold("\n".join(why)),
     )
 

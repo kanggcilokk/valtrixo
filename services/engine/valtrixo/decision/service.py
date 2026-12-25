@@ -59,6 +59,7 @@ from valtrixo.decision.messages import coin as coin_name
 from valtrixo.decision.messages import decision_text, forecast_text, late_text, long_term_text, signal_text
 from valtrixo.portfolio.ledger import QUOTE, Kind, replay
 from valtrixo.portfolio.lots import DUST, Coin, split
+from valtrixo.risk.engine import held_words, is_held
 from valtrixo.risk.futures import liquidation_price
 from valtrixo.risk.sizing import PortfolioState
 from valtrixo.signals.bars import Bars
@@ -348,6 +349,8 @@ class DecisionService:
             if agreement == (signal.forecast or {}).get("agreement", "none"):
                 continue
             signal.forecast = view
+            if is_held(signal):
+                continue  # the owner was never told of it
             side = "BUY" if m.name == "spot" else signal.side.upper()
             await drepo.queue_message(
                 session,
@@ -486,6 +489,11 @@ class DecisionService:
             c.price,
             f"{strategy.spec.name}, skor {c.card.total:.0f}: menunggu harga di zona entry",
         )
+        told = self.settings.old_engine_messages_enabled
+        if self.engine.risk is not None and await self.engine.risk.holds(
+            session, run, row, asset.symbol, told=told
+        ):
+            return row  # written down and followed like any other, but the owner is not told to enter
         await drepo.queue_message(
             session,
             f"signal:{row.id}:new",
@@ -515,14 +523,16 @@ class DecisionService:
                 "score": c.card.to_dict(),
                 "record": record_words(c.record),
             }
-        if signal is not None and signal.state == "PENDING_ENTRY":
+        if signal is not None and signal.state == "PENDING_ENTRY" and not is_held(signal):
             decision = "BUY" if m.name == "spot" else "LONG" if signal.side == "long" else "SHORT"
             reasons, risks = [signal.explanation], list(signal.risks)
             points: Decimal | None = signal.score
         else:
             decision, risks = "WAIT", []
             points = Decimal(str(c.card.total)) if c else None
-            if signal is not None:
+            if signal is not None and signal.state == "PENDING_ENTRY":
+                reasons = [held_words(signal)]
+            elif signal is not None:
                 reasons = [entry_over_words(signal)]
             elif c is not None:
                 reasons = c.checks.blocked
