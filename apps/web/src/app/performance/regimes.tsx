@@ -63,7 +63,7 @@ function CellButton({ p, name, open, toggle, left = false }: { p: Permit; name: 
 const kindOf = (r: StrategyRow) => `${r.mode ? "Mode" : "Strategi"}${r.side === "short" ? ", SHORT" : r.side === "both" ? ", LONG dan SHORT" : ""}`;
 
 export function RegimesView({ market }: { market: Market }) {
-  const res = useApi<PermitsResponse>("regime/permits", 300_000);
+  const res = useApi<PermitsResponse>("regime/permits", 60_000);
   const [open, setOpen] = useState<string | null>(null);
   const d = res.data;
   if (res.error) return <ErrorNote message={res.error} />;
@@ -92,7 +92,15 @@ export function RegimesView({ market }: { market: Market }) {
       {!rows.length ? (
         <Notice tone="plain">
           <p className="text-muted">
-            {d.enabled ? (
+            {d.run?.state === "running" ? (
+              <>
+                Sedang dihitung ({d.run.stage}). Hasil {market === "spot" ? "Spot" : "Futures"} muncul di sini setelah selesai.
+              </>
+            ) : d.run?.state === "failed" ? (
+              <>
+                Hitungan terakhir gagal, {when(d.run.updated_at)}: {d.run.error ?? "sebabnya tidak tercatat"}.
+              </>
+            ) : d.enabled ? (
               <>
                 Belum pernah dihitung. Mulai sendiri setelah uji mingguan, atau jalankan <code>regime-tests.sh run</code> di VPS.
               </>

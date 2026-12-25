@@ -6,9 +6,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from valtrixo.api.deps import ReadRole, SessionDep, SettingsDep
+from valtrixo.core.config import Settings
 from valtrixo.db import decision_repo as drepo
 from valtrixo.db import opportunity_repo as orepo
 from valtrixo.db.models import Opportunity
@@ -17,12 +18,14 @@ from valtrixo.decision.paper_service import NAMES as MODE_NAMES
 from valtrixo.decision.records import MIN_TRADES
 from valtrixo.decision.regimes import NAMES as APART_NAMES
 from valtrixo.decision.regimes import OLDER, RECENT
+from valtrixo.forecast.store import read_status
 from valtrixo.opportunity.detect import TREND, WEEKS
 from valtrixo.signals.strategies import any_strategy
 
 router = APIRouter(tags=["opportunities"])
 Market = Literal["spot", "futures"]
 QUIET = timedelta(hours=3)
+RUN_SILENT = timedelta(hours=2)  # a regime test that has said nothing for this long has been cut off
 Days = Annotated[int, Query(ge=1, le=730)]
 NAMES = {WEEKS: "Spot jangka panjang (trend 10 sampai 80 hari)", TREND: "BTC dan ETH, trend LONG atau SHORT"}
 
@@ -206,8 +209,16 @@ class RegimeNowOut(BaseModel):
     unstable: bool
 
 
+class RegimeRunOut(BaseModel):
+    state: Literal["running", "failed"]
+    stage: str
+    error: str | None
+    updated_at: datetime
+
+
 class PermitsOut(BaseModel):
     enabled: bool
+    run: RegimeRunOut | None = Field(description="the run that is going on, or the last one when it failed")
     version: str
     measured_at: datetime | None
     data_from: datetime | None
@@ -317,6 +328,19 @@ def _strategy_name(key: str) -> str:
     return MODE_NAMES.get(mode) or APART_NAMES.get(mode, mode)
 
 
+def _regime_run(settings: Settings) -> RegimeRunOut | None:
+    """What the run wrote about itself. One that was cut off keeps saying ``running``, so an old file does not
+    count."""
+    said = read_status(settings.data_dir, "regimes")
+    if said is None or said.get("state") not in ("running", "failed"):
+        return None
+    try:
+        run = RegimeRunOut.model_validate({k: said.get(k) for k in RegimeRunOut.model_fields})
+    except ValidationError:
+        return None
+    return None if run.state == "running" and datetime.now(UTC) - run.updated_at > RUN_SILENT else run
+
+
 @router.get("/api/regime/permits", response_model=PermitsOut)
 async def permits(session: SessionDep, settings: SettingsDep, _: ReadRole) -> PermitsOut:
     """Which strategy earned in which kind of market, by the newest weekly test. Nothing live reads it yet."""
@@ -332,6 +356,7 @@ async def permits(session: SessionDep, settings: SettingsDep, _: ReadRole) -> Pe
             now.append(RegimeNowOut.model_validate({k: getattr(days[-1], k) for k in fields}))
     return PermitsOut(
         enabled=settings.regime_tests_enabled,
+        run=_regime_run(settings),
         version=pm.VERSION,
         measured_at=max((r.created_at for r in rows), default=None),
         data_from=min((r.data_from for r in rows), default=None),

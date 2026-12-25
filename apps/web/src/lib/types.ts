@@ -704,6 +704,8 @@ export interface Permit {
 
 export interface PermitsResponse {
   enabled: boolean;
+  /** The run that is going on, or the last one when it failed. */
+  run: { state: "running" | "failed"; stage: string; error: string | null; updated_at: string } | null;
   version: string;
   measured_at: string | null;
   data_from: string | null;

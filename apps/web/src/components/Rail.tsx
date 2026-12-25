@@ -89,7 +89,7 @@ export function SubNav() {
   const group = groupOf(pathname);
   if (pathname === MENU || group.key === "trading") return null;
   return (
-    <nav aria-label={group.label} className="flex gap-1 overflow-x-auto border-b border-rule bg-panel px-3 md:px-6">
+    <nav aria-label={group.label} className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-rule bg-panel px-3 md:px-6">
       {group.items.map((i) => {
         const active = isActive(i.href, pathname);
         return (
