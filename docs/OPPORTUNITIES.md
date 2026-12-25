@@ -123,7 +123,9 @@ them is measured every week on years of history, with the same function ([REGIME
 ## Why PAPER cannot notice it
 
 - It is another process with another service. It cannot raise, hang or restart inside the worker.
-- No file of `decision/`, `paper/`, `signals/`, `risk/` or `alerts/` was changed, and none of them imports it.
+- No file of `decision/`, `paper/`, `signals/`, `risk/` or `alerts/` was changed for it, and nothing in them that decides
+  imports it. Only the weekly regime test ([REGIMES.md](REGIMES.md)), a run of its own, uses its function for the regime of a
+  day.
 - Everything it reads is read in transactions that PostgreSQL itself keeps read-only. It writes to its own four tables,
   which have no foreign key to or from another table.
 - Its transactions are short, one pair each, with a limit on how long they may run or wait for a lock.
