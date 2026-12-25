@@ -8,10 +8,15 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from valtrixo.api.deps import ReadRole, SessionDep
+from valtrixo.api.deps import ReadRole, SessionDep, SettingsDep
+from valtrixo.db import decision_repo as drepo
 from valtrixo.db import opportunity_repo as orepo
 from valtrixo.db.models import Opportunity
+from valtrixo.decision import permits as pm
+from valtrixo.decision.paper_service import NAMES as MODE_NAMES
 from valtrixo.decision.records import MIN_TRADES
+from valtrixo.decision.regimes import NAMES as APART_NAMES
+from valtrixo.decision.regimes import OLDER, RECENT
 from valtrixo.opportunity.detect import TREND, WEEKS
 from valtrixo.signals.strategies import any_strategy
 
@@ -171,6 +176,47 @@ class RegimeOut(BaseModel):
     unstable: bool
 
 
+class PermitOut(BaseModel):
+    """One strategy in one kind of market."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    market: str
+    strategy_key: str
+    strategy_name: str
+    side: str
+    kind: str = Field(description="trend or volatility")
+    regime: str
+    verdict: str = Field(description="passed, candidate, failed or few")
+    trades: int
+    weeks: int
+    mean_r: float | None
+    low_r: float | None
+    win_rate: float | None
+    random_r: float | None
+    checks: dict[str, bool | None]
+    details: dict[str, Any]
+
+
+class RegimeNowOut(BaseModel):
+    market: str
+    closes_at: datetime
+    trend: str
+    volatility: str
+    unstable: bool
+
+
+class PermitsOut(BaseModel):
+    enabled: bool
+    version: str
+    measured_at: datetime | None
+    data_from: datetime | None
+    data_to: datetime | None
+    older_measured: list[str] = Field(description="markets whose years 2020 to 2023 have been measured")
+    now: list[RegimeNowOut]
+    permits: list[PermitOut]
+
+
 def _fields(r: Opportunity, model: type[BaseModel]) -> dict[str, Any]:
     known = {n: getattr(r, n) for n in model.model_fields if n not in ("strategy_name", "stages")}
     return known | {"strategy_name": name_of(r.strategy)}
@@ -262,3 +308,41 @@ async def regime(
     """What kind of market it was after each daily close of BTC, oldest first. Nothing uses it yet."""
     rows = await orepo.regimes(session, market, datetime.now(UTC) - timedelta(days=days))
     return [RegimeOut.model_validate(r) for r in rows]
+
+
+def _strategy_name(key: str) -> str:
+    if not key.startswith("mode:"):
+        return name_of(key)
+    mode = key.removeprefix("mode:")
+    return MODE_NAMES.get(mode) or APART_NAMES.get(mode, mode)
+
+
+@router.get("/api/regime/permits", response_model=PermitsOut)
+async def permits(session: SessionDep, settings: SettingsDep, _: ReadRole) -> PermitsOut:
+    """Which strategy earned in which kind of market, by the newest weekly test. Nothing live reads it yet."""
+    rows = await drepo.newest_permits(session, pm.VERSION, RECENT)
+    older = await drepo.newest_permits(session, pm.VERSION, OLDER)
+    order = {c: i for i, c in enumerate(pm.CELLS)}
+    rows.sort(key=lambda r: (r.market, r.strategy_key, order[(r.kind, r.regime)]))
+    now = []
+    for market in ("spot", "futures"):
+        days = await orepo.regimes(session, market, datetime.now(UTC) - timedelta(days=3))
+        if days:
+            fields = RegimeNowOut.model_fields
+            now.append(RegimeNowOut.model_validate({k: getattr(days[-1], k) for k in fields}))
+    return PermitsOut(
+        enabled=settings.regime_tests_enabled,
+        version=pm.VERSION,
+        measured_at=max((r.created_at for r in rows), default=None),
+        data_from=min((r.data_from for r in rows), default=None),
+        data_to=max((r.data_to for r in rows), default=None),
+        older_measured=sorted({r.market for r in older}),
+        now=now,
+        permits=[
+            PermitOut.model_validate(
+                {k: getattr(r, k) for k in PermitOut.model_fields if k != "strategy_name"}
+                | {"strategy_name": _strategy_name(r.strategy_key)}
+            )
+            for r in rows
+        ],
+    )

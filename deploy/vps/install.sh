@@ -298,6 +298,7 @@ if [ $SKIP_SERVICES -eq 0 ]; then
 	systemctl try-restart valtrixo-opportunities >/dev/null 2>&1 || true # new code, only if it was switched on
 	ok "forecast model training scheduled for Sundays 19:00 UTC (does nothing unless FORECAST_MODEL_ENABLED=true)"
 	ok "decision engine evaluation runs after it (does nothing unless DECISION_ENGINE_ENABLED=true)"
+	ok "regime tests run after that (do nothing unless switched on: deploy/vps/regime-tests.sh on)"
 	ok "guard checks every five minutes and warns on Telegram (deploy/vps/guard.sh)"
 
 	sed "s/app\.example\.com/$DOMAIN/" "$APP_DIR/deploy/vps/Caddyfile" >/etc/caddy/Caddyfile

@@ -87,6 +87,9 @@ SIDE_WORD = {1: "long", -1: "short", 0: "both"}
 # one-sided 95% when fourteen candidates have been tested (Bonferroni): Spot buys in five versions, futures
 # buys in four, shorts in three, the weeks mode and the trend of BTC and ETH in one each
 Z_STRICT = 2.69
+# the same for the fifteenth candidate, the short in a weak market. The older ones keep the bound they were
+# judged by: it was right when they were, and nothing about them changed
+Z_FIFTEEN = 2.72
 # what a sale is taxed with in Indonesia since August 2025, of its value: at a licensed exchange, and abroad
 SALES_TAX = {"local": 0.0021, "abroad": 0.01}
 
@@ -129,6 +132,9 @@ class Mode:
     orders: str = ""
     risk: float = RISK  # of the account, lost at the stop
     trend: TrendRule = TrendRule()  # of the trend mode
+    # tested by ``decision.regimes``, not in the weekly test of the others: their results stay as they are
+    apart: bool = False
+    strict: float = Z_STRICT  # the bound for "proven"
 
     @property
     def regime(self) -> int:
@@ -143,6 +149,7 @@ class Mode:
 HOURLY_TREND, DAILY_TREND = ("trend_1d_hourly",), ("trend_1d",)
 HOURLY_FADE, FADE = ("fade_hourly_short",), ("fade_1d_short",)
 BREAKDOWN = ("trend_4h_short", "trend_1d_short")
+WEAK_SHORT = ("weak_1d_short",)
 
 
 def _hours(key: str, market: str, side: int, strategies: tuple[str, ...], **kw: Any) -> Mode:
@@ -157,6 +164,10 @@ def _held_back(key: str, market: str, of: str) -> Mode:
 
 def _trend(key: str, rule: TrendRule, of: str | None = "futures_trend") -> Mode:
     return Mode(key, "futures", rule.side, "trend", market_filter=False, risk=TREND_RISK, trend=rule, of=of)
+
+
+def _weak(key: str, strategies: tuple[str, ...], of: str | None = "futures_weak_short", **kw: Any) -> Mode:
+    return Mode(key, "futures", -1, "days", strategies, needs=-1, of=of, apart=True, strict=Z_FIFTEEN, **kw)
 
 
 MODES: tuple[Mode, ...] = (
@@ -216,6 +227,11 @@ MODES: tuple[Mode, ...] = (
     Mode(
         "futures_days_short", "futures", -1, "days", BREAKDOWN, market_filter=False, of="futures_hours_fade"
     ),
+    # short what breaks down while BTC is below its 200-day average (needs=-1), and give it 20 days
+    _weak("futures_weak_short", WEAK_SHORT, of=None),
+    _weak("futures_weak_short_any", WEAK_SHORT, market_filter=False),
+    _weak("futures_weak_short_15", WEAK_SHORT, coins=LARGEST),
+    _weak("futures_weak_short_week", ("weak_1d_short_week",)),
 )
 
 # on PAPER as well, but apart: no part of the modes' results, nothing to follow with money
@@ -863,7 +879,7 @@ def report(
         later = account(every, UNSEEN_FROM)
         unseen = _figures(later) | {"from": UNSEEN_FROM, "taken": later.taken}
     passed = all(c.passed for c in checks)
-    low = run.monthly_low(Z_STRICT)
+    low = run.monthly_low(mode.strict)
     done = [t for t in chosen if t.closed]
     now = potential(done)
     results = np.array([t.result for t in done])

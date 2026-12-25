@@ -274,8 +274,10 @@ def setup_trades(
     spans: list[Span],
     costs: ExecutionRules,
     funding: Funding | None = None,
+    keep: dict[str, tuple[np.ndarray, np.ndarray | None]] | None = None,
 ) -> list[SetupTrade]:
-    """Every setup of the market's strategies on one coin, as independent trades."""
+    """Every setup of the market's strategies on one coin, as independent trades. ``keep`` is filled with the
+    ATR and the structure stop on every candle per strategy, for trades at other moments."""
     frames = frames_from(h1, d1)
     b = frames[Timeframe.M15]
     if len(b) < 200 or len(d1) < 60:
@@ -289,6 +291,8 @@ def setup_trades(
     for k in dr.sources(market):
         s = STRATEGIES[k].evaluate(frames, btc)
         entries[s.side][k] = s.entry
+        if keep is not None:
+            keep[k] = (s.features["atr"], s.features.get("structure_stop"))
         at = np.flatnonzero(s.entry & counted)
         columns = {n: s.features[n][at].tolist() for n in (*NEEDED, "structure_stop") if n in s.features}
         found += [(k, s.side, i, {n: c[j] for n, c in columns.items()}) for j, i in enumerate(at.tolist())]

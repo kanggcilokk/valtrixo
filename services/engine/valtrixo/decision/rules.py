@@ -42,6 +42,21 @@ TREND_PLAN = ExitPlan(
     breakeven_after_tp1=True,
 )
 
+# Exits of strategies that only a trading mode uses and that do not follow the plan above. ``weak_1d_short``:
+# a stop of 3 daily ATR and nothing else, for 20 days at most; the other one lasts a week, to compare.
+MODE_PLANS: dict[str, ExitPlan] = {
+    key: ExitPlan(
+        0.05,
+        (),
+        max_hold_hours=24 * days,
+        stop_mode="atr",
+        atr_mult=3.0,
+        targets_in_r=True,
+        breakeven_after_tp1=False,
+    )
+    for key, days in (("weak_1d_short", 20), ("weak_1d_short_week", 7))
+}
+
 # The history used for records has hourly candles, so strategies that decide on 15m candles cannot be measured
 # and give no signals. Long-term strategies hold for months; the engine is for trades of up to a week.
 SOURCES: tuple[str, ...] = tuple(
@@ -64,6 +79,8 @@ Agreement = Literal["with", "against", "none"]
 
 def plan_for(key: str) -> ExitPlan:
     """The exit plan the engine uses for a strategy, live and in the record."""
+    if key in MODE_PLANS:
+        return MODE_PLANS[key]
     preset = any_strategy(key).spec.default_preset
     return TREND_PLAN if preset == "trend" else PRESETS[preset]
 

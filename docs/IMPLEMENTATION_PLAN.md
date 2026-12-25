@@ -679,7 +679,7 @@ No strategy, filter, risk setting, PAPER decision or message changed; no file of
 Database: migration `0019` adds four tables. Rollback: `opportunities.sh off`, or `migrate.sh --rollback <commit>`.
 
 Next phases: a risk engine that keeps positions in one direction together within 3% of the capital (phase 2, Step 7b
-below), and, decided but not built, a test of strategy by regime (3), signal categories with OPPORTUNITY on Telegram labelled "belum terbukti" (4), and a
+below), a test of strategy by regime (3, Step 7c), and, decided but not built, signal categories with OPPORTUNITY on Telegram labelled "belum terbukti" (4), and a
 page for the results (5).
 
 Found on the way and left as it is, because this phase changes nothing that exists: `uq_signals_open_setup` does not include the
@@ -711,6 +711,26 @@ that hold signals back, gives the same PAPER trades, PAPER messages, signals and
 signals are gone. The tracker's `verify` stays clean next to it.
 
 Database: none. Rollback: `risk-engine.sh off`, or the commit before.
+
+## Step 7c: strategies per kind of market, and a short mode for a weak BTC — built, waiting for review
+
+Phase 3 of the Adaptive Signal Intelligence design: [REGIMES.md](REGIMES.md).
+
+| Work | Where |
+| --- | --- |
+| Six cells per strategy, their conditions and verdicts | `decision/permits.py` |
+| The weekly run, on the history that is there, and once on 2020 to 2023 | `decision/regimes.py`, `deploy/vps/valtrixo-regimes.service` |
+| The rule of the short mode, tested by the code and conditions of the other modes | `signals/strategies.py`, `decision/rules.py`, `decision/modes.py` |
+| Reading it | `/api/regime/permits`, Riset › Performa › Kondisi pasar |
+| The switch | `REGIME_TESTS_ENABLED`, `deploy/vps/regime-tests.sh` |
+
+Not in it: using the results. Signals are not filtered by them, and the short mode is in no PAPER group. In the rehearsal it
+failed its test, so there is no code to put it on PAPER.
+
+On real prices of three and a half and three years the weekly evaluation gives the same records and reports with the new code
+as with the old, figure by figure, and five days of the live worker give the same tables and messages.
+
+Database: migration `0020` adds one table. Rollback: `regime-tests.sh off`, or `migrate.sh --rollback <commit>`.
 
 ## Later: one app with Porto (not scheduled)
 

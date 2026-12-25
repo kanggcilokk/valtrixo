@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import math
 from typing import Any
 
 import numpy as np
@@ -14,6 +15,8 @@ from valtrixo.core.timeframes import DAY_MS, HOUR_MS, Timeframe
 from valtrixo.decision import modes as mo
 from valtrixo.decision import records as rec
 from valtrixo.decision import rules as dr
+from valtrixo.decision.paper_service import PAPER_MODES
+from valtrixo.opportunity.detect import tracked
 from valtrixo.signals import indicators as ind
 from valtrixo.signals.bars import Bars, aggregate
 from valtrixo.signals.strategies import STRATEGIES, any_strategy
@@ -517,7 +520,8 @@ def test_modes_have_unique_keys_and_every_comparison_belongs_to_a_mode() -> None
     keys = [m.key for m in mo.MODES]
     assert len(set(keys)) == len(keys) and all(len(mo.row_key(m)) <= 40 for m in mo.MODES)
     assert all(m.of is None or m.of in keys for m in mo.MODES)
-    assert [m.key for m in mo.MODES if m.of is None] == [
+    weekly = [m for m in mo.MODES if not m.apart]
+    assert [m.key for m in weekly if m.of is None] == [
         "futures_trend",
         "spot_orders",
         "spot_hours",
@@ -525,7 +529,7 @@ def test_modes_have_unique_keys_and_every_comparison_belongs_to_a_mode() -> None
         "futures_hours_long",
         "futures_hours_fade",
     ]
-    assert [m.key for m in mo.MODES if m.full] == [
+    assert [m.key for m in weekly if m.full] == [
         "spot_orders",
         "spot_hours",
         "spot_days",
@@ -534,6 +538,59 @@ def test_modes_have_unique_keys_and_every_comparison_belongs_to_a_mode() -> None
         "futures_hours_fade",
         "futures_days_fade",
     ]
+
+
+def test_the_mode_that_is_tested_apart_changes_nothing_about_the_others() -> None:
+    apart = [m for m in mo.MODES if m.apart]
+    assert [m.key for m in apart if m.of is None] == ["futures_weak_short"] and len(apart) == 4
+    assert not {m.key for m in apart} & {*PAPER_MODES, *mo.TRIALS}, "it cannot start on PAPER by itself"
+    # one candidate more asks for a stricter bound, of the new one only
+    assert {m.strict for m in apart} == {mo.Z_FIFTEEN} and mo.Z_FIFTEEN > mo.Z_STRICT
+    assert {m.strict for m in mo.MODES if not m.apart} == {mo.Z_STRICT}
+    # the tracker of phase 1 looks at the same strategies as before
+    for market in ("spot", "futures"):
+        assert not {"weak_1d_short", "weak_1d_short_week"} & set(tracked(market))
+        assert not {"weak_1d_short", "weak_1d_short_week"} & set(dr.sources(market))
+
+
+def test_the_weak_short_sells_a_break_below_twenty_days_and_gives_it_time() -> None:
+    rule = any_strategy("weak_1d_short")
+    m15 = trending_15m(140 * 96, seed=9, drift=0.0, wave=0.0, period=900)
+    closes = np.full(140, 100.0)
+    closes[60:90] = np.linspace(98, 58, 30)  # a new low every day
+    closes[90:] = 65.0
+    closes[115] = 50.0  # one day far below, then back
+    d1 = daily(closes)
+    frames = rec.frames_from(aggregate(m15, Timeframe.H1), d1)
+    s = rule.evaluate(frames, frames)
+    days = np.unique((s.open_time[s.entry] - T0) // DAY_MS)
+    assert s.side == -1 and {60, 75, 89, 115} <= set(days.tolist())
+    assert not set(range(90, 115)) & set(days.tolist()) and max(days) == 115
+    # nothing about BTC in the rule itself: the mode's market filter decides that
+    assert set(s.conditions) == {"daily_downtrend", "breakdown"}
+    mode = next(m for m in mo.MODES if m.key == "futures_weak_short")
+    assert (mode.regime, mode.side, mode.market, mode.every, mode.coins) == (-1, -1, "futures", DAY_MS, None)
+
+    plan = dr.plan_for("weak_1d_short")
+    assert plan.levels(100.0, atr=4.0, side=-1) == (112.0, []) and plan.max_hold_hours == 480
+    assert not plan.trails and dr.plan_for("weak_1d_short_week").max_hold_hours == 168
+    assert dr.plan_for("trend_1d_short") is dr.TREND_PLAN, "the other shorts keep their exits"
+
+
+def test_the_weak_short_is_closed_by_its_stop_or_after_twenty_days() -> None:
+    n = 30 * 96
+    t = T0 + np.arange(n, dtype=np.int64) * rec.M15
+    flat = np.full(n, 100.0)
+    b = Bars(Timeframe.M15, t, flat, flat * 1.001, flat * 0.999, flat, flat)
+    held = rec.simulate(b, 10, "weak_1d_short", -1, 4.0, math.nan, COSTS, None, daily_marks=True)
+    assert held is not None and held.exit_ms - held.entry_ms == pytest.approx(20 * DAY_MS, abs=rec.M15)
+    assert held.stop_distance == pytest.approx(0.12, abs=1e-3) and -0.01 < held.result < 0
+    high = b.high.copy()
+    high[500] = 113.0
+    hit = Bars(b.timeframe, t, flat, high, b.low, flat, flat)
+    stopped = rec.simulate(hit, 10, "weak_1d_short", -1, 4.0, math.nan, COSTS, None, daily_marks=True)
+    assert stopped is not None and stopped.exit_ms == int(t[500]) + rec.M15
+    assert stopped.r == pytest.approx(-1, abs=0.02)
 
 
 def test_the_short_mode_sells_the_bounce_of_a_weak_coin_in_a_healthy_market() -> None:

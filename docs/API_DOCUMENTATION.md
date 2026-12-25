@@ -63,6 +63,7 @@ Base URL: the `valtrixo-api` service (locally `http://localhost:8000`). Interact
 | GET | `/api/opportunities/{id}` | read | One of them with its facts, costs and stages |
 | GET | `/api/opportunities/summary` | read | How many were found, refused by what, and how those ended (`market`, `days`); `enough` is false below 30 finished; and what the tracker did last |
 | GET | `/api/regime` | read | Trend and volatility of the market after each daily close (`market`, `days`); recorded only |
+| GET | `/api/regime/permits` | read | Which strategy earned in which kind of market, by the newest weekly test: `permits` with `verdict`, averages in R and every condition in `checks` (null: it cannot be told), and the market `now`. Nothing live reads it ([REGIMES.md](REGIMES.md)) |
 | GET | `/api/guard` | read | What the guard found last, and the state of the backups; never the address it calls |
 | GET | `/api/notifications` | read | The decision engine's Telegram messages with their status (`limit` ≤ 200) |
 | GET | `/api/portfolio/overview` | read | Spot holdings at average cost and market value; capital invested, USDT balance, total value, realized and unrealized P/L, each separate |

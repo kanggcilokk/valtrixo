@@ -591,16 +591,18 @@ def test_the_migration_can_run_twice_and_leaves_nothing_behind(migrated_db: str)
         await db.dispose()
         return {tuple(str(x) for x in r) for r in rows}
 
+    command.downgrade(config, "0019")  # without what came later
     whole = asyncio.run(schema())
     ours = {x for x in whole if x[1] in OURS or "opportunity" in x[2]}
     assert {x[1] for x in ours} >= OURS
     command.stamp(config, "0018")  # as if it had stopped halfway: the tables are there already
-    command.upgrade(config, "head")
+    command.upgrade(config, "0019")
     assert asyncio.run(schema()) == whole
     command.downgrade(config, "0018")
     assert asyncio.run(schema()) == whole - ours  # what was there before is exactly as it was
-    command.upgrade(config, "head")
+    command.upgrade(config, "0019")
     assert asyncio.run(schema()) == whole
+    command.upgrade(config, "head")
 
 
 async def test_without_the_migration_it_stops(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

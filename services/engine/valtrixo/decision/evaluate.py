@@ -219,10 +219,16 @@ async def evaluate_modes(
     days: int,
     a: Assumptions,
     only: Container[str] | None = None,
+    seen: Callable[[mo.Mode, list[mo.ModeTrade], list[mo.ModeTrade]], None] | None = None,
 ) -> list[dict[str, Any]]:
     """Test the modes of one market and term, with their comparisons, on the same coins. ``only`` names the
-    modes to test; None: all of them."""
-    modes = [m for m in mo.MODES if (m.market, m.term) == (market, term) and (only is None or m.key in only)]
+    modes to test; None: all but those that ``decision.regimes`` tests apart. ``seen`` gets the trades of
+    every mode and the random ones they are compared with."""
+    modes = [
+        m
+        for m in mo.MODES
+        if (m.market, m.term) == (market, term) and (not m.apart if only is None else m.key in only)
+    ]
     if not modes:
         return []
     weeks = term == "weeks"
@@ -299,6 +305,9 @@ async def evaluate_modes(
                 "delisted_coins": len(dead & set(spans_of[m.coins])),
                 "delisted_known": found.delisted_known,
             }
+            if seen is not None:
+                own = [t for t in mo.one_per_coin(rows) if t.filled and start <= t.signal_ms < end]
+                seen(m, own, [t for drawn in pool or () for t in drawn])
             told = mo.report(m, rows, start, end, btc_d1, costs, baskets[m.coins], pool)
             out.append(_clean(told | coins))
         return out
@@ -338,7 +347,7 @@ async def older_years(
 ) -> dict[str, dict[str, Any]]:
     """The short-term modes on the years before the weekly test, by mode. Measured once each: neither the days
     nor the rules change, and ``MODES`` gets new keys when a rule does."""
-    modes = [m for m in mo.MODES if (m.market, m.term) == (market, "days")]
+    modes = [m for m in mo.MODES if (m.market, m.term) == (market, "days") and not m.apart]
     known: dict[str, dict[str, Any]] = {}
     if sessions is not None:
         async with sessions() as session:

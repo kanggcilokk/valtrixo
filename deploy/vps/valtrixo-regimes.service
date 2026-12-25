@@ -1,0 +1,29 @@
+# /etc/systemd/system/valtrixo-regimes.service — measures which strategy earned in which kind of market and tests
+# the short mode for a weak BTC. Started by valtrixo-evaluate.service when it ends, so once a week; by hand with:
+#   bash /root/valtrixo/deploy/vps/regime-tests.sh run
+# Follow it with: journalctl -u valtrixo-regimes -f
+# Does nothing unless REGIME_TESTS_ENABLED=true. Reuses the history the training downloaded; the first run also
+# downloads July 2020 to November 2023, once.
+[Unit]
+Description=Valtrixo regime tests
+After=network-online.target postgresql.service valtrixo-train.service valtrixo-evaluate.service
+Wants=network-online.target
+# after a rollback to a release without them, it is skipped quietly
+ConditionPathExists=/opt/valtrixo/services/engine/valtrixo/decision/regimes.py
+
+[Service]
+Type=oneshot
+User=valtrixo
+WorkingDirectory=/opt/valtrixo/services/engine
+EnvironmentFile=/opt/valtrixo/services/engine/.env
+Environment=MALLOC_ARENA_MAX=2
+MemoryMax=1500M
+ExecStart=/opt/valtrixo/services/engine/.venv/bin/python -m valtrixo.decision.regimes
+Nice=19
+CPUWeight=20
+IOSchedulingClass=idle
+OOMScoreAdjust=900
+TimeoutStartSec=12h
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full

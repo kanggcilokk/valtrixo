@@ -115,6 +115,7 @@ async def clean(engine: AsyncEngine) -> None:
         await conn.execute(text("DELETE FROM opportunities"))
         await conn.execute(text("DELETE FROM market_regimes"))
         await conn.execute(text("DELETE FROM opportunity_state"))
+        await conn.execute(text("DELETE FROM strategy_permits"))
         await conn.execute(text("DELETE FROM mode_trades"))  # transactions and trades may point at them
         await conn.execute(text("DELETE FROM mode_state"))
         await conn.execute(text("ALTER TABLE forecasts DISABLE TRIGGER USER"))

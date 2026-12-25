@@ -193,6 +193,17 @@ bash /root/valtrixo/deploy/vps/opportunities.sh on | off | status | verify
 
 Updates restart it only when it was running, and `migrate.sh --rollback` switches it off before it undoes a migration.
 
+### The regime tests
+
+Which strategy earned in which kind of market, once a week after the evaluation ([REGIMES.md](REGIMES.md)). Off after an
+update; needs migration `0020`, so install it with `migrate.sh`:
+
+```bash
+bash /root/valtrixo/deploy/vps/regime-tests.sh on | run | status | off
+```
+
+`run` starts it at once, in the background. Only the API is restarted, by `on` and `off`.
+
 ### The Risk Engine
 
 Holds back live signals that no longer fit your limits ([RISK_MANAGEMENT.md](RISK_MANAGEMENT.md)). Off after an update,

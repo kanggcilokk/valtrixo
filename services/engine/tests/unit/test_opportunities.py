@@ -800,15 +800,34 @@ ENGINE = Path(gates.__file__).parents[2]
 def test_nothing_that_decides_knows_the_tracker() -> None:
     """Signals, PAPER, risk and messages cannot depend on it: none of their files mentions it."""
     package = ENGINE / "valtrixo"
-    users = {
-        p.relative_to(package).as_posix()
-        for p in package.rglob("*.py")
-        if re.search(r"valtrixo\.opportunity|opportunity_repo|opportunities_enabled", p.read_text())
-    }
-    assert {u for u in users if not u.startswith("opportunity/")} == {
+    sources = {p.relative_to(package).as_posix(): p.read_text() for p in package.rglob("*.py")}
+
+    def users(pattern: str) -> set[str]:
+        return {f for f, text in sources.items() if re.search(pattern, text)}
+
+    tests = {"decision/permits.py", "decision/regimes.py"}  # the weekly regime test, a run of its own
+    found = users(r"valtrixo\.opportunity|opportunity_repo|opportunities_enabled")
+    assert {u for u in found if not u.startswith("opportunity/")} == {
         "api/routes_opportunities.py",
         "core/config.py",
         "db/models.py",  # a mention of who writes the tables
+        *tests,
+    }
+    # that test takes the regime of a day from it and nothing else, and nothing that decides knows the test
+    for f in tests:
+        lines = [x for x in sources[f].splitlines() if re.match(r"(from|import) valtrixo\.opportunity", x)]
+        assert lines in (
+            ["from valtrixo.opportunity import regime"],
+            ["from valtrixo.opportunity.regime import Regime"],
+        ), f
+    knowing = users(r"decision\.(permits|regimes)\b|import (permits|regimes)\b|StrategyPermit|newest_permits")
+    assert knowing - tests == {
+        "api/routes_opportunities.py",
+        "db/decision_repo.py",
+        "db/migrations/versions/0020_strategy_permits.py",
+        "db/models.py",
+        "decision/evaluate.py",  # a mention of who tests the modes marked apart
+        "decision/modes.py",  # the same
     }
 
 

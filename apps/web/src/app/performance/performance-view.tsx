@@ -13,6 +13,7 @@ import type { ForecastModelRow, ForecastPerformance, ForecastPerformanceRow, Mod
 import { useApi } from "@/lib/useApi";
 
 import { ModesView } from "./modes";
+import { RegimesView } from "./regimes";
 import { SignalPerformanceView } from "./signal-performance";
 
 const PERIODS = [
@@ -294,6 +295,7 @@ function SideCheck({ market }: { market: Market }) {
 
 const VIEWS = [
   { key: "mode", label: "Uji mode" },
+  { key: "pasar", label: "Kondisi pasar" },
   { key: "prediksi", label: "Prediksi harga" },
   { key: "sinyal", label: "Mesin lama" },
 ] as const;
@@ -326,6 +328,7 @@ export function PerformanceView() {
       </div>
       {view === "sinyal" ? <SignalPerformanceView market={market} /> : null}
       {view === "mode" ? <ModesView market={market} /> : null}
+      {view === "pasar" ? <RegimesView market={market} /> : null}
       {view === "prediksi" ? <ForecastPerformanceView market={market} /> : null}
     </div>
   );

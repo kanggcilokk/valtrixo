@@ -117,13 +117,15 @@ One row per market and day, from BTC's daily candles of that market, written aft
 - `volatility`: the 14-day volatility against its own median over 180 days: `high` from 1.3 times, `low` up to 0.75 times.
   `unstable` marks days at twice the median or more.
 
-Every opportunity carries the regime known at its candle. **These limits have not been tested for trading.** Nothing uses
-them yet; whether a strategy does better in one of them is what phase 3 has to find out, with this data.
+Every opportunity carries the regime known at its candle. No signal depends on it. Whether a strategy does better in one of
+them is measured every week on years of history, with the same function ([REGIMES.md](REGIMES.md)).
 
 ## Why PAPER cannot notice it
 
 - It is another process with another service. It cannot raise, hang or restart inside the worker.
-- No file of `decision/`, `paper/`, `signals/`, `risk/` or `alerts/` was changed, and none of them imports it.
+- No file of `decision/`, `paper/`, `signals/`, `risk/` or `alerts/` was changed for it, and nothing in them that decides
+  imports it. Only the weekly regime test ([REGIMES.md](REGIMES.md)), a run of its own, uses its function for the regime of a
+  day.
 - Everything it reads is read in transactions that PostgreSQL itself keeps read-only. It writes to its own four tables,
   which have no foreign key to or from another table.
 - Its transactions are short, one pair each, with a limit on how long they may run or wait for a lock.
@@ -256,8 +258,8 @@ Not run yet: against live Binance.
 Decided, but **not** part of this phase and not in the code:
 
 - **Phase 2, risk engine**: positions in the same direction together risk at most **3% of the equity**.
-- **Phase 3**: every strategy tested per regime on years of history, and which may trade in which. New strategies, such as
-  a short of breakdowns in a weak market, only after that test.
+- **Phase 3**, built: every strategy tested per regime on years of history ([REGIMES.md](REGIMES.md)). A short of breakdowns
+  in a weak market was tested there too. The results are only measured; phase 4 will use them.
 - **Phase 4, signal categories**: a category OPPORTUNITY goes straight to Telegram, labelled "belum terbukti".
 - **Phase 5**: a page for these results on the dashboard.
 

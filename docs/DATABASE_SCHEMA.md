@@ -92,6 +92,12 @@ Written by the tracker only ([OPPORTUNITIES.md](OPPORTUNITIES.md)). No other tab
 | `market_regimes` | BTC's trend and volatility after each daily close | (`market`, `closes_at`) | written once per day, never changed |
 | `opportunity_state` | How far the tracker has looked: `worker`, and one row per pair | `key` | |
 
+### Regime tests (step 7c, migration `0020`)
+
+| Table | Purpose | Key | Notable constraints |
+| --- | --- | --- | --- |
+| `strategy_permits` | How each strategy did in each kind of market: six rows per strategy and weekly run, the newest count. `period` `older` holds 2020 to 2023, measured once. Written by `decision.regimes` only ([REGIMES.md](REGIMES.md)) | `id` | `regime` has to fit `kind`; `verdict IN ('passed','candidate','failed','few')` |
+
 ### AI analyst (phase 3)
 
 | Table | Purpose | Key | Notable constraints |
@@ -158,7 +164,7 @@ alembic downgrade -1          # roll back one revision
 alembic check                 # fail if models and migrations differ
 alembic revision --autogenerate -m "describe change"   # then review the generated file by hand
 ```
-Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0019`
+Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0020`
 (`0002` journal checks, `0003` backtest jobs, `0004` AI analyst, `0005` live signals and alerts, `0006` futures:
 market and side on signals, live strategies and journal trades; leverage and funding on journal trades; futures
 risk settings; `futures_symbols`; short backtest trades; `0007` Spot portfolio: three new tables, nothing else
@@ -178,7 +184,9 @@ drops them, so the choices are lost and the fundamentals are downloaded again; `
 `forecasts`, empty for existing rows, and the trigger that protects predictions covers it too; its downgrade drops the column; `0018` orders in the
 morning: `order_until` on `mode_trades` and `listed_at` on `mode_state`, empty for existing rows; its downgrade marks waiting
 orders as missed and drops both; `0019` opportunity tracking: four new tables, nothing else changed. Every statement is
-`IF NOT EXISTS` or `OR REPLACE`, so it can run twice; its downgrade drops the four with what was recorded).
+`IF NOT EXISTS` or `OR REPLACE`, so it can run twice; its downgrade drops the four with what was recorded; `0020` regime
+tests: `strategy_permits`, a new table, nothing else changed; it can run twice, and its downgrade drops the table, which the
+next weekly run fills again).
 
 On the VPS, migrations run only through `deploy/vps/migrate.sh` (backup and confirmation first; see
 DEPLOYMENT_GUIDE.md).
