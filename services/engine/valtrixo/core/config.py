@@ -203,8 +203,12 @@ class Settings(BaseSettings):
     # Opportunity tracking (valtrixo/opportunity): every setup the strategies find and the market regime,
     # written by a process of its own to its own tables. No signals, no messages. Off until switched on
     opportunities_enabled: bool = Field(default=False, alias="OPPORTUNITIES_ENABLED")
+    # Signal categories (valtrixo/categories): judge what the opportunity tracker recorded by the regime tests
+    # and the Risk Engine's rules, and tell OPPORTUNITY and HIGH CONVICTION on Telegram. A step in the
+    # tracker's process; needs OPPORTUNITIES_ENABLED. Off until switched on
+    categories_enabled: bool = Field(default=False, alias="CATEGORIES_ENABLED")
     # Regime tests (valtrixo/decision/regimes): which strategy earned in which kind of market, measured once a
-    # week by a run of its own. Nothing live reads it. Off until switched on
+    # week by a run of its own. Only the signal categories read it. Off until switched on
     regime_tests_enabled: bool = Field(default=False, alias="REGIME_TESTS_ENABLED")
     # Risk Engine (valtrixo/risk): live signals that no longer fit the owner's limits are held back, written
     # down and followed. Never PAPER. Off until switched on -------------------------------------------------

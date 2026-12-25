@@ -259,8 +259,9 @@ Decided, but **not** part of this phase and not in the code:
 
 - **Phase 2, risk engine**: positions in the same direction together risk at most **3% of the equity**.
 - **Phase 3**, built: every strategy tested per regime on years of history ([REGIMES.md](REGIMES.md)). A short of breakdowns
-  in a weak market was tested there too. The results are only measured; phase 4 will use them.
-- **Phase 4, signal categories**: a category OPPORTUNITY goes straight to Telegram, labelled "belum terbukti".
+  in a weak market was tested there too. The short failed and is not installed.
+- **Phase 4, signal categories**, built: a category OPPORTUNITY goes straight to Telegram, labelled "belum terbukti"
+  ([CATEGORIES.md](CATEGORIES.md)).
 - **Phase 5**: a page for these results on the dashboard.
 
 Still open: open interest and funding are deleted after 30 days (`METRICS_RETENTION_DAYS`). The values at the moment of each

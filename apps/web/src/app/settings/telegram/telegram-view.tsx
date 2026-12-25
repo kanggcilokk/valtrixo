@@ -37,6 +37,9 @@ function Telegram({ a, onSaved }: { a: AlertSettings; onSaved: () => void }) {
       notify_decisions: a.notify_decisions,
       notify_weekly: a.notify_weekly,
       notify_trial: a.notify_trial,
+      notify_high: a.notify_high,
+      notify_chance: a.notify_chance,
+      notify_watch: a.notify_watch,
       ...body,
     });
 
@@ -168,6 +171,9 @@ function Telegram({ a, onSaved }: { a: AlertSettings; onSaved: () => void }) {
               ["notify_decisions", "Aset dan posisimu", "Saran JUAL atau TUTUP, dan peringatan kalau data telat"],
               ["notify_weekly", "Rekap mingguan", "Tiap Senin pagi: pasar, hasil PAPER, dan perubahan portfolio"],
               ["notify_trial", "Uji tanpa filter BTC", "Trade yang ditahan filter. Buat dilihat saja, bukan buat diikuti"],
+              ["notify_high", "HIGH CONVICTION", "Lolos semua syarat uji histori dan PAPER, juga perkembangannya"],
+              ["notify_chance", "OPPORTUNITY", "Pernah untung di kondisi pasar seperti sekarang, tapi belum terbukti"],
+              ["notify_watch", "WATCHLIST", "Koin yang tinggal menunggu harga, jam 07:00 dan 19:00 WIB"],
             ] as const
           ).map(([k, label, about]) => (
             <li key={k}>
@@ -187,6 +193,11 @@ function Telegram({ a, onSaved }: { a: AlertSettings; onSaved: () => void }) {
             </li>
           ))}
         </ul>
+        {a.categories_enabled ? null : (
+          <p className="border-t border-rule px-4 py-3 text-xs text-muted md:px-5">
+            HIGH CONVICTION, OPPORTUNITY, dan WATCHLIST belum dinyalakan di server, jadi belum ada pesannya. Nyalakan dengan <code>categories.sh on</code> di VPS.
+          </p>
+        )}
         <p className="border-t border-rule px-4 py-3 text-xs text-faint md:px-5">Strategi yang kamu pantau sendiri punya saklar Telegram masing-masing di Riset › Strategi.</p>
       </Panel>
     </>

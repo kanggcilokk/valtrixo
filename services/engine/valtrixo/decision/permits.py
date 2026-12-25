@@ -20,7 +20,8 @@ the first four does not hold. ``few``: not enough trades to say anything. A cond
 (the long-term mode and the BTC and ETH mode have no random entries to compare with) stands in the way of
 ``passed`` only.
 
-Nothing live reads these verdicts yet. No strategy, filter, PAPER trade or message depends on them.
+No strategy, filter, live signal or PAPER trade depends on these verdicts. The signal categories
+(``valtrixo.categories``), when they are switched on, do.
 """
 
 from __future__ import annotations

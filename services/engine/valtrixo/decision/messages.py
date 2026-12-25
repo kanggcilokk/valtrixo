@@ -31,6 +31,11 @@ log = logging.getLogger("valtrixo.decision.messages")
 LABEL = "PAPER"
 LATE = timedelta(hours=1)  # a signal message this old is not sent any more
 OLD_ENGINE = ("signal:", "forecast:")  # fingerprints of messages about signals of engine v1.0
+CATEGORIES = (
+    "high",
+    "chance",
+    "watch",
+)  # kinds of ``valtrixo.categories``: HIGH CONVICTION, OPPORTUNITY, WATCHLIST
 
 DECISION_WORDS = {
     "BUY": "BUY",
@@ -193,6 +198,8 @@ class Messenger:
             return cfg.notify_weekly
         if kind == "trial":
             return cfg.notify_trial
+        if kind in CATEGORIES:
+            return {"high": cfg.notify_high, "chance": cfg.notify_chance, "watch": cfg.notify_watch}[kind]
         return cfg.notify_exits if kind == "exit" else cfg.notify_decisions
 
     async def flush(self) -> int:
@@ -226,7 +233,7 @@ class Messenger:
             return "muted", "jenis pesan ini dimatikan"
         # an order that was hit has to be protected, also when the news is late
         new = m.kind == "signal" and not m.fingerprint.endswith(":hit")
-        new |= m.kind == "trial" and m.fingerprint.endswith(":new")
+        new |= m.kind in ("trial", *CATEGORIES) and m.fingerprint.endswith(":new")
         if new and ms_to_datetime(now) - m.created_at > LATE:
             return "muted", "terlambat dikirim, sinyalnya sudah lewat"
         try:
