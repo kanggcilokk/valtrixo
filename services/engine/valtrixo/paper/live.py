@@ -293,6 +293,7 @@ class SignalEngine:
             "futures_error": None,
         }
         error: str | None = None
+        decisions_error: str | None = None
         run: _Run | None = None
         try:
             async with self.sessions() as session, session.begin():
@@ -334,7 +335,7 @@ class SignalEngine:
                 if enabled:
                     await self._find_new_signals(session, run, enabled, live)
                 if self.decisions is not None:
-                    await self.decisions.run(session, run)
+                    decisions_error = await self._decide(session, run, self.decisions)
                 if self.modes is not None:
                     await self.modes.run(session, run)
                 if self.recap is not None:
@@ -348,7 +349,7 @@ class SignalEngine:
                 if error is None:
                     state.last_bar_open = ms_to_datetime(bar)
                 state.last_run_at = ms_to_datetime(self.clock())
-                state.last_error = error
+                state.last_error = error or decisions_error
                 state.details = summary
         if run is not None and error is None:
             for kind, text in run.alerts:
@@ -359,6 +360,22 @@ class SignalEngine:
         if summary["new_signals"] or summary["closed"]:
             log.info("signals.processed", extra=ctx(**{k: v for k, v in summary.items() if k != "stale"}))
         return summary
+
+    @staticmethod
+    async def _decide(session: AsyncSession, run: _Run, decisions: DecisionService) -> str | None:
+        """The decision engine's step, undone as a whole when it fails. The PAPER modes, the running signals
+        and the recap do not wait for it, and the same error is not tried again every few seconds until the
+        next candle. Returns what went wrong; the dashboard shows it."""
+        before = run.summary["new_signals"]
+        try:
+            async with session.begin_nested():
+                await decisions.run(session, run)
+        except Exception as exc:
+            log.exception("signals.decisions_failed")
+            run.summary["new_signals"] = before
+            run.summary["decisions"] = {"error": f"{type(exc).__name__}: {exc}"[:300]}
+            return f"{type(exc).__name__}: {exc}"
+        return None
 
     @staticmethod
     async def _futures_live(session: AsyncSession) -> bool:

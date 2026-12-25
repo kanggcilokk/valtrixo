@@ -19,6 +19,7 @@ from valtrixo.db.models import ModeTrade, SetupRecord, Signal
 from valtrixo.decision import modes as mo
 from valtrixo.decision import trend as tr
 from valtrixo.decision.paper_service import PAPER_GROUPS, selected, trials
+from valtrixo.decision.service import setup_key
 from valtrixo.opportunity.detect import LATE_TREND_FACT, TREND, WEEKS, Found
 from valtrixo.risk.engine import is_held, verdict_of
 
@@ -75,9 +76,10 @@ def signal_for(signals: Sequence[tuple[Signal, str]], f: Found, source: str) -> 
     """The signal that this very setup became, by its setup key (strategy, pair, candle)."""
     bar = f.signal_ms - 15 * 60_000
     key = f"{f.strategy}:{f.symbol}:{bar}"
-    want = f"engine:{key}" if source == "engine" else key
+    # futures signals of the engine have the market in their key since 25 December 2026, older ones do not
+    want = {f"engine:{key}", setup_key(f.strategy, f.market, f.symbol, bar)} if source == "engine" else {key}
     for s, symbol in signals:
-        if s.setup_key == want and s.market == f.market and s.source == source and symbol == f.symbol:
+        if s.setup_key in want and s.market == f.market and s.source == source and symbol == f.symbol:
             return s
     return None
 
@@ -117,7 +119,8 @@ def engine_way(
         ]
     if len(running) >= max_open:
         return [], [reason("engine", "positions_full", f"Posisi paper sudah penuh ({max_open}).")]
-    return [], [reason("engine", "not_issued", "Lolos semua syarat, tapi worker tidak sempat memprosesnya.")]
+    text = "Lolos semua syarat, tapi worker tidak memprosesnya: telat, atau langkahnya gagal."
+    return [], [reason("engine", "not_issued", text)]
 
 
 def _ms(at: Any) -> int:

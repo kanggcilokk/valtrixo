@@ -81,6 +81,13 @@ HEALTH_EVERY_MS = 6 * HOUR_MS  # a warning about late data is repeated this ofte
 Frames = dict[Timeframe, Bars]
 
 
+def setup_key(strategy: str, market: str, symbol: str, bar: int) -> str:
+    """What makes a signal of this engine one of a kind. A coin may have the same setup on Spot and on futures
+    at one close, and those are two signals: without the market the database refuses the second one."""
+    where = f"{symbol}:futures" if market == "futures" else symbol
+    return f"{SETUP_KEY}:{strategy}:{where}:{bar}"
+
+
 def setup_parts(setup_key: str) -> tuple[str, int]:
     """(strategy key, open time of the signal's candle) from a signal's setup key."""
     parts = setup_key.split(":")
@@ -442,7 +449,7 @@ class DecisionService:
             asset_id=asset.id,
             created_at=now,
             strategy_id=await brepo.ensure_strategy(session, strategy.spec),
-            setup_key=f"{SETUP_KEY}:{s.key}:{asset.symbol}:{bar}",
+            setup_key=setup_key(s.key, m.name, asset.symbol, bar),
             direction="BUY" if up else "SELL",
             market=m.name,
             side="long" if up else "short",
