@@ -671,6 +671,71 @@ export interface SignalSizing {
   paper?: { quantity: string; leverage: number; margin: string; liquidation_price: string };
 }
 
+/** What the Risk Engine said of a live signal; null when it did not look at it. */
+export interface RiskVerdict {
+  version: string;
+  held: boolean;
+  told: boolean;
+  reasons: { code: string; text: string }[];
+  warnings: string[];
+  before_pct?: string;
+  after_pct?: string | null;
+  limit_pct?: string;
+}
+
+export interface RiskPosition {
+  source: "journal" | "portfolio" | "signal";
+  symbol: string;
+  market: "spot" | "futures";
+  value: string;
+  /** null: unknown, there is no stop. */
+  risk: string | null;
+  risk_pct: string | null;
+  ref: number | null;
+}
+
+export interface RiskDirection {
+  side: "long" | "short";
+  used_pct: string;
+  used: string;
+  limit_pct: string;
+  holds: { code: string; text: string }[];
+  positions: RiskPosition[];
+}
+
+export interface RiskResults {
+  signals: number;
+  finished: number;
+  enough: boolean;
+  wins: number;
+  average_r: number | null;
+}
+
+export interface RiskEngineOverview {
+  enabled: boolean;
+  version: string;
+  at: string;
+  capital: string;
+  directions: RiskDirection[];
+  daily: { realized: string; lost: string; limit: string; limit_pct: string; open_losses: string };
+  exposure: { value: string; pct: string; limit_pct: string; long_term: string; long_term_coins: string[] };
+  warnings: string[];
+  signals: {
+    id: number;
+    symbol: string;
+    market: "spot" | "futures";
+    side: "long" | "short";
+    strategy_name: string;
+    at: string;
+    state: SignalState;
+    result_r: string | null;
+    held: boolean;
+    reasons: { code: string; text: string }[];
+    after_pct: string | null;
+  }[];
+  results: { held: RiskResults; passed: RiskResults; reasons: Record<string, number> };
+}
+
 export interface LiveSignal {
   id: number;
   symbol: string;
@@ -705,6 +770,7 @@ export interface LiveSignal {
   exit_plan: ExitPlan;
   exit_plan_label: string | null;
   sizing: SignalSizing | null;
+  risk_engine: RiskVerdict | null;
   explanation: string;
   timeframe_confirmation: Record<string, boolean | string>;
   targets_hit: string[];

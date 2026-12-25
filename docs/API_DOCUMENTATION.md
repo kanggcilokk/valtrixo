@@ -38,6 +38,7 @@ Base URL: the `valtrixo-api` service (locally `http://localhost:8000`). Interact
 | GET | `/api/settings/risk` | read | Active risk limits |
 | PUT | `/api/settings/risk` | write | Replace the risk limits |
 | GET | `/api/risk/status` | read | Open positions, exposure, today's P/L, alerts |
+| GET | `/api/risk/engine` | read | The Risk Engine: switched on, risk used per direction with the positions behind it, what is held back now and why, today's realized loss, open losses, exposure with long-term coins apart, warnings, and the last 30 live signals it looked at with their result. Works while it is off |
 | POST | `/api/risk/calculate` | read | Position size for a planned trade (no side effects) |
 | GET | `/api/journal` | read | Journal entries and statistics |
 | POST | `/api/journal` | write | Record a trade (open or already closed) |
@@ -218,6 +219,20 @@ RISK_MANAGEMENT.md.
   "alerts": [{ "level": "warning", "message": "1 open trade(s) have no stop loss in the journal." }] }
 ```
 Live trades only; "today" is the UTC day.
+
+### GET /api/risk/engine
+```json
+{ "enabled": true, "version": "1.0", "capital": "1000",
+  "directions": [{ "side": "long", "used_pct": "1.5", "used": "15", "limit_pct": "3",
+                   "holds": [{ "code": "stop_missing", "text": "Posisi LONG ETH di Jurnal belum punya stop loss, …" }],
+                   "positions": [{ "source": "journal", "symbol": "BTCUSDT", "market": "futures", "value": "100",
+                                   "risk": "15", "risk_pct": "1.5", "ref": 12 }] }, { "side": "short", … }],
+  "daily": { "realized": "-12.4", "lost": "12.4", "limit": "30", "limit_pct": "3", "open_losses": "0" },
+  "exposure": { "value": "127.4", "pct": "12.74", "limit_pct": "50", "long_term": "5014.9", "long_term_coins": ["BTC"] },
+  "warnings": [], "signals": [ … ], "results": { "held": { … }, "passed": { … }, "reasons": { "stop_missing": 2 } } }
+```
+Rules and codes: RISK_MANAGEMENT.md. `risk` is null when a position has no stop. `/api/signals` gives the same verdict per
+signal as `risk_engine` (null when the Risk Engine did not look at it).
 
 ### GET /api/journal
 Query: `status` (`open` | `closed` | `all`, default `all`), `is_paper` (default `false`), `limit` (≤ 1000).

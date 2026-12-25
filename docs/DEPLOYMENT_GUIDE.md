@@ -193,6 +193,17 @@ bash /root/valtrixo/deploy/vps/opportunities.sh on | off | status | verify
 
 Updates restart it only when it was running, and `migrate.sh --rollback` switches it off before it undoes a migration.
 
+### The Risk Engine
+
+Holds back live signals that no longer fit your limits ([RISK_MANAGEMENT.md](RISK_MANAGEMENT.md)). Off after an update,
+no migration:
+
+```bash
+bash /root/valtrixo/deploy/vps/risk-engine.sh on | off | status
+```
+
+`on` and `off` restart the worker and the API, a few seconds each. PAPER trades are not touched.
+
 ### If something is wrong
 
 | Symptom | Check |

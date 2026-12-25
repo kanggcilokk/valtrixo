@@ -75,6 +75,7 @@ from valtrixo.decision.paper_service import ModesPaper
 from valtrixo.decision.service import DecisionService, setup_parts
 from valtrixo.decision.weekly import WeeklyRecap
 from valtrixo.market.binance_futures import Funding, FuturesClient, FuturesError, Premium
+from valtrixo.risk import engine as risk_engine
 from valtrixo.risk.futures import plan_futures_position
 from valtrixo.risk.sizing import CostModel, PortfolioState, RiskLimits, SymbolRules, plan_long_position
 from valtrixo.signals.bars import Bars
@@ -141,6 +142,7 @@ class _Run:
     summary: dict[str, Any]
     alerts: list[tuple[str, str]] = field(default_factory=list)
     ai_queue: list[tuple[int, str]] = field(default_factory=list)
+    book: Any = None  # the owner's money, read once per step and only when the Risk Engine needs it
 
     def rules(self, market: str) -> ExecutionRules:
         return self.fut if market == "futures" else self.spot
@@ -178,6 +180,7 @@ class SignalEngine:
         paper = settings.decision_engine_enabled and settings.modes_paper_enabled
         self.modes = ModesPaper(settings, self) if paper else None
         self.recap = WeeklyRecap(settings) if settings.decision_engine_enabled else None
+        self.risk = risk_engine.RiskEngine(settings) if settings.risk_engine_enabled else None
         self.messenger = Messenger(settings, sessions, self.telegram, clock)
         self._last_check = 0
         self._contracts_at = -CONTRACTS_REFRESH_MS
@@ -423,6 +426,8 @@ class SignalEngine:
         if spot_keys:
             # ranked pairs only: a coin that is just held is watched but gets no new BUY signal
             ranked = select(Asset).where(Asset.universe_rank.is_not(None))
+            if self.risk is not None:  # the most traded pair is first in line for what may still be lost
+                ranked = ranked.order_by(Asset.universe_rank)
             assets = (await session.execute(ranked)).scalars().all()
             btc = await self._frames(session, REGIME_SYMBOL)
             for asset in assets:
@@ -493,7 +498,10 @@ class SignalEngine:
             )
             scan.open_pairs.add((asset.id, scan.strategy_ids[key]))
             run.summary["new_signals"] += 1
-            if scan.live[key].alerts:
+            told = scan.live[key].alerts
+            if self.risk is not None and await self.risk.holds(session, run, signal, asset.symbol, told=told):
+                continue  # written down and followed like any other, but the owner is not told to enter
+            if told:
                 run.alerts.append(
                     ("signal", self._signal_text(asset.symbol, strategy, signal, scan.live[key]))
                 )
@@ -926,6 +934,8 @@ class SignalEngine:
         body: str,
     ) -> None:
         """An update about an open signal. The decision engine's go through the message log, once each."""
+        if risk_engine.is_held(signal):
+            return  # the owner was never told of it
         engine = signal.source == "engine"
         where = "Spot" if signal.market == "spot" else f"Futures {signal.side}"
         text = layout.message(
@@ -1154,6 +1164,7 @@ class SignalEngine:
             ),
             "\n".join(x for x in (layout.levels(rows), *how) if x),
             layout.section("Ukuran", *amount),
+            layout.section("Risk Engine", *map(esc, risk_engine.note(signal))),
             layout.fold("Alasan: " + esc(signal.explanation)[:600]),
             layout.small("Paper trade dibuka di candle berikutnya.") if live.paper_trading else "",
         )

@@ -15,7 +15,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from valtrixo.core.config import Settings
 from valtrixo.db.session import create_engine, session_factory
@@ -52,9 +52,8 @@ def migrated_db() -> str:
     return TEST_DATABASE_URL
 
 
-@pytest.fixture
-async def sessions(migrated_db: str) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    engine = create_engine(Settings(DATABASE_URL=migrated_db))
+async def clean(engine: AsyncEngine) -> None:
+    """An empty database, as every test starts with."""
     async with engine.begin() as conn:
         # signal_events is append-only: its triggers are switched off only for this cleanup.
         await conn.execute(text("ALTER TABLE signal_events DISABLE TRIGGER USER"))
@@ -129,5 +128,11 @@ async def sessions(migrated_db: str) -> AsyncIterator[async_sessionmaker[AsyncSe
                 "heartbeat_at=NULL"
             )
         )
+
+
+@pytest.fixture
+async def sessions(migrated_db: str) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    engine = create_engine(Settings(DATABASE_URL=migrated_db))
+    await clean(engine)
     yield session_factory(engine)
     await engine.dispose()

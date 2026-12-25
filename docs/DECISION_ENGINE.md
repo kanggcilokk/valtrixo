@@ -26,6 +26,8 @@ candles and futures decisions read the contract's own candles. Selling Spot and 
    futures: liquidation farther away than the stop, and funding below 0.1% per settlement against the position.
    One failure is enough for WAIT.
 5. **Room.** At most `max_open_positions` engine signals per market, one per pair, the highest score first.
+6. **Risk Engine**, when it is switched on ([RISK_MANAGEMENT.md](RISK_MANAGEMENT.md)). A signal that does not fit the
+   limits is made and followed as usual, but it is not sent, and the pair shows WAIT with the reason.
 
 Nothing forces a number of signals per day. Days without any are normal.
 

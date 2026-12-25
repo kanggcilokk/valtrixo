@@ -163,6 +163,7 @@ function OpenSignal({ s }: { s: LiveSignal }) {
   const movedToEntry = s.entry_price !== null && s.current_stop !== null && Math.abs(s.current_stop - s.entry_price) < 1e-9;
   const short = s.side === "short";
   const futures = s.market === "futures";
+  const held = s.risk_engine?.held ?? false;
   return (
     <article className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -173,11 +174,17 @@ function OpenSignal({ s }: { s: LiveSignal }) {
             {futures ? "Futures" : "Spot"}, {s.strategy_name}
           </span>
           {engine ? <PaperChip /> : null}
+          {held ? <Chip tone="brass">Ditahan</Chip> : null}
         </h3>
         <span className={`text-xs font-medium ${s.state === "ACTIVE" || s.state === "PENDING_ENTRY" ? "text-brass" : s.state.startsWith("TP") ? "text-up" : "text-muted"}`}>
           {STATE_WORDS[s.state]}, candle {when(s.data_as_of)}
         </span>
       </div>
+      {held ? (
+        <p className="max-w-3xl text-brass">
+          Ditahan Risk Engine, jadi tidak dikirim. Hasilnya tetap diikuti. {s.risk_engine?.reasons.map((r) => r.text).join(" ")}
+        </p>
+      ) : null}
       <Ladder side={s.side} entry={base === null ? null : Number(base)} stop={stop === null ? null : Number(stop)} targets={s.take_profits.map(Number)} hits={s.targets_hit} price={null} />
       <Figures>
         {s.state === "PENDING_ENTRY" ? (
@@ -222,7 +229,7 @@ function OpenSignal({ s }: { s: LiveSignal }) {
         </p>
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
-        <ActionLink href={journalHref(s)}>Catat di Jurnal</ActionLink>
+        {held ? null : <ActionLink href={journalHref(s)}>Catat di Jurnal</ActionLink>}
         <button type="button" aria-expanded={history} className="min-h-9 rounded-sm border border-rule-strong px-3 py-1.5 font-medium text-muted hover:border-paper hover:text-paper" onClick={() => setHistory((x) => !x)}>
           {history ? "Sembunyikan riwayat" : "Riwayat"}
         </button>
@@ -273,6 +280,7 @@ function History({ list }: { list: LiveSignal[] }) {
                 <td data-label="Berakhir">
                   {STATE_WORDS[s.state]}
                   {s.targets_hit.length ? <span className="text-muted">, {s.targets_hit.join(", ").toUpperCase()}</span> : null}
+                  {s.risk_engine?.held ? <span className="text-brass">, ditahan Risk Engine</span> : null}
                 </td>
                 <td data-label="Entry" className="r">{px(s.entry_price)}</td>
                 <td data-label="Hasil" className={`r ${res.cls}`}>{res.text}</td>

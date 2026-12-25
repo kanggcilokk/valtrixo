@@ -118,6 +118,65 @@ Open positions, exposure, today's realised P/L (UTC), share of the daily loss li
 alerts for: capital not set; daily loss limit reached (danger) or at least 50% used; maximum positions reached;
 exposure at or above the limit; losing streak at the warning threshold; open trades with no stop recorded.
 
+## Risk Engine (`risk/limits.py`, `risk/engine.py`)
+
+Stands between a **live** signal and its Telegram message (`RISK_ENGINE_ENABLED`, default `false`). A signal that no
+longer fits the limits is held back: it is made, written down, followed to its end and measured exactly as without the
+Risk Engine, but the owner is not told to enter. It places no orders, changes no strategy, and never looks at PAPER.
+
+Live signals are the rows of `signals`: those of the strategies switched on under Riset › Strategi, and those of decision
+engine 1.0. The PAPER trades of the modes (`mode_trades`) and their messages do not pass through it.
+
+### What it counts
+
+| Rule (`code`) | Definition |
+| --- | --- |
+| Risk of a position | What it loses when it is closed at its stop, after costs: quantity × (distance to the stop + fees and slippage of both fills). When the price is already past the stop, the loss at that price. Never below zero |
+| 3% per direction (`direction_limit`) | All LONG together, Spot included, may lose at most `RISK_DIRECTION_LIMIT_PCT` (3%) of the trading capital, and all SHORT together the same. The two are counted **apart**: a LONG takes nothing of what SHORT may lose, and neither cancels the other out. Both full means 6% at worst. The signal's own risk is added first; exactly 3% still passes |
+| Journal | Open live trades, with the stop in the journal |
+| No stop (`stop_missing`) | An open journal trade without a stop: signals in its direction are held back until the stop is filled in |
+| Portfolio, short term | A coin with the purpose "jangka pendek" counts as LONG: quantity × (average price − **invalidation price**) and the cost of the sale. Without an invalidation price it gives a **warning** and is not counted in the 3%. A coin without a purpose is treated as short term, with a warning |
+| Portfolio, long term | "Jangka panjang" and "simpan" are written down as exposure and shown apart. They take nothing of any limit. What was bought for a short-term signal and is still held counts as short term, also in such a coin |
+| Daily loss (`daily_loss`) | The realized P/L of live journal trades **closed since 00:00 UTC (07:00 WIB)**, after fees and funding: the same figure as on the journal page. At the daily loss limit from the settings every live signal is held back until the next 00:00 UTC. Trades that are closed at a profit the same day make up for losses |
+| Open positions and unrealized P/L | **Not** part of the daily loss. When closing the losing positions now would reach the limit, that is a warning. Portfolio sales are not journal trades and do not count |
+| Exposure (`exposure`) | Margin of futures and entry value of Spot in the journal, plus the current value of short-term coins. At the maximum from the settings nothing new passes. Below it, a suggested size that no longer fits is a warning with the room that is left |
+| Signals just sent | Use up their direction's 3% for the 4 hours in which they may be entered, or until they are recorded (journal: by the signal, or the same pair, market and side; Spot: also a BUY in the Portfolio). Otherwise five LONG signals of one candle would all pass. They are no exposure |
+| Cannot be checked (`capital_missing`, `size_unknown`, `error`) | No trading capital, no size for the signal, or an error in the Risk Engine: held back. A limit that cannot be checked has not been kept |
+
+Spot that is in both the journal and the short-term part of the Portfolio counts once, from the Portfolio, with a warning.
+Next to a long-term coin, a Spot trade in the journal is a position of its own. Of several signals in
+one candle, Spot comes before futures and the most traded pair first; the decision engine's own come after those, best
+score first. The maximum number of open positions and the minimum risk/reward are not rules of the Risk Engine: the
+message says when a signal breaks them, as before.
+
+### What happens to a held signal
+
+- No entry message, no messages about its targets, stop, end or forecast, and no AI second opinion is asked for.
+- The row in `signals`, its events, its paper trade and its result are the same as without the Risk Engine.
+- Every reason is kept in `signals.sizing` under `risk_engine` (`held`, `reasons` with `code` and `text`, `warnings`, the
+  risk before and after in percent, `version`). The table and its columns did not change.
+- It shows as "Ditahan" with the reasons on Sinyal and under Pengaturan › Modal & risiko, and the page for a pair says WAIT.
+- In the opportunity tracker it stays an issued signal, with `held` and the codes in its reference.
+
+A signal that passes says so in its message ("Total risiko LONG jadi 2% modal, batasnya 3%"), with up to three warnings.
+Held and passed signals are compared under Pengaturan › Modal & risiko once each has 30 finished ones.
+
+### Switching it on and off
+
+```bash
+bash /root/valtrixo/deploy/vps/risk-engine.sh status    # the switch, what it sees now, what it held back
+bash /root/valtrixo/deploy/vps/risk-engine.sh on        # restarts the worker and the API
+bash /root/valtrixo/deploy/vps/risk-engine.sh off
+```
+
+`status` and the dashboard work while it is off: they show what would be held back. Off, no signal gets a verdict and
+every message is what it was before. Signals that were held back earlier stay silent to their end.
+
+There is no migration. Rollback: `risk-engine.sh off`, or go back to the commit before; older code ignores the extra key.
+
+Tests: `tests/unit/test_risk_limits.py` (the rules), `tests/integration/test_risk_engine.py` (signals, messages, and every
+PAPER mode with the Risk Engine off and on).
+
 ## Not yet included
 
 Partial take-profits, break-even stops and trailing stops are part of the exit plans since phase 3 and are

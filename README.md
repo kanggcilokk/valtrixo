@@ -48,6 +48,7 @@ keys, never places orders and never requests withdrawal permissions. Leverage is
 | Step 6 | What each coin in the portfolio is held for: short term, long term or to keep. A rule of its own for the long term, a tested price range for 3 to 12 months, and the fundamentals of a coin | **Complete**; the rule gives advice to sell only once it passed its test on the server ([LONG_TERM.md](docs/LONG_TERM.md)) |
 | Step 3c | Naik or turun for every horizon on the coin chart, with how often such answers were right on unseen data and whether that is proven; not a trading signal | **Complete**; appears after the next weekly training ([FORECASTS.md](docs/FORECASTS.md)) |
 | Step 7a | Opportunity tracking: every setup the strategies find, refused ones with every reason, followed to its end by the rules of the history test; the market regime of each day. A process of its own that PAPER cannot notice | **Built**, off until switched on with `deploy/vps/opportunities.sh on` ([OPPORTUNITIES.md](docs/OPPORTUNITIES.md)) |
+| Step 7b | Risk Engine: a live signal is only sent while your own positions still allow it (3% of the capital at risk per direction, the daily loss, the exposure). Held ones are written down with the reason and followed to their end; PAPER is not touched | **Built**, off until switched on with `deploy/vps/risk-engine.sh on` ([RISK_MANAGEMENT.md](docs/RISK_MANAGEMENT.md)) |
 | Next | 14 days of paper trading, hardening | Planned, one pull request per step |
 | Later | One app with the Porto portfolio dashboard | Not scheduled |
 
@@ -116,7 +117,7 @@ localhost); they are skipped if it is unreachable.
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md): assessment, risks, system context, module boundaries
 - [TECHNICAL_DESIGN.md](docs/TECHNICAL_DESIGN.md): rate limits, streams, candle processing, freshness, security
 - [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md): direction, phases, verification, known limitations
-- [RISK_MANAGEMENT.md](docs/RISK_MANAGEMENT.md): position sizing and journal formulas with worked examples
+- [RISK_MANAGEMENT.md](docs/RISK_MANAGEMENT.md): position sizing and journal formulas with worked examples, and what the Risk Engine holds back
 - [DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md): tables, constraints, retention, capacity
 - [API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md): endpoints, roles, errors, WebSocket protocol
 - [SIGNAL_ENGINE.md](docs/SIGNAL_ENGINE.md): indicators, strategies, exit plans, live signals, paper trading, alerts

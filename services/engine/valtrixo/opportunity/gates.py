@@ -20,6 +20,7 @@ from valtrixo.decision import modes as mo
 from valtrixo.decision import trend as tr
 from valtrixo.decision.paper_service import PAPER_GROUPS, selected, trials
 from valtrixo.opportunity.detect import LATE_TREND_FACT, TREND, WEEKS, Found
+from valtrixo.risk.engine import is_held, verdict_of
 
 Reason = dict[str, Any]
 Ref = dict[str, Any]
@@ -81,6 +82,14 @@ def signal_for(signals: Sequence[tuple[Signal, str]], f: Found, source: str) -> 
     return None
 
 
+def _ref(s: Signal) -> Ref:
+    """A signal that a setup became. One that the Risk Engine held back says why: it was not sent."""
+    ref: Ref = {"kind": "signal", "id": s.id, "source": s.source}
+    if is_held(s):
+        ref["held"] = [r["code"] for r in (verdict_of(s) or {}).get("reasons", [])]
+    return ref
+
+
 def engine_way(
     judged: Judged,
     rivals: Sequence[Judged],
@@ -93,7 +102,7 @@ def engine_way(
     f = judged.found
     made = signal_for(signals, f, "engine")
     if made is not None:
-        return [{"kind": "signal", "id": made.id, "source": "engine"}], []
+        return [_ref(made)], []
     if judged.blocked is None:
         return [], [reason("engine", "stop_distance", TOO_FAR)]
     if judged.blocked:
@@ -126,7 +135,7 @@ def user_way(
     """The way through a strategy that the owner switched on. A strategy that is off is no refusal."""
     made = signal_for(signals, f, "strategy")
     if made is not None:
-        return [{"kind": "signal", "id": made.id, "source": "strategy"}], []
+        return [_ref(made)], []
     if not switched_on:
         return [], []
     busy = any(

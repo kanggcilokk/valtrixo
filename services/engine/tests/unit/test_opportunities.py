@@ -510,6 +510,12 @@ def test_the_way_through_a_strategy_of_the_owner() -> None:
     assert gates.user_way(f, False, []) == ([], [])  # not switched on is no refusal
     refs, _ = gates.user_way(f, True, [signal("trend_1d", source="strategy")])
     assert refs == [{"kind": "signal", "id": 5, "source": "strategy"}]
+    kept = {"held": True, "reasons": [{"code": "daily_loss", "text": "Rugi hari ini"}]}
+    refs, reasons = gates.user_way(
+        f, True, [signal("trend_1d", source="strategy", sizing={"risk_engine": kept})]
+    )
+    assert refs == [{"kind": "signal", "id": 5, "source": "strategy", "held": ["daily_loss"]}]
+    assert reasons == [], "it is a signal, only one that was not sent"
     _, busy = gates.user_way(f, True, [signal("trend_1d", source="strategy", at=AT - HOUR_MS)])
     _, late = gates.user_way(f, True, [])
     assert [busy[0]["code"], late[0]["code"]] == ["pair_busy", "not_issued"]
