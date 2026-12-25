@@ -671,6 +671,48 @@ export interface SignalSizing {
   paper?: { quantity: string; leverage: number; margin: string; liquidation_price: string };
 }
 
+export type MarketTrend = "bullish" | "bearish" | "sideways";
+export type MarketVolatility = "high" | "normal" | "low";
+export type PermitVerdict = "passed" | "candidate" | "failed" | "few";
+export type PermitCheck = "enough" | "double_cost" | "both_halves" | "better_than_random" | "older_years" | "not_luck";
+
+/** One strategy in one kind of market, from the weekly test. */
+export interface Permit {
+  market: "spot" | "futures";
+  strategy_key: string;
+  strategy_name: string;
+  side: "long" | "short" | "both";
+  kind: "trend" | "volatility";
+  regime: MarketTrend | MarketVolatility;
+  verdict: PermitVerdict;
+  trades: number;
+  weeks: number;
+  mean_r: number | null;
+  low_r: number | null;
+  win_rate: number | null;
+  random_r: number | null;
+  /** null: it cannot be told. */
+  checks: Record<PermitCheck, boolean | null>;
+  details: {
+    periods: number;
+    days: number;
+    double_cost_r: number | null;
+    halves_r: (number | null)[];
+    older: { trades: number; mean_r: number | null; double_cost_r: number | null } | null;
+  };
+}
+
+export interface PermitsResponse {
+  enabled: boolean;
+  version: string;
+  measured_at: string | null;
+  data_from: string | null;
+  data_to: string | null;
+  older_measured: string[];
+  now: { market: "spot" | "futures"; closes_at: string; trend: MarketTrend; volatility: MarketVolatility; unstable: boolean }[];
+  permits: Permit[];
+}
+
 /** What the Risk Engine said of a live signal; null when it did not look at it. */
 export interface RiskVerdict {
   version: string;

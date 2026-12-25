@@ -78,7 +78,9 @@ async def test_records_and_the_engine_test_are_stored_per_market(
         assert engine.tier == "report" and engine.details["engine"]["trades"] == engine.trades
         assert await drepo.newest_records(session, "futures", "another") == {}
         # the modes' test is stored apart, under its own version
-        assert len(modes) == len(mo.MODES)
+        weekly = [m for m in mo.MODES if not m.apart]
+        assert [r["mode"] for r in modes if r["mode"].startswith("futures_weak_short")] == []
+        assert len(modes) == len(weekly)
         by_mode = {r["mode"]: r for r in modes}
         # only the largest coins of the month are bought, and only candidates are compared with random entries
         assert [by_mode[k]["coins"] for k in ("spot_hours_10", "spot_hours", "spot_hours_all")] == [
@@ -88,7 +90,7 @@ async def test_records_and_the_engine_test_are_stored_per_market(
         ]
         assert [by_mode[k]["delisted_coins"] for k in ("spot_hours_10", "spot_hours")] == [0, 1]
         assert by_mode["spot_hours_10"]["trades"] < by_mode["spot_hours_all"]["trades"]
-        full = {m.key for m in mo.MODES if m.full}
+        full = {m.key for m in weekly if m.full}
         assert len(full) == 7
         placed = by_mode["spot_orders"]["orders"]
         assert placed["placed"] > placed["hit"] > 0 and by_mode["spot_hours"]["orders"] is None

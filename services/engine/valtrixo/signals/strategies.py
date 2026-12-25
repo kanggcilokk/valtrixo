@@ -830,6 +830,40 @@ class FadeBounce1D(Strategy):
             }
 
 
+class WeakBreakdown1D(Strategy):
+    """Short a coin that closes a day below everything of the 20 days before it, and give it time. For a
+    market in which BTC itself is weak; the mode that uses it (``futures_weak_short``) watches that. The exits
+    are in ``decision.rules.MODE_PLANS``: wide, no target, and patient, because the breakdown with quick
+    exits (``trend_1d_short``) earned nothing."""
+
+    def __init__(self, key: str, hold_days: int) -> None:
+        self.spec = StrategySpec(
+            key=key,
+            name="Short jebol low (1D)",
+            version="1.0.0",
+            description=(
+                "Khusus futures. Short koin yang tutup di bawah low 20 hari terakhir saat BTC lemah. Stop "
+                f"3 ATR harian, tanpa target, dipegang paling lama {hold_days} hari."
+            ),
+            rules=("Close 1D di bawah low terendah 20 hari sebelumnya", "Close 1D di bawah EMA50 harian"),
+            params={"breakout_bars": 20, "hold_days": hold_days},
+            entry_timeframe=Timeframe.D1,
+            default_preset="trend",
+            side="short",
+        )
+
+    def extra_features(self, bars: Bars, f: dict[str, F64]) -> None:
+        level = ind.lowest(bars.low, int(self.spec.params["breakout_bars"]))
+        f["breakout_level"] = np.concatenate(([NAN], level[:-1]))  # previous days, not this one
+
+    def rules(self, f: dict[str, F64]) -> dict[str, np.ndarray]:
+        with np.errstate(invalid="ignore"):
+            return {
+                "daily_downtrend": f["d1_close"] < f["d1_ema50"],
+                "breakdown": f["close"] < f["breakout_level"],
+            }
+
+
 class _Hourly(Strategy):
     """Daily levels and a daily ATR, looked at on every hourly close: the entry comes in the hour in which the
     daily rule starts to hold instead of at the end of that day. All daily figures are of days that had ended
@@ -965,6 +999,8 @@ MODE_STRATEGIES: dict[str, Strategy] = {
         HourlyFade("fade_hourly_short", 0.25),
         HourlyFade("fade20_hourly_short", 0.20),
         HourlyFade("fade30_hourly_short", 0.30),
+        WeakBreakdown1D("weak_1d_short", 20),
+        WeakBreakdown1D("weak_1d_short_week", 7),
     )
 }
 

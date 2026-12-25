@@ -10,7 +10,15 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from valtrixo.db.models import AssetDecision, DecisionEvent, NotificationLog, SetupRecord, Signal
+from valtrixo.core.timeframes import ms_to_datetime
+from valtrixo.db.models import (
+    AssetDecision,
+    DecisionEvent,
+    NotificationLog,
+    SetupRecord,
+    Signal,
+    StrategyPermit,
+)
 
 QUEUE_LIMIT = 20  # messages sent per tick
 MAX_ATTEMPTS = 6
@@ -34,6 +42,27 @@ async def newest_records(
     q = q.ext(distinct_on(SetupRecord.strategy_key))
     q = q.order_by(SetupRecord.strategy_key, desc(SetupRecord.id))
     return {r.strategy_key: r for r in (await session.execute(q)).scalars()}
+
+
+async def add_permits(session: AsyncSession, rows: list[dict[str, Any]]) -> None:
+    for r in rows:
+        values = {k: v for k, v in r.items() if k not in ("from_ms", "to_ms")}
+        span = {"data_from": ms_to_datetime(r["from_ms"]), "data_to": ms_to_datetime(r["to_ms"])}
+        session.add(StrategyPermit(**values, **span))
+    await session.flush()
+
+
+async def newest_permits(
+    session: AsyncSession, version: str, period: str, market: str | None = None
+) -> list[StrategyPermit]:
+    """The newest verdict of every strategy in every kind of market."""
+    p = StrategyPermit
+    q = select(p).where(p.version == version, p.period == period)
+    if market is not None:
+        q = q.where(p.market == market)
+    what = (p.market, p.strategy_key, p.kind, p.regime)
+    q = q.ext(distinct_on(*what)).order_by(*what, desc(p.id))
+    return list((await session.execute(q)).scalars())
 
 
 # ------------------------------------------------------------------------------------------- decisions

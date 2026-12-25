@@ -7,6 +7,9 @@
 Description=Valtrixo decision engine evaluation
 After=network-online.target postgresql.service valtrixo-train.service
 Wants=network-online.target
+# which strategy earned in which kind of market is measured next; it does nothing until it is switched on
+OnSuccess=valtrixo-regimes.service
+OnFailure=valtrixo-regimes.service
 # after a rollback to a release without the decision engine, it is skipped quietly
 ConditionPathExists=/opt/valtrixo/services/engine/valtrixo/decision/evaluate.py
 

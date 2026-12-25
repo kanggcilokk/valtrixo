@@ -37,6 +37,10 @@ const TEXT: Record<string, { title: string; rule: string }> = {
     title: "Futures jangka pendek, LONG",
     rule: "Aturan yang sama dengan Spot jangka pendek, tanpa pinjaman (leverage 1x), dengan funding.",
   },
+  futures_weak_short: {
+    title: "Futures SHORT saat BTC lemah",
+    rule: "Short koin yang tutup harian di bawah low 20 hari terakhir dan di bawah EMA50 harian, hanya saat BTC di bawah rata-rata 200 hari. Stop 3 ATR harian, tanpa target, dipegang paling lama 20 hari. Dicek sekali sehari. Leverage 1x, dengan funding. Baru diuji di histori, belum dipasang di PAPER.",
+  },
   futures_hours_fade: {
     title: "Futures jangka pendek, SHORT",
     rule: "Short koin lemah saat lagi mantul: sudah turun lebih dari 25% dalam 30 hari, lalu naik lebih dari 5% dalam 7 hari. Dicek tiap jam, hanya saat BTC di atas rata-rata 200 hari. Ditutup lewat stop, target, atau paling lambat 7 hari. Leverage 1x, dengan funding.",
@@ -73,6 +77,9 @@ const COMPARE: Record<string, string> = {
   futures_hours_fade_30: "Turun lebih dari 30%",
   futures_days_fade: DAILY,
   futures_days_short: "Short saat harga jebol (cara lama)",
+  futures_weak_short_any: "Tanpa filter BTC",
+  futures_weak_short_15: "Hanya 15 koin paling ramai",
+  futures_weak_short_week: "Dipegang paling lama 7 hari",
 };
 const VERDICT: Record<ModeReport["verdict"], { label: string; tone: Tone; text: string }> = {
   proven: { label: "Lolos, buktinya kuat", tone: "up", text: "Boleh lanjut ke sinyal PAPER. Ini hasil di histori, belum izin buat uang sungguhan." },
@@ -259,7 +266,8 @@ function Potential({ m }: { m: ModeReport }) {
   const p = m.potential;
   if (!p) return <p className="text-muted">Trade yang selesai belum cukup buat menghitung potensi.</p>;
   const c = m.potential_check;
-  const until = m.term === "days" ? "paling lambat 7 hari" : "saat trend-nya balik, dicek tiap hari";
+  const longest = m.mode.startsWith("futures_weak_short") && m.mode !== "futures_weak_short_week" ? 20 : 7;
+  const until = m.term === "days" ? `paling lambat ${longest} hari` : "saat trend-nya balik, dicek tiap hari";
   return (
     <div className="space-y-3">
       <Figures>

@@ -281,6 +281,9 @@ lost over the whole period (−2% to −58%); 2022 was the only year in which ev
 were good because the average coin lost 90%. That data has few of the coins that were listed in 2024 to 2026, so the
 server's result for those years is not contradicted, but it depends on such a market.
 
+In December 2026 the daily breakdown got one more test, with a wide stop, 20 days of time and only while BTC is weak
+(`futures_weak_short`). It is measured apart from the modes on this page and runs nowhere: [REGIMES.md](REGIMES.md).
+
 ### Shorts: selling the bounce
 
 The question was then turned around. Coins that have fallen a lot often rebound (found in "Time Series and Cross Sectional

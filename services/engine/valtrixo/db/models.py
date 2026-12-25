@@ -1035,6 +1035,57 @@ class SetupRecord(Base):
     )
 
 
+class StrategyPermit(Base):
+    """How one strategy did in one kind of market (``decision.permits``): six rows per strategy and run, of
+    which the newest count. ``period`` ``older`` holds July 2020 to November 2023, measured once. Written by
+    ``decision.regimes`` only; nothing live reads it."""
+
+    __tablename__ = "strategy_permits"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    version: Mapped[str] = mapped_column(String(12), nullable=False)
+    period: Mapped[str] = mapped_column(String(6), nullable=False)
+    market: Mapped[str] = mapped_column(String(8), nullable=False)
+    strategy_key: Mapped[str] = mapped_column(String(40), nullable=False)  # a strategy, or mode:<key>
+    side: Mapped[str] = mapped_column(String(5), nullable=False)
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    regime: Mapped[str] = mapped_column(String(8), nullable=False)
+    verdict: Mapped[str] = mapped_column(String(9), nullable=False)
+    trades: Mapped[int] = mapped_column(Integer, nullable=False)
+    weeks: Mapped[int] = mapped_column(Integer, nullable=False)
+    mean_r: Mapped[float | None] = mapped_column(Float)
+    low_r: Mapped[float | None] = mapped_column(Float)  # lower 95% bound, weeks as the unit
+    win_rate: Mapped[float | None] = mapped_column(Float)
+    profit_factor: Mapped[float | None] = mapped_column(Float)
+    random_r: Mapped[float | None] = mapped_column(Float)  # average of random entries in the same regime
+    checks: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    data_from: Mapped[datetime] = _ts(nullable=False)
+    data_to: Mapped[datetime] = _ts(nullable=False)
+    created_at: Mapped[datetime] = _created()
+
+    __table_args__ = (
+        CheckConstraint("period IN ('recent','older')", name="period"),
+        CheckConstraint("market IN ('spot','futures')", name="market"),
+        CheckConstraint("side IN ('long','short','both')", name="side"),
+        CheckConstraint(
+            "(kind = 'trend' AND regime IN ('bullish','bearish','sideways')) OR "
+            "(kind = 'volatility' AND regime IN ('high','normal','low'))",
+            name="regime",
+        ),
+        CheckConstraint("verdict IN ('passed','candidate','failed','few')", name="verdict"),
+        Index(
+            "ix_strategy_permits_newest",
+            "period",
+            "market",
+            "strategy_key",
+            "kind",
+            "regime",
+            text("id DESC"),
+        ),
+    )
+
+
 class AssetDecision(Base):
     """The current decision per market and subject: a pair (BUY, LONG, SHORT or WAIT), a held Spot coin
     (HOLD, PARTIAL_SELL, FULL_SELL) or an open futures position from the journal (HOLD or CLOSE)."""
