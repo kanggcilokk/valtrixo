@@ -1077,3 +1077,26 @@ async def test_the_api_reads_what_was_written(world: World) -> None:
             assert x["mean_result"] == (pytest.approx(sum(ended) / len(ended)) if ended else None)
         regimes = (await c.get("/api/regime?market=futures&days=60", headers=R)).json()
         assert len(regimes) > 40 and regimes[0]["closes_at"] < regimes[-1]["closes_at"]
+
+        # the evaluation, and that asking for it again or for one market gives the same
+        assert (await c.get("/api/performance/opportunities")).status_code == 401
+        e = (await c.get("/api/performance/opportunities", headers=R)).json()
+        assert e == (await c.get("/api/performance/opportunities", headers=R)).json()
+        by_market = [
+            (await c.get(f"/api/performance/opportunities?market={m}", headers=R)).json()
+            for m in ("spot", "futures")
+        ]
+        for part in ("issued", "refused"):
+            mine = [r for r in rows if bool(r.refs) == (part == "issued")]
+            assert e["funnel"][part]["found"] == len(mine) == sum(x[part]["found"] for x in by_market)
+            assert e["funnel"][part]["closed"] == sum(r.state == "closed" for r in mine)
+            assert e["funnel"][part]["missed"] == sum(r.state == "missed" for r in mine)
+            assert sum(e["funnel"][part]["ends"].values()) == e["funnel"][part]["closed"]
+        by_reason = {(f["by"], f["code"]): f["refused"] for f in [*e["filters"], *e["others"]]}
+        assert by_reason == {
+            k: sum(k in reasons_of(r) for r in rows if not r.refs)
+            for k in {k for r in rows if not r.refs for k in reasons_of(r)}
+        }
+        assert {f["verdict"] for f in e["filters"]} == {"few"}  # two days are not twelve weeks
+        assert e["tracker"]["running"] is True and e["tracker"]["enabled"] is False
+        assert all(g["name"] != g["value"] for g in e["groups"]["strategy"])

@@ -262,7 +262,7 @@ Decided, but **not** part of this phase and not in the code:
   in a weak market was tested there too. The short failed and is not installed.
 - **Phase 4, signal categories**, built: a category OPPORTUNITY goes straight to Telegram, labelled "belum terbukti"
   ([CATEGORIES.md](CATEGORIES.md)).
-- **Phase 5**: a page for these results on the dashboard.
+- **Phase 5**, built: the tab Peluang on the page Sinyal, with a conclusion per filter ([EVALUATION.md](EVALUATION.md)).
 
 Still open: open interest and funding are deleted after 30 days (`METRICS_RETENTION_DAYS`). The values at the moment of each
 futures opportunity are kept in its `facts`; a permanent daily summary was left out of phase 1.

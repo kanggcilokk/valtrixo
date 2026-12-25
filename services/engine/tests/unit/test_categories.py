@@ -425,6 +425,7 @@ def test_nothing_that_decides_reads_the_categories() -> None:
         "api/routes_opportunities.py",
         "db/category_repo.py",
         "db/models.py",
+        "db/opportunity_repo.py",  # for the evaluation on the Peluang page, which decides nothing
         "decision/weekly.py",  # a line of counts in the Monday recap
         "opportunity/worker.py",  # which runs the step after each cycle
     }

@@ -679,8 +679,8 @@ No strategy, filter, risk setting, PAPER decision or message changed; no file of
 Database: migration `0019` adds four tables. Rollback: `opportunities.sh off`, or `migrate.sh --rollback <commit>`.
 
 Next phases: a risk engine that keeps positions in one direction together within 3% of the capital (phase 2, Step 7b
-below), a test of strategy by regime (3, Step 7c), signal categories with OPPORTUNITY on Telegram labelled "belum terbukti" (4, Step 7d), and, not
-built yet, a page for the results (5).
+below), a test of strategy by regime (3, Step 7c), signal categories with OPPORTUNITY on Telegram labelled "belum terbukti" (4, Step 7d), and
+a page for the results (5, Step 7e).
 
 Found on the way and left as it is, because this phase changes nothing that exists: `uq_signals_open_setup` does not include the
 market. If the decision engine 1.0 opens the same long strategy on the same pair and candle on Spot **and** futures, the second
@@ -762,6 +762,26 @@ off). In the test database the clash described under step 7a gives exactly this.
 - The setup key of the engine's futures signals now has the market in it. No migration; signals from before keep their key.
 - The step of engine 1.0 has a savepoint of its own: when it fails, only that is undone. PAPER, the running signals and the recap
   go on, and the error stays on the page until the next candle.
+
+## Step 7e: the Peluang page — built, waiting for review
+
+Phase 5 of the Adaptive Signal Intelligence design: [EVALUATION.md](EVALUATION.md).
+
+| Work | Where |
+| --- | --- |
+| How far every opportunity came, how they ended, and per filter whether it is too strict | `opportunity/results.py` |
+| Reading it | `GET /api/performance/opportunities`, `GET /api/opportunities?signal=` |
+| The tab Peluang on the page Sinyal | `apps/web/src/app/signals/opportunities.tsx` |
+
+It only reads. No filter, limit, strategy, PAPER trade or message changed. A filter needs 100 finished opportunities in 12
+different weeks before anything is said about it, so the first conclusion cannot come before the middle of March 2027.
+
+Database: no migration. No switch: without a running tracker the page says how to start it.
+
+Along the way: `test_paper_does_not_notice_the_risk_engine` compared journal rows in the order the database returned them and
+failed now and then in CI. It sorts them now.
+
+Not in it: new detectors for a sideways market and for support and resistance (phase 6).
 
 ## Later: one app with Porto (not scheduled)
 

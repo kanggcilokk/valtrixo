@@ -1,11 +1,11 @@
 "use client";
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Fragment, useState } from "react";
 
 import { MarketSwitch, type Market } from "@/components/MarketSwitch";
 import { PageHeader } from "@/components/PageHeader";
-import { Panel, Segments } from "@/components/ui";
+import { Panel, Segments, Tabs } from "@/components/ui";
 import { Empty, ErrorNote, Loading } from "@/components/States";
 import { HORIZONS, HORIZON_LABEL, MODEL_LABEL, RANGE_MODEL, REASON_TEXT, REGIME_LABEL, SIDE_MODEL, signedPct } from "@/lib/forecast";
 import { when } from "@/lib/format";
@@ -303,8 +303,6 @@ const VIEWS = [
 /** Forecasts and trading signals are judged apart: a good forecast is not a good trade, and the reverse. */
 export function PerformanceView() {
   const params = useSearchParams();
-  const router = useRouter();
-  const pathname = usePathname();
   const [market, setMarket] = useState<Market>("spot");
   const view = VIEWS.find((v) => v.key === params.get("view"))?.key ?? "mode";
   return (
@@ -312,20 +310,7 @@ export function PerformanceView() {
       <PageHeader title="Performa" lead="Rapor semua yang dihitung Valtrixo, di histori dan di harga live.">
         <MarketSwitch value={market} onChange={setMarket} />
       </PageHeader>
-      <div role="tablist" aria-label="Yang dinilai" className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-rule-strong">
-        {VIEWS.map((v) => (
-          <button
-            key={v.key}
-            type="button"
-            role="tab"
-            aria-selected={view === v.key}
-            onClick={() => router.replace(v.key === "mode" ? pathname : `${pathname}?view=${v.key}`, { scroll: false })}
-            className={`-mb-px whitespace-nowrap border-b-2 px-3 py-2.5 ${view === v.key ? "border-paper font-semibold" : "border-transparent text-muted hover:text-paper"}`}
-          >
-            {v.label}
-          </button>
-        ))}
-      </div>
+      <Tabs label="Yang dinilai" views={VIEWS} value={view} />
       {view === "sinyal" ? <SignalPerformanceView market={market} /> : null}
       {view === "mode" ? <ModesView market={market} /> : null}
       {view === "pasar" ? <RegimesView market={market} /> : null}

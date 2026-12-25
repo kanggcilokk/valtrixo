@@ -826,6 +826,50 @@ async def test_the_api_and_the_terminal_say_the_same(desk: Desk) -> None:
     assert "2 setup yang buktinya cukup" in told and "SHORT SOL" in told
 
 
+async def test_the_evaluation_and_the_list_agree_on_what_was_sent(desk: Desk) -> None:
+    """Four ways to have something in ``refs``, and only what the owner was told counts."""
+    trade = {"kind": "mode_trade", "id": 1, "mode": "futures_hours_long"}
+    signal = {"kind": "signal", "id": 2, "source": "strategy"}
+    unproven = {"regime_volatility": "high"}  # so its category does not let it out
+    kinds: dict[str, dict[str, Any]] = {
+        "ETHUSDT": {"refs": [trade], "verdict": "issued"},
+        "LINKUSDT": {"refs": [trade | {"mode": mo.TRIALS[1]}], "verdict": "issued"},
+        "AVAXUSDT": {"refs": [signal], "verdict": "issued", **unproven},
+        "XRPUSDT": {"refs": [signal | {"held": ["direction_limit"]}], "verdict": "issued", **unproven},
+        "BTCUSDT": {"reasons": [paper("market_filter", "futures_hours_long")], **unproven},
+    }
+    told = await desk.found()  # by its category
+    ids = {symbol: await desk.found(symbol, **kw) for symbol, kw in kinds.items()} | {"SOLUSDT": told}
+    await desk.cycle()
+    settings = Settings(API_READ_TOKEN=READ, API_WS_TICKET_SECRET="s" * 32, CATEGORIES_ENABLED=True)
+    app = create_app(settings, desk.sessions)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as api:
+
+        async def listed(q: str) -> dict[str, list[str]]:
+            items = (await api.get(f"/api/opportunities?days=30{q}", headers=R)).json()["items"]
+            return {x["symbol"]: x["through"] for x in items}
+
+        everything = await listed("")
+        assert everything == {
+            "SOLUSDT": ["category"],
+            "ETHUSDT": ["paper"],
+            "LINKUSDT": [],  # a trial without the market filter is a record
+            "AVAXUSDT": ["user"],
+            "XRPUSDT": [],  # held back by the Risk Engine, so never sent
+            "BTCUSDT": [],
+        }
+        assert await listed("&signal=true") == {k: v for k, v in everything.items() if v}
+        assert await listed("&signal=false") == {k: v for k, v in everything.items() if not v}
+        got = (await api.get("/api/performance/opportunities", headers=R)).json()
+    assert (got["funnel"]["issued"]["found"], got["funnel"]["refused"]["found"]) == (3, 3)
+    assert got["funnel"]["by_way"] == {"paper": 1, "user": 1, "category": 1}
+    refused = {(f["by"], f["code"]): (f["refused"], f["alone"]["found"]) for f in got["filters"]}
+    assert refused[("risk", "direction_limit")] == (1, 1)
+    assert refused[("paper", "market_filter")] == (1, 1)
+    assert got["categories"]["enabled"] is False  # the tracker's own switch is off in these settings
+    assert got["verdict"] == "early" and len(ids) == 6
+
+
 # ---------------------------------------------------------------------------------------- the migration
 def test_the_migration_only_adds_and_can_be_undone(migrated_db: str) -> None:
     config = Config(str(ENGINE_ROOT / "alembic.ini"))

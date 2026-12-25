@@ -51,6 +51,7 @@ keys, never places orders and never requests withdrawal permissions. Leverage is
 | Step 7b | Risk Engine: a live signal is only sent while your own positions still allow it (3% of the capital at risk per direction, the daily loss, the exposure). Held ones are written down with the reason and followed to their end; PAPER is not touched | **Built**, off until switched on with `deploy/vps/risk-engine.sh on` ([RISK_MANAGEMENT.md](docs/RISK_MANAGEMENT.md)) |
 | Step 7c | Which strategy earned in which kind of market, by conditions fixed beforehand, and the test of a short mode for a weak BTC. Measured only: no signal reads it | **Built**, off until switched on with `deploy/vps/regime-tests.sh on` ([REGIMES.md](docs/REGIMES.md)) |
 | Step 7d | Signal categories: a setup whose strategy earned in the market of now goes to Telegram as OPPORTUNITY, labelled not proven; HIGH CONVICTION needs every condition of the tests and of PAPER; a watchlist twice a day | **Built**, off until switched on with `deploy/vps/categories.sh on` ([CATEGORIES.md](docs/CATEGORIES.md)) |
+| Step 7e | The tab Peluang on the page Sinyal: what became of every opportunity, refused or not, and per filter whether it is too strict, by conditions fixed beforehand. It only reads | **Built** ([EVALUATION.md](docs/EVALUATION.md)) |
 | Next | 14 days of paper trading, hardening | Planned, one pull request per step |
 | Later | One app with the Porto portfolio dashboard | Not scheduled |
 
@@ -127,6 +128,7 @@ localhost); they are skipped if it is unreachable.
 - [TRADING_MODES.md](docs/TRADING_MODES.md): the test of short-term and long-term trading, its rules and conditions
 - [OPPORTUNITIES.md](docs/OPPORTUNITIES.md): what the filters refuse and how it ended, market regimes, switching it on and off
 - [CATEGORIES.md](docs/CATEGORIES.md): HIGH CONVICTION, OPPORTUNITY and WATCHLIST, their rules and messages
+- [EVALUATION.md](docs/EVALUATION.md): what became of the opportunities, and when a filter counts as too strict
 - [REGIMES.md](docs/REGIMES.md): strategies per kind of market, the short mode for a weak BTC, conditions and results
 - [BACKTESTING_METHODOLOGY.md](docs/BACKTESTING_METHODOLOGY.md): data, fill rules, choosing percentages, metrics
 - [AI_ANALYST.md](docs/AI_ANALYST.md): connecting OpenAI or Claude, what is sent, checks, scoring, security

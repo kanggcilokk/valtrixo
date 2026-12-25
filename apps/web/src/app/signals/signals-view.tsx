@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useState, type ReactNode } from "react";
 
 import { Ladder } from "@/components/Ladder";
 import { PageHeader } from "@/components/PageHeader";
 import { Empty, ErrorNote, Loading } from "@/components/States";
-import { ActionLink, Chip, Figure, Figures, inlineLink, More, Notice, PaperChip, Panel } from "@/components/ui";
+import { ActionLink, Chip, Figure, Figures, inlineLink, More, Notice, PaperChip, Panel, Tabs } from "@/components/ui";
 import { ago, when } from "@/lib/format";
 import type {
   DecisionList,
@@ -19,6 +20,7 @@ import type {
 import { useApi, useNow } from "@/lib/useApi";
 
 import { EngineNote, Pairs, Score } from "./decisions";
+import { OpportunitiesView } from "./opportunities";
 import { PaperModes, PaperTrial } from "./paper-modes";
 
 export const STATE_WORDS: Record<SignalState, string> = {
@@ -301,7 +303,19 @@ function History({ list }: { list: LiveSignal[] }) {
 }
 
 /* -------------------------------------------------------------------------------------------- page */
+const VIEWS = [
+  { key: "sinyal", label: "Sinyal" },
+  { key: "peluang", label: "Peluang" },
+] as const;
+
+/** What became a signal, and everything that was found, refused or not. */
 export function SignalsView() {
+  const view = useSearchParams().get("view") === "peluang" ? "peluang" : "sinyal";
+  const tabs = <Tabs label="Yang ditampilkan" views={VIEWS} value={view} />;
+  return view === "peluang" ? <OpportunitiesView tabs={tabs} /> : <LiveView tabs={tabs} />;
+}
+
+function LiveView({ tabs }: { tabs: ReactNode }) {
   const signals = useApi<SignalList>("signals?limit=200", 15_000);
   const live = useApi<LiveStrategiesResponse>("live/strategies", 30_000);
   const decisions = useApi<DecisionList>("decisions", 30_000);
@@ -356,6 +370,7 @@ export function SignalsView() {
       <PageHeader title="Sinyal" lead="Trade PAPER, tanpa uang asli. Sinyal artinya semua aturan terpenuhi di candle yang sudah tutup, bukan ramalan.">
         <span className="text-xs">{live.data ? <EngineStatus engine={live.data.engine} /> : null}</span>
       </PageHeader>
+      {tabs}
       <PaperModes />
       {d && !engineOn ? (
         <Notice>
