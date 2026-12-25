@@ -3,6 +3,9 @@
 It is apart from the main worker on purpose: an error, a hang or a crash here cannot reach signals, PAPER or
 Telegram. It runs only while ``OPPORTUNITIES_ENABLED=true`` and leaves at once otherwise.
 
+With ``CATEGORIES_ENABLED=true`` the category step (``valtrixo.categories``) follows every cycle. The cycle is
+stored by then: an error in that step is written to the log and tried again later, and the tracker goes on.
+
 Run: ``python -m valtrixo.opportunity.worker`` (on the server: ``deploy/vps/opportunities.sh on``).
 """
 
@@ -16,6 +19,7 @@ from typing import Any
 
 from sqlalchemy import text
 
+from valtrixo.categories.service import CategoryStep
 from valtrixo.core.config import Settings, get_settings
 from valtrixo.core.logging import configure_logging, ctx
 from valtrixo.db.session import create_engine
@@ -34,6 +38,28 @@ async def migrated(tracker: OpportunityTracker) -> bool:
         return int((await session.execute(q, {"names": list(TABLES)})).scalar_one()) == len(TABLES)
 
 
+class Categories:
+    """The category step beside the tracker. Its errors stay here."""
+
+    def __init__(self, step: CategoryStep) -> None:
+        self.step = step
+        self.failures = 0
+        self.rests_until = 0.0
+
+    async def tick(self) -> None:
+        now = asyncio.get_running_loop().time()
+        if now < self.rests_until:
+            return
+        try:
+            await self.step.tick()
+            self.failures = 0
+        except Exception as exc:
+            self.failures += 1
+            wait = min(MAX_BACKOFF_S, POLL_S * 2 ** min(self.failures, 6))
+            self.rests_until = now + wait
+            log.exception("categories.failed", extra=ctx(error=str(exc)[:300], retry_in_s=wait))
+
+
 async def run(settings: Settings, stop: asyncio.Event, tracker: OpportunityTracker | None = None) -> int:
     """Until ``stop``. Returns the exit code of the process."""
     if not settings.opportunities_enabled:
@@ -43,6 +69,7 @@ async def run(settings: Settings, stop: asyncio.Event, tracker: OpportunityTrack
     if settings.database_pooler_mode != "transaction":
         small = {"pool_size": 1, "max_overflow": 1}
     own = tracker or OpportunityTracker(settings, create_engine(settings, **small))
+    categories = Categories(CategoryStep(settings, own)) if settings.categories_enabled else None
     failures = 0
     try:
         while not stop.is_set():
@@ -53,6 +80,8 @@ async def run(settings: Settings, stop: asyncio.Event, tracker: OpportunityTrack
                     return 2
                 await own.tick()
                 failures = 0
+                if categories is not None:
+                    await categories.tick()
             except Exception as exc:
                 failures += 1
                 wait = min(MAX_BACKOFF_S, POLL_S * 2 ** min(failures, 6))

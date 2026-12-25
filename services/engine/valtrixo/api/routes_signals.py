@@ -271,6 +271,9 @@ class TelegramIn(BaseModel):
     notify_decisions: bool | None = None  # omitted = keep
     notify_weekly: bool | None = None
     notify_trial: bool | None = None
+    notify_high: bool | None = None
+    notify_chance: bool | None = None
+    notify_watch: bool | None = None
 
     @field_validator("token")
     @classmethod
@@ -307,6 +310,10 @@ async def alert_settings(session: SessionDep, settings: SettingsDep, _: ReadRole
         "notify_decisions": row.notify_decisions,
         "notify_weekly": row.notify_weekly,
         "notify_trial": row.notify_trial,
+        "notify_high": row.notify_high,
+        "notify_chance": row.notify_chance,
+        "notify_watch": row.notify_watch,
+        "categories_enabled": settings.categories_enabled and settings.opportunities_enabled,
         "encryption_ready": len(settings.ai_key_encryption_secret) >= 32,
     }
 
@@ -334,6 +341,12 @@ async def put_telegram(
         row.notify_weekly = body.notify_weekly
     if body.notify_trial is not None:
         row.notify_trial = body.notify_trial
+    if body.notify_high is not None:
+        row.notify_high = body.notify_high
+    if body.notify_chance is not None:
+        row.notify_chance = body.notify_chance
+    if body.notify_watch is not None:
+        row.notify_watch = body.notify_watch
     await session.commit()
     return await alert_settings(session, settings, r)
 

@@ -756,6 +756,10 @@ class AlertSettings(Base):
     notify_decisions: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     notify_weekly: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     notify_trial: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    # signal categories (valtrixo.categories), one switch each
+    notify_high: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    notify_chance: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    notify_watch: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
@@ -1038,7 +1042,7 @@ class SetupRecord(Base):
 class StrategyPermit(Base):
     """How one strategy did in one kind of market (``decision.permits``): six rows per strategy and run, of
     which the newest count. ``period`` ``older`` holds July 2020 to November 2023, measured once. Written by
-    ``decision.regimes`` only; nothing live reads it."""
+    ``decision.regimes`` only; read by the page and by the signal categories."""
 
     __tablename__ = "strategy_permits"
 
@@ -1235,7 +1239,10 @@ class NotificationLog(Base):
     sent_at: Mapped[datetime | None] = _ts()
 
     __table_args__ = (
-        CheckConstraint("kind IN ('signal','exit','decision','health','weekly','trial')", name="kind"),
+        CheckConstraint(
+            "kind IN ('signal','exit','decision','health','weekly','trial','high','chance','watch')",
+            name="kind",
+        ),
         CheckConstraint("status IN ('queued','sent','failed','muted')", name="status"),
         Index("ix_notification_log_queued", "id", postgresql_where="status = 'queued'"),
     )
@@ -1375,3 +1382,84 @@ class OpportunityState(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
+
+
+# -------------------------------------------------------------------------------------- signal categories
+class OpportunityCategory(Base):
+    """The category of one recorded opportunity and why (``valtrixo.categories``), and what the owner was told
+    of it. Written by the category step only. The opportunity itself is never changed by it."""
+
+    __tablename__ = "opportunity_categories"
+
+    opportunity_id: Mapped[int] = mapped_column(
+        ForeignKey("opportunities.id", ondelete="RESTRICT"), primary_key=True, autoincrement=False
+    )
+    version: Mapped[str] = mapped_column(String(12), nullable=False)  # of the rules
+    category: Mapped[str] = mapped_column(String(12), nullable=False)  # when it was found; never changed
+    current: Mapped[str] = mapped_column(String(12), nullable=False)  # as the market and the test are now
+    key: Mapped[str | None] = mapped_column(String(40))  # of its evidence in ``strategy_permits``
+    evidence: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    reasons: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    sizing: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    risk: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))  # the Risk Engine's word
+    quiet: Mapped[str | None] = mapped_column(String(8))  # why no message of its own: paper, signal or coin
+    told_as: Mapped[str | None] = mapped_column(String(160))  # fingerprint of the message that told it
+    last_event_id: Mapped[int | None] = mapped_column(BigInteger)  # of what the owner was told since
+    following: Mapped[bool] = mapped_column(nullable=False, server_default=text("false"))
+    judged_at: Mapped[datetime] = _ts(nullable=False)
+    changed_at: Mapped[datetime | None] = _ts()  # when ``current`` last became another one
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint("category IN ('high','opportunity','rejected')", name="category"),
+        CheckConstraint("current IN ('high','opportunity','rejected')", name="current"),
+        CheckConstraint("told_as IS NOT NULL OR NOT following", name="following"),
+        Index("ix_opportunity_categories_following", "opportunity_id", postgresql_where=text("following")),
+        Index("ix_opportunity_categories_judged_at", text("judged_at DESC")),
+    )
+
+
+class WatchlistItem(Base):
+    """A setup that lacked one thing at 07:00 or 19:00 WIB: the price was close to its trigger."""
+
+    __tablename__ = "watchlist_items"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    listed_at: Mapped[datetime] = _ts(nullable=False)  # close of the candles it was seen on
+    market: Mapped[str] = mapped_column(String(8), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+    side: Mapped[str] = mapped_column(String(5), nullable=False)
+    strategy: Mapped[str] = mapped_column(String(30), nullable=False)
+    timeframe: Mapped[str] = mapped_column(String(4), nullable=False)
+    condition: Mapped[str] = mapped_column(String(20), nullable=False)  # the one that is not met yet
+    level: Mapped[float] = mapped_column(Float, nullable=False)  # the price at which it would be
+    price: Mapped[float] = mapped_column(Float, nullable=False)
+    distance_atr: Mapped[float] = mapped_column(Float, nullable=False)
+    key: Mapped[str] = mapped_column(String(40), nullable=False)  # of its evidence
+    told: Mapped[bool] = mapped_column(nullable=False)  # false: nothing new since the list before
+
+    __table_args__ = (
+        UniqueConstraint("listed_at", "market", "symbol", "side", "strategy", name="uq_watchlist_items_seen"),
+        CheckConstraint("market IN ('spot','futures')", name="market"),
+        CheckConstraint("side IN ('long','short')", name="side"),
+    )
+
+
+class CategoryState(Base):
+    """How far the category step has come. One row."""
+
+    __tablename__ = "category_state"
+
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    started_at: Mapped[datetime] = _ts(nullable=False)  # nothing from before is judged
+    at: Mapped[datetime | None] = _ts()  # the tracker's cycle that was handled last
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (CheckConstraint("id = 1", name="singleton"),)

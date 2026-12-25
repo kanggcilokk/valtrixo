@@ -204,6 +204,18 @@ bash /root/valtrixo/deploy/vps/regime-tests.sh on | run | status | off
 
 `run` starts it at once, in the background. Only the API is restarted, by `on` and `off`.
 
+### Signal categories
+
+HIGH CONVICTION, OPPORTUNITY and WATCHLIST on Telegram ([CATEGORIES.md](CATEGORIES.md)). Off after an update; needs migration
+`0021`, so install it with `migrate.sh`:
+
+```bash
+bash /root/valtrixo/deploy/vps/categories.sh preview 14 | on | status | off
+```
+
+`preview` shows what would have come and sends nothing. `on` asks for a running opportunity tracker with 14 days of records and a
+regime test of the last 15 days. Only the tracker and the API are restarted, never the worker.
+
 ### The Risk Engine
 
 Holds back live signals that no longer fit your limits ([RISK_MANAGEMENT.md](RISK_MANAGEMENT.md)). Off after an update,

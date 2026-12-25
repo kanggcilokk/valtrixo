@@ -305,13 +305,15 @@ def test_the_migration_adds_one_table_and_leaves_the_rest_alone(migrated_db: str
         await db.dispose()
         return {tuple(str(x) for x in r) for r in rows}
 
+    command.downgrade(config, "0020")  # without what came later
     whole = asyncio.run(schema())
     ours = {x for x in whole if x[1] == "strategy_permits" or "strategy_permits" in x[2]}
     assert len(ours) > 20
     command.stamp(config, "0019")  # as if it had stopped halfway: the table is there already
-    command.upgrade(config, "head")
+    command.upgrade(config, "0020")
     assert asyncio.run(schema()) == whole
     command.downgrade(config, "0019")
     assert asyncio.run(schema()) == whole - ours
-    command.upgrade(config, "head")
+    command.upgrade(config, "0020")
     assert asyncio.run(schema()) == whole
+    command.upgrade(config, "head")

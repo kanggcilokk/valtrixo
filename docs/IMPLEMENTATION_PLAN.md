@@ -679,8 +679,8 @@ No strategy, filter, risk setting, PAPER decision or message changed; no file of
 Database: migration `0019` adds four tables. Rollback: `opportunities.sh off`, or `migrate.sh --rollback <commit>`.
 
 Next phases: a risk engine that keeps positions in one direction together within 3% of the capital (phase 2, Step 7b
-below), a test of strategy by regime (3, Step 7c), and, decided but not built, signal categories with OPPORTUNITY on Telegram labelled "belum terbukti" (4), and a
-page for the results (5).
+below), a test of strategy by regime (3, Step 7c), signal categories with OPPORTUNITY on Telegram labelled "belum terbukti" (4, Step 7d), and, not
+built yet, a page for the results (5).
 
 Found on the way and left as it is, because this phase changes nothing that exists: `uq_signals_open_setup` does not include the
 market. If the decision engine 1.0 opens the same long strategy on the same pair and candle on Spot **and** futures, the second
@@ -731,6 +731,26 @@ On real prices of three and a half and three years the weekly evaluation gives t
 as with the old, figure by figure, and five days of the live worker give the same tables and messages.
 
 Database: migration `0020` adds one table. Rollback: `regime-tests.sh off`, or `migrate.sh --rollback <commit>`.
+
+## Step 7d: signal categories on Telegram — built, waiting for review
+
+Phase 4 of the Adaptive Signal Intelligence design: [CATEGORIES.md](CATEGORIES.md).
+
+| Work | Where |
+| --- | --- |
+| Which category the evidence allows, tested on years that did not choose it | `categories/rules.py` |
+| The step after each cycle of the tracker: size, Risk Engine, messages, what happened since | `categories/service.py`, `opportunity/worker.py` |
+| The watchlist | `categories/watch.py` |
+| Three kinds of messages with a switch each, and three lines in the recap | `decision/messages.py`, `decision/weekly.py`, Pengaturan › Telegram |
+| Reading it | `GET /api/opportunities/categories`, `categories.sh status` and `preview` |
+| The switch | `CATEGORIES_ENABLED`, `deploy/vps/categories.sh` |
+
+Not in it: a page for the results (phase 5). PAPER trades, their messages and live signals are not touched.
+
+Next: switch it on when the opportunity tracker has 14 clean days, and look for messages that came twice for a week.
+
+Database: migration `0021` adds three tables and three switches. Rollback: `categories.sh off`, or
+`migrate.sh --rollback <commit>`.
 
 ## Later: one app with Porto (not scheduled)
 

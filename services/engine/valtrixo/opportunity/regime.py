@@ -8,7 +8,8 @@ Two questions that are answered apart, once per daily close (00:00 UTC, 07:00 WI
   ``high`` from 1.3 times and ``low`` up to 0.75 times that median. From twice the median the day is marked
   ``unstable``.
 
-The regime is recorded only. No strategy, filter or signal reads it.
+The regime is recorded with every opportunity. No strategy, filter or live signal reads it; the signal
+categories (``valtrixo.categories``) do.
 """
 
 from __future__ import annotations

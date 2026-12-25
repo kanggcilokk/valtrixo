@@ -4,8 +4,8 @@ Phase 3 of the Adaptive Signal Intelligence design. Code: `decision/permits.py` 
 `decision/regimes.py` (the weekly run), table `strategy_permits`, `GET /api/regime/permits`, Riset › Performa › Kondisi
 pasar. Off by default (`REGIME_TESTS_ENABLED`).
 
-**It measures and nothing more.** No strategy, filter, signal, PAPER trade or message reads the results. The categories of
-phase 4 will. The weekly evaluation of the engine and the modes is a run of its own and gives the same figures as before.
+**It only measures.** No strategy, filter, live signal or PAPER trade reads the results. The signal categories
+([CATEGORIES.md](CATEGORIES.md)) do, once they are switched on. The weekly evaluation of the engine and the modes is a run of its own and gives the same figures as before.
 
 ## The kinds of market
 
@@ -80,6 +80,16 @@ December 2023:
   2023. An earlier study had found +23% to +35% per period. It looked at closing prices only; with stops that are hit within
   the day little is left.
 
+## On the server, 25 December 2026
+
+Futures candles with funding, the owner's 50 pairs per market and delisted ones, 45 minutes with the first download:
+
+- 0 of 156 cells passed, 5 are candidates, 122 failed, 29 had too few trades.
+- Candidates: selling the bounce at normal volatility (hourly +0.26R, 194 trades; daily +0.24R, 124), the 1H pullback short at low
+  volatility (+0.21R, 611), morning orders on Spot in a bullish market (+0.19R, 284), and the daily breakdown short in a sideways
+  market (+0.08R, 155). The first four were candidates in the rehearsal too.
+- The short mode **failed**: -7.8% in three years, 175 trades. It is not installed.
+
 ## Running it
 
 ```bash
@@ -98,7 +108,7 @@ once, into `data/forecast/older-regimes`, and removes them when their cells are 
 
 ## Rollback
 
-`regime-tests.sh off`. The rows stay and nobody reads them but the page. Migration `0020` adds one table and changes nothing
+`regime-tests.sh off`. The rows stay; after 15 days the signal categories no longer go by them. Migration `0020` adds one table and changes nothing
 else; `migrate.sh --rollback <commit>` drops it, and the next run measures it again.
 
 Tests: `tests/unit/test_permits.py`, `tests/integration/test_regimes.py`, and the rule in `tests/unit/test_modes.py`.

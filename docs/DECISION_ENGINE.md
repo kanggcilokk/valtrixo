@@ -181,6 +181,7 @@ can). A failed send is retried up to six times over half an hour; a new signal o
 | The long-term rule changed sides: for coins that were sold, and as information while the rule has not passed its test | Aset dan posisimu |
 | The weekly recap | Rekap mingguan |
 | The trial without the BTC filter: start, trades and how they ended | Uji tanpa filter BTC |
+| Signal categories ([CATEGORIES.md](CATEGORIES.md)), once they are switched on | HIGH CONVICTION, OPPORTUNITY, WATCHLIST |
 
 Every message is built from the same parts (`alerts/layout.py`): a first line that says on its own what happened,
 because that is all a phone's notification shows; prices under each other in a box narrow enough for a phone; short

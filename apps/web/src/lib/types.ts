@@ -890,6 +890,12 @@ export interface AlertSettings {
   notify_decisions: boolean;
   notify_weekly: boolean;
   notify_trial: boolean;
+  /** One switch per signal category: HIGH CONVICTION, OPPORTUNITY and WATCHLIST. */
+  notify_high: boolean;
+  notify_chance: boolean;
+  notify_watch: boolean;
+  /** Whether the server sorts setups into categories at all (CATEGORIES_ENABLED). */
+  categories_enabled: boolean;
   encryption_ready: boolean;
   chat_name?: string;
 }
@@ -1265,7 +1271,7 @@ export interface NotificationRow {
   id: number;
   created_at: string;
   sent_at: string | null;
-  kind: "signal" | "exit" | "decision" | "health" | "weekly" | "trial";
+  kind: "signal" | "exit" | "decision" | "health" | "weekly" | "trial" | "high" | "chance" | "watch";
   market: string | null;
   symbol: string | null;
   text: string;

@@ -80,7 +80,8 @@ async def clean(engine: AsyncEngine) -> None:
             text(
                 "UPDATE alert_settings SET telegram_token_encrypted=NULL, telegram_token_hint=NULL, "
                 "telegram_chat_id=NULL, enabled=false, notify_signals=true, notify_exits=true, "
-                "notify_decisions=true, notify_weekly=true, notify_trial=true"
+                "notify_decisions=true, notify_weekly=true, notify_trial=true, notify_high=true, "
+                "notify_chance=true, notify_watch=true"
             )
         )
         await conn.execute(
@@ -109,6 +110,9 @@ async def clean(engine: AsyncEngine) -> None:
         await conn.execute(text("DELETE FROM strategies WHERE id NOT IN (SELECT strategy_id FROM signals)"))
         await conn.execute(text("TRUNCATE market_candles"))  # DELETE would leave bloat that skews size checks
         await conn.execute(text("TRUNCATE futures_candles, futures_metrics"))
+        await conn.execute(text("DELETE FROM opportunity_categories"))
+        await conn.execute(text("DELETE FROM watchlist_items"))
+        await conn.execute(text("DELETE FROM category_state"))
         await conn.execute(text("ALTER TABLE opportunity_events DISABLE TRIGGER USER"))
         await conn.execute(text("DELETE FROM opportunity_events"))
         await conn.execute(text("ALTER TABLE opportunity_events ENABLE TRIGGER USER"))

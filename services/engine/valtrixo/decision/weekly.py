@@ -18,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from valtrixo.alerts import layout
+from valtrixo.categories import recap
 from valtrixo.core.config import Settings
 from valtrixo.core.logging import ctx
 from valtrixo.core.text import price_text
@@ -102,6 +103,7 @@ class Week:
     closed: list[float] = field(default_factory=list)  # USDT, the owner's own trades in the journal
     open: int = 0
     trials: list[Row] = field(default_factory=list)  # without the market filter; those that have started
+    found: list[str] = field(default_factory=list)  # setups by category; empty while that is switched off
 
 
 # ------------------------------------------------------------------------------------------------ words
@@ -207,6 +209,7 @@ def text(w: Week) -> str:
         layout.section("Perlu kamu kerjakan", *(w.todo or ["Tidak ada."])),
         layout.section("Pasar", *_market(w)),
         layout.section("Trade PAPER minggu ini", *_paper(w)) if w.modes is not None else "",
+        layout.section("Setup yang ditemukan", *w.found),
         _since(w.modes) if w.modes else "",
         _trials(w.trials) if w.trials else "",
         _money(w.money) if w.money is not None else "",
@@ -323,6 +326,8 @@ async def collect(session: AsyncSession, settings: Settings, end_ms: int) -> Wee
             and start < t.exit_at <= end
         ]
         w["running"] = sum(t.state in ("waiting", "open") for t in trades)
+
+    w["found"] = await recap.lines(session, start, end)
 
     txs = [prepo.to_tx(r) for r in await prepo.active_transactions(session)]
     if txs:

@@ -75,7 +75,7 @@ transactions on every read (docs/PORTFOLIO.md).
 | `decision_events` | Every change of a decision; `to_decision` is null when the subject is gone | `id` | append-only (trigger) |
 | `mode_trades` | PAPER trades of the trading modes (TRADING_MODES.md), also those their account had no room for (`taken` false) | `id`; unique (`mode`, `symbol`, `signal_at`) | state `waiting`, `open`, `closed` or `missed`; worked out again from the candles at every step. With `order_until` it starts as a buy order at `price` |
 | `mode_state` | Per mode: the newest day decided on and BTC against its 200-day average | `mode` | `version` changes start a new comparison |
-| `notification_log` | Outbox and log of the engine's Telegram messages | `id`; unique `fingerprint` | kind `signal`, `exit`, `decision`, `health`, `weekly`, `trial`; status `queued`, `sent`, `failed`, `muted` |
+| `notification_log` | Outbox and log of the engine's Telegram messages | `id`; unique `fingerprint` | kind `signal`, `exit`, `decision`, `health`, `weekly`, `trial`, and of the categories `high`, `chance`, `watch`; status `queued`, `sent`, `failed`, `muted` |
 
 `signals` gains `source` (`strategy` or `engine`), `engine_version`, `entry_until`, `forecast` and `risks`, and the
 states `PENDING_ENTRY` and `INVALIDATED`. `alert_settings` gains `notify_decisions`. A futures contract without a Spot
@@ -97,6 +97,18 @@ Written by the tracker only ([OPPORTUNITIES.md](OPPORTUNITIES.md)). No other tab
 | Table | Purpose | Key | Notable constraints |
 | --- | --- | --- | --- |
 | `strategy_permits` | How each strategy did in each kind of market: six rows per strategy and weekly run, the newest count. `period` `older` holds 2020 to 2023, measured once. Written by `decision.regimes` only ([REGIMES.md](REGIMES.md)) | `id` | `regime` has to fit `kind`; `verdict IN ('passed','candidate','failed','few')` |
+
+### Signal categories (step 7d, migration `0021`)
+
+Written by the category step only ([CATEGORIES.md](CATEGORIES.md)).
+
+| Table | Purpose | Key | Notable constraints |
+| --- | --- | --- | --- |
+| `opportunity_categories` | The category of a recorded opportunity with its evidence, size, the Risk Engine's word and the reasons; `current` follows the market, `category` stays. `told_as` is the message that told it, `quiet` why it got none of its own | `opportunity_id` (FK, restrict) | category `high`, `opportunity`, `rejected` |
+| `watchlist_items` | Setups that lacked only the price at 07:00 or 19:00 WIB, with the trigger; `told` false when nothing on the list was new | `id`; unique (`listed_at`, `market`, `symbol`, `side`, `strategy`) | |
+| `category_state` | How far the step has come, and since when it judges | `id = 1` | |
+
+`alert_settings` gains `notify_high`, `notify_chance` and `notify_watch`, on by default.
 
 ### AI analyst (phase 3)
 
@@ -164,7 +176,7 @@ alembic downgrade -1          # roll back one revision
 alembic check                 # fail if models and migrations differ
 alembic revision --autogenerate -m "describe change"   # then review the generated file by hand
 ```
-Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0020`
+Changes after Phase 1 must be new revisions (never edit `0001`), additive where possible. Current head: `0021`
 (`0002` journal checks, `0003` backtest jobs, `0004` AI analyst, `0005` live signals and alerts, `0006` futures:
 market and side on signals, live strategies and journal trades; leverage and funding on journal trades; futures
 risk settings; `futures_symbols`; short backtest trades; `0007` Spot portfolio: three new tables, nothing else
@@ -186,7 +198,8 @@ morning: `order_until` on `mode_trades` and `listed_at` on `mode_state`, empty f
 orders as missed and drops both; `0019` opportunity tracking: four new tables, nothing else changed. Every statement is
 `IF NOT EXISTS` or `OR REPLACE`, so it can run twice; its downgrade drops the four with what was recorded; `0020` regime
 tests: `strategy_permits`, a new table, nothing else changed; it can run twice, and its downgrade drops the table, which the
-next weekly run fills again).
+next weekly run fills again; `0021` signal categories: three new tables, three switches on `alert_settings` and three kinds in
+`notification_log`; it can run twice, and its downgrade drops them and files the messages that were sent under `decision`).
 
 On the VPS, migrations run only through `deploy/vps/migrate.sh` (backup and confirmation first; see
 DEPLOYMENT_GUIDE.md).

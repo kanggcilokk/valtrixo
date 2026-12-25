@@ -803,12 +803,14 @@ def test_nothing_that_decides_knows_the_tracker() -> None:
     sources = {p.relative_to(package).as_posix(): p.read_text() for p in package.rglob("*.py")}
 
     def users(pattern: str) -> set[str]:
-        return {f for f, text in sources.items() if re.search(pattern, text)}
+        """Without the signal categories: they are made of both and have a test like this one of their own."""
+        return {f for f, text in sources.items() if re.search(pattern, text) and "categories/" not in f}
 
     tests = {"decision/permits.py", "decision/regimes.py"}  # the weekly regime test, a run of its own
     found = users(r"valtrixo\.opportunity|opportunity_repo|opportunities_enabled")
     assert {u for u in found if not u.startswith("opportunity/")} == {
         "api/routes_opportunities.py",
+        "api/routes_signals.py",  # whether the categories are on, for the settings page
         "core/config.py",
         "db/models.py",  # a mention of who writes the tables
         *tests,

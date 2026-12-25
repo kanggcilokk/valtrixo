@@ -4,7 +4,8 @@
 #   bash /root/valtrixo/deploy/vps/regime-tests.sh on        # REGIME_TESTS_ENABLED=true: every week after the evaluation
 #   bash /root/valtrixo/deploy/vps/regime-tests.sh run       # do it now, in the background (needs "on")
 #   bash /root/valtrixo/deploy/vps/regime-tests.sh off       # REGIME_TESTS_ENABLED=false; keeps the results
-# Run as root. It never restarts the worker or the web pages; no signal and no PAPER trade reads the results.
+# Run as root. It never restarts the worker or the web pages; no live signal and no PAPER trade reads the results;
+# the signal categories do (categories.sh).
 set -euo pipefail
 ENGINE=/opt/valtrixo/services/engine
 ENV_FILE=$ENGINE/.env
@@ -13,7 +14,7 @@ DB=valtrixo
 
 ok() { printf '    \033[32mok\033[0m %s\n' "$*"; }
 die() { printf '\n\033[1;31mxx %s\033[0m\n' "$*" >&2; exit 1; }
-usage() { sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; }
 [ "$(id -u)" -eq 0 ] || die "jalankan sebagai root"
 
 query() { (cd /tmp && runuser -u postgres -- psql -d "$DB" -v ON_ERROR_STOP=1 "$@"); }

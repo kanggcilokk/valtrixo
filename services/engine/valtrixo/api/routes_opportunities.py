@@ -9,10 +9,12 @@ from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from valtrixo.api.deps import ReadRole, SessionDep, SettingsDep
+from valtrixo.categories.status import overview as categories_now
 from valtrixo.core.config import Settings
+from valtrixo.db import category_repo as crepo
 from valtrixo.db import decision_repo as drepo
 from valtrixo.db import opportunity_repo as orepo
-from valtrixo.db.models import Opportunity
+from valtrixo.db.models import Opportunity, OpportunityCategory
 from valtrixo.decision import permits as pm
 from valtrixo.decision.paper_service import NAMES as MODE_NAMES
 from valtrixo.decision.records import MIN_TRADES
@@ -62,6 +64,7 @@ class OpportunityOut(BaseModel):
     verdict: str
     reasons: list[ReasonOut]
     refs: list[dict[str, Any]] = Field(description="The signals or PAPER trades it became")
+    category: str | None = Field(description="high, opportunity or rejected; null: not sorted")
     score: float | None = Field(description="Of the decision engine 1.0. Compares setups; not a probability")
     regime_trend: str | None
     regime_volatility: str | None
@@ -103,6 +106,9 @@ class OpportunityDetailOut(OpportunityOut):
     detector: str
     followed_to: datetime | None
     stages: list[StageOut]
+    category_now: str | None = Field(description="It falls when the market or the weekly test changes")
+    category_reasons: list[dict[str, Any]]
+    evidence: dict[str, Any] = Field(description="How the strategy did in this kind of market")
 
 
 class OpportunityPageOut(BaseModel):
@@ -228,9 +234,10 @@ class PermitsOut(BaseModel):
     permits: list[PermitOut]
 
 
-def _fields(r: Opportunity, model: type[BaseModel]) -> dict[str, Any]:
-    known = {n: getattr(r, n) for n in model.model_fields if n not in ("strategy_name", "stages")}
-    return known | {"strategy_name": name_of(r.strategy)}
+def _fields(r: Opportunity, category: OpportunityCategory | None) -> dict[str, Any]:
+    known = {n: getattr(r, n) for n in OpportunityOut.model_fields if n not in ("strategy_name", "category")}
+    said = category.category if category is not None else None
+    return known | {"strategy_name": name_of(r.strategy), "category": said}
 
 
 def _results(row: Any) -> dict[str, Any]:
@@ -272,9 +279,10 @@ async def opportunities(
         before=_before(before),
         limit=limit,
     )
+    sorted_as = await crepo.categories_of(session, [r.id for r in rows])
     last = rows[-1] if len(rows) == limit else None
     return OpportunityPageOut(
-        items=[OpportunityOut(**_fields(r, OpportunityOut)) for r in rows],
+        items=[OpportunityOut(**_fields(r, sorted_as.get(r.id))) for r in rows],
         next=f"{int(last.signal_at.timestamp() * 1000)}_{last.id}" if last else None,
     )
 
@@ -302,6 +310,13 @@ async def summary(
     )
 
 
+@router.get("/api/opportunities/categories")
+async def categories(session: SessionDep, settings: SettingsDep, _: ReadRole) -> dict[str, Any]:
+    """Which strategies may give an OPPORTUNITY or HIGH CONVICTION in the market of now, and what the category
+    step did in the last seven days."""
+    return await categories_now(session, settings, datetime.now(UTC))
+
+
 @router.get("/api/opportunities/{opportunity_id}", response_model=OpportunityDetailOut)
 async def opportunity(session: SessionDep, _: ReadRole, opportunity_id: int) -> OpportunityDetailOut:
     """One opportunity with every stage it went through."""
@@ -309,14 +324,22 @@ async def opportunity(session: SessionDep, _: ReadRole, opportunity_id: int) -> 
     if r is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no such opportunity")
     stages = [StageOut.model_validate(e) for e in await orepo.events_of(session, opportunity_id)]
-    return OpportunityDetailOut(**_fields(r, OpportunityDetailOut), stages=stages)
+    c = (await crepo.categories_of(session, [r.id])).get(r.id)
+    return OpportunityDetailOut(
+        **_fields(r, c),
+        **{n: getattr(r, n) for n in ("atr", "facts", "costs", "detector", "followed_to")},
+        stages=stages,
+        category_now=c.current if c else None,
+        category_reasons=c.reasons if c else [],
+        evidence=c.evidence if c else {},
+    )
 
 
 @router.get("/api/regime", response_model=list[RegimeOut])
 async def regime(
     session: SessionDep, _: ReadRole, market: Market = "spot", days: Days = 90
 ) -> list[RegimeOut]:
-    """What kind of market it was after each daily close of BTC, oldest first. Nothing uses it yet."""
+    """What kind of market it was after each daily close of BTC, oldest first."""
     rows = await orepo.regimes(session, market, datetime.now(UTC) - timedelta(days=days))
     return [RegimeOut.model_validate(r) for r in rows]
 
@@ -343,7 +366,8 @@ def _regime_run(settings: Settings) -> RegimeRunOut | None:
 
 @router.get("/api/regime/permits", response_model=PermitsOut)
 async def permits(session: SessionDep, settings: SettingsDep, _: ReadRole) -> PermitsOut:
-    """Which strategy earned in which kind of market, by the newest weekly test. Nothing live reads it yet."""
+    """Which strategy earned in which kind of market, by the newest weekly test. The signal
+    categories go by it."""
     rows = await drepo.newest_permits(session, pm.VERSION, RECENT)
     older = await drepo.newest_permits(session, pm.VERSION, OLDER)
     order = {c: i for i, c in enumerate(pm.CELLS)}

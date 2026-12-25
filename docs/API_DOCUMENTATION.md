@@ -60,10 +60,11 @@ Base URL: the `valtrixo-api` service (locally `http://localhost:8000`). Interact
 | GET | `/api/decisions/{symbol}/history` | read | How the decisions for one symbol changed (`market`, `limit` ≤ 200) |
 | GET | `/api/performance/signals` | read | Paper results of the current engine version's signals per market; rates and averages are null below 30 finished trades |
 | GET | `/api/opportunities` | read | Every setup the strategies found, newest first, signal or not (`market`, `strategy`, `verdict`, `state`, `symbol`, `days` ≤ 730, `limit` ≤ 200, `before` = `next` of the page before) |
-| GET | `/api/opportunities/{id}` | read | One of them with its facts, costs and stages |
+| GET | `/api/opportunities/{id}` | read | One of them with its facts, costs, stages, category, evidence and the reasons against it |
 | GET | `/api/opportunities/summary` | read | How many were found, refused by what, and how those ended (`market`, `days`); `enough` is false below 30 finished; and what the tracker did last |
+| GET | `/api/opportunities/categories` | read | Signal categories: `enabled`, per market which strategies may give an OPPORTUNITY or HIGH CONVICTION now, the last seven days, why the rest was rejected, `told_twice` (has to be 0) and the newest ones ([CATEGORIES.md](CATEGORIES.md)) |
 | GET | `/api/regime` | read | Trend and volatility of the market after each daily close (`market`, `days`); recorded only |
-| GET | `/api/regime/permits` | read | Which strategy earned in which kind of market, by the newest weekly test: `permits` with `verdict`, averages in R and every condition in `checks` (null: it cannot be told), the market `now`, and `run`: how far a calculation is, or why the last one failed. Nothing live reads it ([REGIMES.md](REGIMES.md)) |
+| GET | `/api/regime/permits` | read | Which strategy earned in which kind of market, by the newest weekly test: `permits` with `verdict`, averages in R and every condition in `checks` (null: it cannot be told), the market `now`, and `run`: how far a calculation is, or why the last one failed. The signal categories go by it ([REGIMES.md](REGIMES.md)) |
 | GET | `/api/guard` | read | What the guard found last, and the state of the backups; never the address it calls |
 | GET | `/api/notifications` | read | The decision engine's Telegram messages with their status (`limit` ≤ 200) |
 | GET | `/api/portfolio/overview` | read | Spot holdings at average cost and market value; capital invested, USDT balance, total value, realized and unrealized P/L, each separate |
@@ -385,9 +386,10 @@ recommended `leverage`, `max_safe_leverage`, `max_leverage`, `margin`, `margin_b
 ### PUT /api/alerts/telegram
 ```json
 { "token": "123456789:AA…", "chat_id": "518204417", "enabled": true, "notify_signals": true, "notify_exits": true,
-  "notify_decisions": true, "notify_weekly": true, "notify_trial": true }
+  "notify_decisions": true, "notify_weekly": true, "notify_trial": true,
+  "notify_high": true, "notify_chance": true, "notify_watch": true }
 ```
-`token`, `chat_id`, `notify_decisions`, `notify_weekly` and `notify_trial` are optional; left out, they keep their value. A new token is checked with Telegram's `getMe` before it is stored
+`token`, `chat_id` and every `notify_…` but the first two are optional; left out, they keep their value. A new token is checked with Telegram's `getMe` before it is stored
 (AES-256-GCM with `AI_KEY_ENCRYPTION_SECRET`; 503 when that is not set) and is never returned. 422 when the token
 is malformed or rejected, or when alerts are switched on with no token saved. `detect-chat` returns 404 until
 the bot has received a message.
