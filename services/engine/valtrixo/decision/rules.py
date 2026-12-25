@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 import numpy as np
@@ -23,7 +23,7 @@ import numpy as np
 from valtrixo.core.timeframes import Timeframe
 from valtrixo.signals.bars import Bars
 from valtrixo.signals.exits import PRESETS, ExitPlan, TakeProfit
-from valtrixo.signals.strategies import ENTRY_TF, STRATEGIES, SignalSet, any_strategy
+from valtrixo.signals.strategies import DETECTORS, ENTRY_TF, STRATEGIES, SignalSet, any_strategy
 
 ENGINE_VERSION = "1.0"
 MIN_SCORE = 65.0
@@ -77,6 +77,10 @@ Tier = Literal["proven", "trial", "losing", "unmeasured"]
 Agreement = Literal["with", "against", "none"]
 
 
+# the trend plan with a stop half as wide: it buys close to where it is wrong
+MODE_PLANS["range_floor"] = replace(TREND_PLAN, atr_mult=1.0)
+
+
 def plan_for(key: str) -> ExitPlan:
     """The exit plan the engine uses for a strategy, live and in the record."""
     if key in MODE_PLANS:
@@ -92,6 +96,12 @@ def sources(market: str, side: str | None = None) -> list[str]:
         for k in SOURCES
         if market in STRATEGIES[k].spec.markets and (side is None or STRATEGIES[k].spec.side == side)
     ]
+
+
+def detectors(market: str) -> list[str]:
+    """Strategies that are recorded and tested only. Never among ``sources``: the engine's records, scores and
+    signals do not know them."""
+    return [k for k, s in DETECTORS.items() if market in s.spec.markets]
 
 
 # ------------------------------------------------------------------------------------------ entry zone

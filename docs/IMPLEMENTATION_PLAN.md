@@ -781,7 +781,25 @@ Database: no migration. No switch: without a running tracker the page says how t
 Along the way: `test_paper_does_not_notice_the_risk_engine` compared journal rows in the order the database returned them and
 failed now and then in CI. It sorts them now.
 
-Not in it: new detectors for a sideways market and for support and resistance (phase 6).
+Not in it: new detectors for a sideways market and for support and resistance (phase 6, Step 7f below).
+
+## Step 7f: detectors for levels and a sideways market — built, waiting for review
+
+Phase 6 of the Adaptive Signal Intelligence design, the last one: [DETECTORS.md](DETECTORS.md).
+
+| Work | Where |
+| --- | --- |
+| Rules, variants and conditions written down first; 40 variants on 2020 to 2023, ten of them once on 2023 to 2026 | `docs/DETECTORS.md` |
+| Levels and ranges; three detectors that qualified | `signals/levels.py`, `DETECTORS` in `signals/strategies.py` |
+| Found, refused with "Detektor baru" and followed to the end | `opportunity/detect.py`, `opportunity/service.py` |
+| Measured by the weekly regime test, next to the strategies | `decision/regimes.py`, `decision/records.py` |
+| A category for them needs the older years too | `categories/rules.py` |
+
+Rejections at support and resistance lost in both periods and are not installed. Only `narrow_range` held up, in a sideways market:
++0.41R and +0.49R. It is a candidate, not proven.
+
+No engine, PAPER mode, live signal, message or strategy page knows them. Database: no migration. Rollback: end their open rows first,
+see [DETECTORS.md](DETECTORS.md).
 
 ## Later: one app with Porto (not scheduled)
 

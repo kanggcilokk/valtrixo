@@ -26,7 +26,7 @@ from valtrixo.decision.regimes import OLDER, RECENT
 from valtrixo.forecast.store import read_status
 from valtrixo.opportunity import results
 from valtrixo.opportunity.detect import TREND, WEEKS
-from valtrixo.signals.strategies import any_strategy
+from valtrixo.signals.strategies import DETECTORS, any_strategy
 
 router = APIRouter(tags=["opportunities"])
 Market = Literal["spot", "futures"]
@@ -200,6 +200,7 @@ class PermitOut(BaseModel):
     market: str
     strategy_key: str
     strategy_name: str
+    recorded_only: bool = Field(description="A detector: no engine or mode uses it")
     side: str
     kind: str = Field(description="trend or volatility")
     regime: str
@@ -392,6 +393,7 @@ async def permits(session: SessionDep, settings: SettingsDep, _: ReadRole) -> Pe
         if days:
             fields = RegimeNowOut.model_fields
             now.append(RegimeNowOut.model_validate({k: getattr(days[-1], k) for k in fields}))
+    ours = ("strategy_name", "recorded_only")
     return PermitsOut(
         enabled=settings.regime_tests_enabled,
         run=_regime_run(settings),
@@ -403,8 +405,11 @@ async def permits(session: SessionDep, settings: SettingsDep, _: ReadRole) -> Pe
         now=now,
         permits=[
             PermitOut.model_validate(
-                {k: getattr(r, k) for k in PermitOut.model_fields if k != "strategy_name"}
-                | {"strategy_name": _strategy_name(r.strategy_key)}
+                {k: getattr(r, k) for k in PermitOut.model_fields if k not in ours}
+                | {
+                    "strategy_name": _strategy_name(r.strategy_key),
+                    "recorded_only": r.strategy_key in DETECTORS,
+                }
             )
             for r in rows
         ],

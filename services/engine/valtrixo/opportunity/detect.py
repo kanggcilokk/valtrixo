@@ -3,7 +3,8 @@
 No rule is added, changed or loosened here. A setup is what ``signals.strategies`` says it is on one candle
 close, looked at with the same candles and the same number of them as the live engine. Three kinds:
 
-- every short-term strategy of the engine, the strategy lab and the PAPER modes (``plan``);
+- every short-term strategy of the engine, the strategy lab and the PAPER modes, and the detectors that are
+  only recorded (``plan``);
 - the long-term Spot rule of the ``spot_weeks`` mode (``weeks``);
 - the BTC and ETH futures rule of the ``futures_trend`` mode (``trend``).
 
@@ -32,7 +33,7 @@ from valtrixo.signals import indicators as ind
 from valtrixo.signals.bars import Bars
 from valtrixo.signals.strategies import REQUIRED_TFS, STRATEGIES, SignalSet, any_strategy
 
-VERSION = "1"  # of the tracker; a change in what is found or how it is followed gets a new one
+VERSION = "2"  # of the tracker; a change in what is found or how it is followed gets a new one. 2: detectors
 WEEKS, TREND = "weeks", "trend_btc_eth"  # names of the two rules that are not strategy classes
 LATE_TREND_FACT, HELD_FACT = "agreed_days", "held_back"
 Frames = dict[Timeframe, Bars]
@@ -61,7 +62,7 @@ def tracked(market: str) -> tuple[str, ...]:
     """The short-term strategies that are looked at in a market, each once."""
     lab = [k for k, s in STRATEGIES.items() if s.spec.horizon == "short" and market in s.spec.markets]
     modes = [k for m in (*selected(), *trials()) if m.market == market for k in m.strategies]
-    return tuple(dict.fromkeys([*lab, *modes]))
+    return tuple(dict.fromkeys([*lab, *modes, *dr.detectors(market)]))
 
 
 def expected_open(tf: Timeframe, at_ms: int) -> int:

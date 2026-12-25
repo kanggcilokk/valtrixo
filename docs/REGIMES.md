@@ -21,10 +21,12 @@ strategy, not nine, because nine would hold too few trades each.
 
 ## What gets cells
 
-The short-term strategies of the decision engine (6 on Spot, 10 on futures) and the modes that may run on PAPER, spares
-included, plus the short mode below: 26 in all, 156 cells. Trades are simulated by the code of the weekly tests, with fees,
+The short-term strategies of the decision engine (6 on Spot, 10 on futures), the detectors that are only recorded (2 and 3,
+[DETECTORS.md](DETECTORS.md)) and the modes that may run on PAPER, spares included, plus the short mode below: 31 in all, 186
+cells. Trades are simulated by the code of the weekly tests, with fees,
 spread, slippage and funding, on the coins that were the most traded in each month, delisted ones included, over the last
-three years. The same is done once for July 2020 to November 2023.
+three years. The same is done once for July 2020 to November 2023, and once more when
+something new is measured.
 
 ## The conditions
 
@@ -37,7 +39,7 @@ Written down on 25 December 2026, before the first run:
 | `both_halves` | It earned in the first and in the second half of the days of that kind, with 10 trades or more in each |
 | `better_than_random` | The lower 95% bound of its average is above the average of random entries in the same coins, with the same stop and exits, in the same kind of market |
 | `older_years` | The same cell earned in 2020 to 2023 at double cost, with 30 trades or more |
-| `not_luck` | The lower bound is above zero with the strictness that 156 cells ask for (3.4 standard errors), so that a run without any edge has a 5% chance to show even one |
+| `not_luck` | The lower bound is above zero with the strictness that 186 cells ask for (3.5 standard errors), so that a run without any edge has a 5% chance to show even one |
 
 Bounds treat a week as one observation, because coins move together.
 

@@ -14,7 +14,7 @@ import httpx
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.integration.conftest import ENGINE_ROOT
@@ -140,6 +140,33 @@ async def test_without_the_older_years_nothing_is_more_than_a_candidate(
     assert reports == [] and {r["market"] for r in rows} == {"spot"}
     assert all(r["checks"]["older_years"] is None and r["verdict"] != "passed" for r in rows)
     assert all(r["details"]["older"] is None for r in rows)
+
+
+async def test_new_strategies_have_the_older_years_measured_once_more(
+    sessions: async_sessionmaker[AsyncSession], tmp_path: Path
+) -> None:
+    """As after an update that adds detectors: their older years are not there yet. While those cannot be
+    had, the others keep what was measured before."""
+    s = settings(tmp_path, FUTURES_ENABLED=False)
+    a = await assumptions(sessions, s)
+    before: Any = History(0.5, MIDNIGHT)
+    kwargs: dict[str, Any] = {"assumptions": a, "end": MIDNIGHT, "older_history": before}
+    rows, _ = await rg.run(s, sessions, history=History(0.5, MIDNIGHT), **kwargs)  # type: ignore[arg-type]
+    new = dr.detectors("spot")
+    assert len(new) == 2 and set(new) < {r["strategy_key"] for r in rows}
+    async with sessions() as session, session.begin():
+        await session.execute(delete(StrategyPermit).where(StrategyPermit.strategy_key.in_(new)))
+
+    def older(found: list[dict[str, Any]]) -> dict[tuple[str, str], Any]:
+        return {(r["strategy_key"], r["regime"]): r["details"]["older"] for r in found}
+
+    before.fail = "arsip tidak bisa dibuka"
+    without, _ = await rg.run(s, sessions, history=History(0.5, MIDNIGHT), **kwargs)  # type: ignore[arg-type]
+    for (key, regime), found in older(without).items():
+        assert (found is None) if key in new else (found == older(rows)[key, regime])
+    before.fail = None
+    again, _ = await rg.run(s, sessions, history=History(0.5, MIDNIGHT), **kwargs)  # type: ignore[arg-type]
+    assert older(again) == older(rows)
 
 
 async def test_too_few_coins_store_nothing(

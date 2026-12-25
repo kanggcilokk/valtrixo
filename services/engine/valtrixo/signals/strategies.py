@@ -20,6 +20,7 @@ import numpy as np
 from valtrixo.core.timeframes import Timeframe
 from valtrixo.signals import candles
 from valtrixo.signals import indicators as ind
+from valtrixo.signals import levels as lv
 from valtrixo.signals.bars import F64, I64, Bars, align, take
 
 ENTRY_TF = Timeframe.M15  # simulation timeframe
@@ -968,6 +969,112 @@ class HourlyFade(_Hourly):
             }
 
 
+# ------------------------------------------------------- detectors that are only recorded (docs/DETECTORS.md)
+def _before(x: F64) -> F64:
+    return np.concatenate(([NAN], x[:-1]))
+
+
+class NarrowRange(_Hourly):
+    """A coin whose range has become unusually narrow, in the hour it leaves it upwards."""
+
+    spec = StrategySpec(
+        key="narrow_range",
+        name="Keluar dari range sempit",
+        version="1.0.0",
+        description=(
+            "Beli di jam saat harga menembus high 20 hari terakhir, cuma kalau range 20 hari itu termasuk "
+            "yang paling sempit dalam 180 hari."
+        ),
+        rules=(
+            "Range 20 hari termasuk 20% tersempit dari 180 hari terakhir",
+            "Close 1H di atas high tertinggi 20 hari sebelumnya, dan jam sebelumnya belum",
+        ),
+        params={"narrowest": 20},
+        entry_timeframe=Timeframe.H1,
+        default_preset="trend",
+        warmup_days=210,
+    )
+
+    def hourly_rules(self, h1: Bars, d1: Bars, day: I64, f: dict[str, F64]) -> dict[str, np.ndarray]:
+        top = lv.narrow_range(d1.high, d1.low, d1.close, self.spec.params["narrowest"])
+        f["range_top"] = take(top, day)
+        with np.errstate(invalid="ignore"):
+            return {"left_range": (h1.close > f["range_top"]) & (_before(h1.close) <= f["range_top"])}
+
+
+class RangeFloor(_Hourly):
+    """A coin that went nowhere for 20 days, in the hour it comes off the floor of its range."""
+
+    spec = StrategySpec(
+        key="range_floor",
+        name="Mantul dari dasar range",
+        version="1.0.0",
+        description=(
+            "Beli koin yang 20 hari jalan di tempat, di jam saat harganya naik lagi dari dasar range-nya."
+        ),
+        rules=(
+            "Koin datar 20 hari: jarak bersihnya maksimal 30% dari semua geraknya",
+            "Tinggi range 3 sampai 10 ATR harian",
+            "Close 1H naik melewati 15% terbawah range, dan jam sebelumnya belum",
+            "Dasar range tidak ditembus dalam 24 jam terakhir",
+        ),
+        params={"straight": 0.3, "edge": 0.15},
+        entry_timeframe=Timeframe.H1,
+        default_preset="trend",
+    )
+
+    def hourly_rules(self, h1: Bars, d1: Bars, day: I64, f: dict[str, F64]) -> dict[str, np.ndarray]:
+        atr = ind.atr(d1.high, d1.low, d1.close, 14)
+        floor, top = lv.flat_range(d1.high, d1.low, d1.close, atr, self.spec.params["straight"])
+        f["range_floor"], f["range_top"] = take(floor, day), take(top, day)
+        edge = f["range_floor"] + self.spec.params["edge"] * (f["range_top"] - f["range_floor"])
+        with np.errstate(invalid="ignore"):
+            return {
+                "leaves_floor": (h1.close > edge) & (_before(h1.close) <= edge),
+                "floor_held": ind.lowest(h1.low, 24) >= f["range_floor"],
+            }
+
+
+class RetestShort(_Hourly):
+    """A support that was lost and now turns the price away from below."""
+
+    spec = StrategySpec(
+        key="retest_short",
+        name="Short di support yang jebol",
+        version="1.0.0",
+        description=(
+            "Khusus futures. Short koin yang sudah tutup harian di bawah support teruji, di jam saat "
+            "harganya naik lagi ke support itu dan ditolak."
+        ),
+        rules=(
+            "Support teruji: minimal dua swing low dalam 90 hari, berjarak maksimal setengah ATR",
+            "Tutup harian di bawah support itu, paling lama 10 hari lalu",
+            "Candle 1H menyentuh support itu dari bawah dan tutup di bawahnya, di sepertiga bawah candle",
+            "Belum ada candle seperti itu dalam 23 jam terakhir",
+        ),
+        params={"near_atr": 0.25, "far_atr": 0.5},
+        entry_timeframe=Timeframe.H1,
+        default_preset="trend",
+        side="short",
+        warmup_days=110,
+    )
+
+    def hourly_rules(self, h1: Bars, d1: Bars, day: I64, f: dict[str, F64]) -> dict[str, np.ndarray]:
+        atr = ind.atr(d1.high, d1.low, d1.close, 14)
+        f["level"] = level = take(lv.lost_support(d1.low, d1.close, atr), day)
+        near, far = self.spec.params["near_atr"] * f["atr"], self.spec.params["far_atr"] * f["atr"]
+        with np.errstate(invalid="ignore"):
+            return {
+                "touched": (h1.high >= level - near) & (h1.high <= level + far),
+                "closed_below": h1.close < level,
+                "closed_low": h1.high - h1.close >= (h1.high - h1.low) * 2 / 3,
+            }
+
+    def just_now(self, h1: Bars, f: dict[str, F64], holds: np.ndarray) -> np.ndarray:
+        past = np.concatenate([np.zeros(23), holds.astype(np.float64)])
+        return np.asarray(ind.highest(past, 23)[22:-1] == 0, dtype=bool)
+
+
 STRATEGIES: dict[str, Strategy] = {
     s.spec.key: s
     for s in (
@@ -1005,9 +1112,17 @@ MODE_STRATEGIES: dict[str, Strategy] = {
 }
 
 
+# Found and followed by the opportunity tracker and measured by the weekly regime test, and nothing else: no
+# engine, mode or strategy lab uses them. The signal categories may, once that test has proven them.
+DETECTORS: dict[str, Strategy] = {s.spec.key: s for s in (NarrowRange(), RangeFloor(), RetestShort())}
+
+
 def any_strategy(key: str) -> Strategy:
-    """A strategy of the engine or of the modes."""
-    return STRATEGIES[key] if key in STRATEGIES else MODE_STRATEGIES[key]
+    """A strategy of the engine or of the modes, or a detector."""
+    for known in (STRATEGIES, MODE_STRATEGIES):
+        if key in known:
+            return known[key]
+    return DETECTORS[key]
 
 
 def get_strategy(key: str) -> Strategy:

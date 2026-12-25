@@ -35,7 +35,7 @@ from valtrixo.decision import rules as dr
 from valtrixo.forecast.features import Funding
 from valtrixo.forecast.history import Span, in_spans, month_starts
 from valtrixo.signals.bars import Bars, aggregate
-from valtrixo.signals.strategies import STRATEGIES
+from valtrixo.signals.strategies import any_strategy
 
 M15 = Timeframe.M15.milliseconds
 HOLD_BARS = 1000  # more 15m candles than any short-term trade lasts
@@ -275,9 +275,11 @@ def setup_trades(
     costs: ExecutionRules,
     funding: Funding | None = None,
     keep: dict[str, tuple[np.ndarray, np.ndarray | None]] | None = None,
+    detectors: Sequence[str] = (),
 ) -> list[SetupTrade]:
     """Every setup of the market's strategies on one coin, as independent trades. ``keep`` is filled with the
-    ATR and the structure stop on every candle per strategy, for trades at other moments."""
+    ATR and the structure stop on every candle per strategy, for trades at other moments. ``detectors`` are
+    looked at as well, and change nothing of the strategies: they do not count as confluence."""
     frames = frames_from(h1, d1)
     b = frames[Timeframe.M15]
     if len(b) < 200 or len(d1) < 60:
@@ -288,9 +290,10 @@ def setup_trades(
     # one strategy at a time, keeping only what its setups need: all features of three years are ~300 MB
     entries: dict[int, dict[str, np.ndarray]] = {1: {}, -1: {}}
     found: list[tuple[str, int, int, dict[str, float]]] = []
-    for k in dr.sources(market):
-        s = STRATEGIES[k].evaluate(frames, btc)
-        entries[s.side][k] = s.entry
+    for k in (*dr.sources(market), *detectors):
+        s = any_strategy(k).evaluate(frames, btc)
+        if k not in detectors:
+            entries[s.side][k] = s.entry
         if keep is not None:
             keep[k] = (s.features["atr"], s.features.get("structure_stop"))
         at = np.flatnonzero(s.entry & counted)

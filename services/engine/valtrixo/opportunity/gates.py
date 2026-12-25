@@ -50,6 +50,11 @@ STRATEGY_BTC: Reason = {
     "code": "btc_against",
     "text": "BTC 4H tidak mendukung arah ini, syarat dari strateginya sendiri.",
 }
+RECORDED_ONLY: Reason = {
+    "by": "strategy",
+    "code": "recorded_only",
+    "text": "Detektor baru, cuma dicatat sampai terbukti di uji mingguan.",
+}
 TOO_FAR = "Stop-nya terlalu dekat atau terlalu jauh dari harga."
 
 

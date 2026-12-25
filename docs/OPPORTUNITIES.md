@@ -43,6 +43,8 @@ The strategies as they are, on closed candles only, with as many candles as the 
 
 - every short-term strategy of the engine and the strategy lab, on Spot and futures (the 15m ones too);
 - the strategies of the PAPER modes: the hourly 1D breakout, the short of a bounce, and their daily versions;
+- three detectors that are only recorded: out of a narrow range, off the floor of a range, and the short at a lost support
+  ([DETECTORS.md](DETECTORS.md));
 - the long-term Spot rule (`weeks`) and the BTC and ETH futures rule (`trend_btc_eth`), at the daily close.
 
 A setup of which only the strategy's own BTC condition fails is written down too, with `complete = false`, always as
@@ -263,6 +265,7 @@ Decided, but **not** part of this phase and not in the code:
 - **Phase 4, signal categories**, built: a category OPPORTUNITY goes straight to Telegram, labelled "belum terbukti"
   ([CATEGORIES.md](CATEGORIES.md)).
 - **Phase 5**, built: the tab Peluang on the page Sinyal, with a conclusion per filter ([EVALUATION.md](EVALUATION.md)).
+- **Phase 6**, built: detectors for levels and for a sideways market, recorded only ([DETECTORS.md](DETECTORS.md)).
 
 Still open: open interest and funding are deleted after 30 days (`METRICS_RETENTION_DAYS`). The values at the moment of each
 futures opportunity are kept in its `facts`; a permanent daily summary was left out of phase 1.

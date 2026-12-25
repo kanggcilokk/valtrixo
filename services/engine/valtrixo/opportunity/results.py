@@ -82,6 +82,7 @@ FILTERS: dict[tuple[str, str], tuple[str, str]] = {
     ("risk", "stop_missing"): ("Ada posisi tanpa stop di Jurnal", RISK),
 }
 OTHERS = {
+    "recorded_only": "Detektor baru, cuma dicatat",
     "not_issued": "Lolos, tapi worker tidak memprosesnya",
     "not_measured": "Strategi 15 menit, tidak bisa diuji",
     "other_setup": "Setup lain di koin itu lebih kuat",

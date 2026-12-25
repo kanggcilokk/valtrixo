@@ -303,6 +303,12 @@ async def for_evaluation(session: AsyncSession, market: str | None) -> list[RowM
     return list((await session.execute(q)).mappings())
 
 
+async def first_found_by(session: AsyncSession, detector: str) -> datetime | None:
+    """When this version of the tracker wrote its first opportunity down."""
+    q = select(func.min(Opportunity.detected_at)).where(Opportunity.detector == detector)
+    return (await session.execute(q)).scalar_one_or_none()
+
+
 async def events_of(session: AsyncSession, opportunity_id: int) -> list[OpportunityEvent]:
     q = select(OpportunityEvent).where(OpportunityEvent.opportunity_id == opportunity_id)
     q = q.order_by(OpportunityEvent.occurred_at, OpportunityEvent.id)

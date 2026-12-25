@@ -89,6 +89,9 @@ FACTS = (
     *rec.NEEDED,
     "structure_stop",
     "breakout_level",
+    "level",
+    "range_top",
+    "range_floor",
     "rsi",
     "rsi2",
     "change_7d",
@@ -948,6 +951,8 @@ class OpportunityTracker:
         f = j.found
         if not f.complete:
             return [], [gates.STRATEGY_BTC]
+        if f.strategy in dr.detectors(f.market):
+            return [], [gates.RECORDED_ONLY]
         refs: list[Any] = []
         reasons: list[Any] = []
 

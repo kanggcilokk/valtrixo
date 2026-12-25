@@ -6,7 +6,7 @@ import type { Market } from "@/components/MarketSwitch";
 import { Empty, ErrorNote, Loading } from "@/components/States";
 import { Chip, Figure, Figures, Mark, Notice, Panel, type Tone } from "@/components/ui";
 import { day, when } from "@/lib/format";
-import { CELLS, CHECKS, earnedNow, regimeWord, signedR, table, VERDICT_WORD, type StrategyRow } from "@/lib/regimes";
+import { CELLS, CHECKS, earnedNow, kindOf, regimeWord, signedR, table, VERDICT_WORD, type StrategyRow } from "@/lib/regimes";
 import type { Permit, PermitsResponse, PermitVerdict } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 
@@ -59,8 +59,6 @@ function CellButton({ p, name, open, toggle, left = false }: { p: Permit; name: 
     </button>
   );
 }
-
-const kindOf = (r: StrategyRow) => `${r.mode ? "Mode" : "Strategi"}${r.side === "short" ? ", SHORT" : r.side === "both" ? ", LONG dan SHORT" : ""}`;
 
 export function RegimesView({ market }: { market: Market }) {
   const res = useApi<PermitsResponse>("regime/permits", 60_000);
@@ -121,8 +119,8 @@ export function RegimesView({ market }: { market: Market }) {
               <p>Rata-rata hasil per trade setelah biaya, dalam R. 1R sama dengan rugi kalau kena stop. Klik angkanya untuk lihat semua syarat.</p>
               <p>Kondisi dilihat dari harga harian BTC. Naik atau turun: posisi harga terhadap EMA 20 dan 50. Bergejolak atau tenang: naik turunnya 14 hari terakhir dibanding biasanya.</p>
               <p>
-                Dari sekian banyak kombinasi, beberapa pasti kelihatan untung karena kebetulan. Karena itu &ldquo;Lolos&rdquo; butuh bukti jauh lebih kuat daripada &ldquo;Untung, belum terbukti&rdquo;. Hasil ini belum
-                dipakai untuk menyaring sinyal.
+                Dari sekian banyak kombinasi, beberapa pasti kelihatan untung karena kebetulan. Karena itu &ldquo;Lolos&rdquo; butuh bukti jauh lebih kuat daripada &ldquo;Untung, belum terbukti&rdquo;. Hasil ini cuma
+                dipakai kategori sinyal, kalau itu dinyalakan.
               </p>
             </>
           }
