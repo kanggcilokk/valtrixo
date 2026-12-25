@@ -306,6 +306,14 @@ async def test_a_test_that_is_too_old_gives_no_category(desk: Desk) -> None:
     oid = await desk.found()
     await desk.cycle()
     assert [r["code"] for r in (await desk.judged(oid)).reasons] == ["test_old"] and desk.texts() == []
+    # a new test of the other market does not make this one any younger
+    await desk.permit(LONG, "bearish", "candidate", market="spot")
+    again = await desk.found("ETHUSDT")
+    await desk.cycle()
+    assert [r["code"] for r in (await desk.judged(again)).reasons] == ["test_old"] and desk.texts() == []
+    async with desk.sessions() as s:
+        words = status.words(await status.overview(s, desk.settings, ms_to_datetime(desk.now)))
+    assert "terlalu lama: tidak ada kategori dulu" in words
 
 
 async def test_nothing_from_before_it_was_switched_on_is_judged(desk: Desk) -> None:

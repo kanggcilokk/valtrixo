@@ -63,7 +63,8 @@ def allowed(permits: Permits, market: str, trend: str, volatility: str) -> list[
 async def overview(session: AsyncSession, settings: Settings, now: datetime) -> dict[str, Any]:
     ready = await crepo.migrated(session)
     rows = await drepo.newest_permits(session, pm.VERSION, RECENT) if ready else []
-    permits, tested = permits_by_key(rows), max((r.created_at for r in rows), default=None)
+    tested = {m: max(r.created_at for r in rows if r.market == m) for m in {r.market for r in rows}}
+    permits = permits_by_key(r for r in rows if now - r.created_at <= cr.MAX_AGE)
     regimes = await crepo.regimes_now(session, now) if ready else {}
     state = await crepo.state(session) if ready else None
     week = now - timedelta(days=7)
@@ -74,11 +75,11 @@ async def overview(session: AsyncSession, settings: Settings, now: datetime) -> 
         "at": state.at if state else None,
         "running": state is not None and now - state.updated_at < QUIET,
         "last": state.details if state else {},
-        "tested_at": tested,
-        "test_fresh": tested is not None and now - tested <= cr.MAX_AGE,
         "markets": [
             {
                 "market": market,
+                "tested_at": tested.get(market),
+                "test_fresh": market in tested and now - tested[market] <= cr.MAX_AGE,
                 "trend": r.trend,
                 "volatility": r.volatility,
                 "allowed": [
@@ -135,12 +136,14 @@ def _when(at: datetime | None) -> str:
 
 def words(v: dict[str, Any]) -> str:
     lines = [f"Kategori     : {'NYALA' if v['enabled'] else 'MATI'}, terakhir jalan {_when(v['at'])}"]
-    old = "" if v["test_fresh"] else ", TERLALU LAMA: tidak ada kategori sampai ujinya jalan lagi"
-    lines.append(f"Uji strategi : {_when(v['tested_at'])}{old if v['tested_at'] else ''}")
+    if not v["markets"]:
+        lines.append("Kondisi pasar: belum tercatat, nyalakan pelacak peluang dulu (opportunities.sh on)")
     for m in v["markets"]:
         where = "Spot" if m["market"] == "spot" else "Futures"
         lines.append(f"{where:<13}: {say.market_words(m['trend'], m['volatility']).lower()}")
-        if not m["allowed"]:
+        if not m["test_fresh"]:
+            lines.append(f"    uji terakhir {_when(m['tested_at'])}, terlalu lama: tidak ada kategori dulu")
+        elif not m["allowed"]:
             lines.append("    tidak ada strategi yang boleh jadi OPPORTUNITY di kondisi ini")
         for a in m["allowed"]:
             name = "bukti untuk HIGH CONVICTION" if a["category"] == cr.HIGH else "OPPORTUNITY"

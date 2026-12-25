@@ -36,7 +36,8 @@ judged by them.
 | **Rejected** | Everything else. Written down with its reasons and followed to its end, never sent |
 
 A strategy is judged under its own name and as part of the PAPER mode that uses it, if the setup meets that mode's own
-conditions (its BTC filter, its coins). The best evidence counts. A regime test older than 15 days gives no category at all.
+conditions (its BTC filter, its coins). The best evidence counts. A regime test older than 15 days gives no category in
+that market at all.
 
 Both categories also need, in this order:
 

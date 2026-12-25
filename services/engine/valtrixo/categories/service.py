@@ -92,8 +92,7 @@ class _Known:
 
     now: datetime
     until: datetime
-    permits: Permits
-    tested_at: datetime | None
+    permits: Permits  # not older than ``rules.MAX_AGE``
     regimes: dict[str, MarketRegime]
     risk: RiskSettings
     state: PortfolioState
@@ -103,9 +102,10 @@ class _Known:
     book_failed: bool = False
     counts: Counter[str] = field(default_factory=Counter)
 
-    @property
-    def fresh(self) -> bool:
-        return self.tested_at is not None and self.now - self.tested_at <= cr.MAX_AGE
+    def tested(self, market: str) -> bool:
+        """Whether the regime test of this market is recent. The two are measured one after the other, and one
+        of them may have failed."""
+        return any(m == market for m, _key in self.permits)
 
 
 @dataclass(slots=True)
@@ -216,13 +216,16 @@ class CategoryStep:
     # ----------------------------------------------------------------------------------------- what is known
     async def _known(self, session: AsyncSession, until: datetime) -> _Known:
         now = ms_to_datetime(self.clock())
-        rows = await drepo.newest_permits(session, pm.VERSION, RECENT)
+        rows = [
+            r
+            for r in await drepo.newest_permits(session, pm.VERSION, RECENT)
+            if now - r.created_at <= cr.MAX_AGE
+        ]
         risk = await trepo.active_risk_settings(session)
         return _Known(
             now=now,
             until=until,
             permits=permits_by_key(rows),
-            tested_at=max((r.created_at for r in rows), default=None),
             regimes=await crepo.regimes_now(session, until),
             risk=risk,
             state=(await trepo.portfolio_state(session, now))[0],
@@ -278,7 +281,7 @@ class CategoryStep:
         if o.late or _ms(k.now) - _ms(o.signal_at) > LATE_MS:
             row.reasons = [_why("late", "Baru ketahuan setelah lewat, jadi harganya sudah basi.")]
             return _Judged(row, o)
-        if not k.fresh:
+        if not k.tested(o.market):
             text = "Uji strategi per kondisi pasar belum ada, atau sudah lebih dari 15 hari."
             row.reasons = [_why("test_old", text)]
             return _Judged(row, o)
@@ -573,7 +576,7 @@ class CategoryStep:
         is told, once; what cannot be told changes nothing."""
         r = k.regimes.get(o.market)
         cells = k.permits.get((o.market, c.key or ""))
-        if c.current == cr.REJECTED or r is None or not k.fresh or not cells:
+        if c.current == cr.REJECTED or r is None or not cells:
             return
         p = cr.prove(c.key or "", cells, r.trend, r.volatility)
         if p.why == "not_tested" or cr.RANK[p.category] >= cr.RANK[c.current]:
@@ -600,10 +603,9 @@ class CategoryStep:
         async with t.reading() as session:
             k = await self._known(session, until)
             allowed: dict[tuple[str, str], list[tuple[cr.Proof, set[str] | None]]] = {}
-            if k.fresh:
-                for market in markets:
-                    for strategy, found in (await self._allowed(session, k, market, at)).items():
-                        allowed[market, strategy] = found
+            for market in markets:
+                for strategy, found in (await self._allowed(session, k, market, at)).items():
+                    allowed[market, strategy] = found
             if not allowed:
                 return {}
             symbols = {"spot": {s for s, a in (await orepo.spot_pairs(session)).items() if a.universe_rank}}
